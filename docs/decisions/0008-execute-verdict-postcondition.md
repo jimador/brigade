@@ -35,6 +35,14 @@ when the file is missing. If the file is still missing after that, the item is b
 `verdict file missing after a fresh inspector: <path>`. That attempt is recorded with cause
 `no-result` and does not count toward the circuit breaker's limit on inspector FAILs.
 
+Amended in 0.53.4, after an installed validator that loaded as CommonJS exited 0 with no
+output and every PASS read as missing: the probe now runs `brigade-validate --json` and
+returns the frontmatter and the validator's stdout word for word, and the workflow judges
+them itself. Empty or unparsable output blocks the item as a broken validator instead of a
+missing verdict. A verdict file already on disk is never transcribed over (the transcriber
+also runs under `noclobber`); a fresh inspector writes it instead. The validator's path
+comes from `args.validator` rather than `CLAUDE_PLUGIN_ROOT` or a scan of the plugin cache.
+
 The steward's own check of the verdict file before landing stays as it is. The steward calls
 for landing, the probe and the transcription now share one helper.
 

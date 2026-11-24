@@ -52,6 +52,8 @@ const TYPES = {
   ledger: { keys: ['dish', 'item', 'attempt', 'updated'], budget: 80 },
   review_report: { keys: ['input', 'context_tier', 'tier', 'findings'], budget: 250 },
   red_team: { keys: ['head', 'range', 'find', 'verify', 'findings', 'verdict'], budget: 150 },
+  // Written by brigade-pr redteam for both review passes to read; it records no result.
+  red_team_brief: { keys: ['head', 'range'], budget: null },
   roadmap: { keys: ['dish', 'mode', 'focus', 'max_depth', 'next_ids'], budget: null },
   // A node needs only these four; parent (off an epic) and repo (on a leaf) are checked by
   // checkRoadmapNode, and every other node key may be left out.

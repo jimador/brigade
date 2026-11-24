@@ -44,7 +44,8 @@ const VERDICT_DOC = [
 ].join('\n')
 const pass = (extra = {}) => ({ verdict: 'PASS', verdictPath: VERDICT_PATH, trivialOnly: false, findings: [], ...extra })
 const hit = { exists: true, valid: true, detail: 'ok' }
-const miss = { exists: true, valid: false, detail: 'warn placeholder model' }
+// No file on disk: the only case where the inspector's returned text may be written out.
+const miss = { exists: false, valid: false, detail: 'No such file' }
 
 // Runs the workflow for one item. `script` maps a label prefix to answers handed out in order;
 // the last answer repeats. Every agent call and every log line is recorded.
@@ -150,15 +151,17 @@ test('E2: the report reconstruction the steward writes passes brigade-validate',
   assert.match(r.out, /^ok\s+\S*a-cook\.md \(report\)$/m, r.out)
 })
 
-test('E2: the verdict probe reads the ok line, and a transcribed verdict is recorded in reconstructed', async () => {
+test('E2: the verdict probe returns the validator JSON, and a transcribed verdict is recorded in reconstructed', async () => {
   const direct = await run({ 'inspect:': [pass()], 'probe:': [hit] })
   const probe = flat(direct.prompt(/^probe:/))
-  assert.match(probe, /passes only when the validator prints a line starting ok that names it and ends \(verdict\), and no FAIL or warn line/)
-  assert.match(probe, /Anything else, a warning included, is false/)
+  // The steward hands back the validator's JSON word for word; the workflow judges it.
+  assert.match(probe, /brigade-validate --json/)
+  assert.match(probe, /validatorOutput: the validator's stdout exactly as printed/)
   assert.match(probe, /If CLAUDE_PLUGIN_ROOT is empty in your shell/)
   assert.deepEqual(direct.item.reconstructed, [])
 
-  // An invalid file (the probe's miss) with a usable returned text is transcribed, then lands.
+  // A missing file with a usable returned text is transcribed, then lands. An invalid file that
+  // is already there never is (execute-verdict-postcondition E7).
   const healed = await run({ 'inspect:': [pass({ verdictDoc: VERDICT_DOC })], 'probe:': [miss, hit], 'transcribe:': [{ ok: true, detail: 'written' }] })
   assert.equal(healed.item.status, 'done')
   assert.deepEqual(healed.item.reconstructed, [VERDICT_PATH])
@@ -228,6 +231,7 @@ const PLACES = {
   ledger: 'state/sample.md', plan: 'PLAN.md', research: 'research/sample.md', plan_check: 'reports/plan-check-1.md',
   analyst: 'analyst.md', design_swag: 'DESIGN.md', review_report: '../../reviews/sample/report.md',
   red_team: 'reports/red-team-0123abc.md',
+  red_team_brief: 'reports/red-team-brief.md',
 }
 function bodyFor(type, text) {
   if (type === 'ledger') return '## Canon\n\nC1. Sample.\n\n## World state\n\nW1. [RELIABLE] Sample.\n'

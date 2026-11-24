@@ -83,6 +83,22 @@ function loadConfig(root) {
   return config
 }
 
+// The checkout whose history the git commands read. Config comes from repoRoot(), which stops
+// at the first .brigade/ above the working directory; a delivery worktree lives under the main
+// checkout's .brigade/worktrees/, so that walk lands on the main checkout and its HEAD. When
+// the working directory is inside another worktree of the same repository, that worktree's
+// own top level is the one to read; anything else falls back to the config root.
+function checkoutRoot(root) {
+  const ask = (dir, args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  try {
+    const here = ask(process.cwd(), ['rev-parse', '--show-toplevel'])
+    const common = (dir) => fs.realpathSync(path.resolve(dir, ask(dir, ['rev-parse', '--git-common-dir'])))
+    return common(here) === common(root) ? here : root
+  } catch {
+    return root
+  }
+}
+
 function git(root, args) {
   return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 }
@@ -472,7 +488,10 @@ function runsClaude(reviewers, tool, kind) {
   return path.basename(words[0] ?? '') === 'claude'
 }
 
-const fillCommand = (command, vars) => command.replace(/\{(base|head|brief|findings)\}/g, (m, key) => vars[key] ?? m)
+// {briefDir} and {findingsDir} are the folders holding the brief and the find pass's output.
+// They sit under .brigade/dishes/, outside the delivery worktree a pass runs in, so a Claude
+// pass needs them granted with --add-dir before it can read either file.
+const fillCommand = (command, vars) => command.replace(/\{(base|head|brief|findings|briefDir|findingsDir)\}/g, (m, key) => vars[key] ?? m)
 
 function findingFormat(redTeam) {
   const ns = redTeam.ruleNamespace
@@ -499,9 +518,25 @@ function findingFormat(redTeam) {
 }
 
 // The brief both passes read: the range, the lenses, the finding format and the verify rules.
+// It opens with the brigade envelope (doc: red_team_brief) so brigade-validate can check it
+// alongside the dish's other reports.
 function brief(redTeam, plan) {
   const severities = enabled(redTeam.severities).map((s) => `\`${s.id}\` (${s.meaning})`).join(', ')
-  return `# Red-team review brief
+  const front = [
+    '---',
+    'doc: red_team_brief',
+    'schema: 1',
+    ...(plan.dish ? [`dish: ${plan.dish}`] : []),
+    'role: planner',
+    'model: brigade-pr',
+    `created: ${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')}`,
+    `head: ${plan.head}`,
+    `range: ${plan.base}...${plan.head}`,
+    `lenses: [${enabled(redTeam.lenses).map((l) => l.id).join(', ')}]`,
+    '---',
+    '',
+  ].join('\n')
+  return `${front}# Red-team review brief
 
 Range: \`${plan.base}...${plan.head}\`. Review only this range. Do not edit any file.
 
@@ -554,7 +589,14 @@ function cmdRedteam(root, config, flags, print) {
   }
   const plan = reviewPlan(redTeam, author)
   const briefPath = flags.brief ? path.resolve(flags.brief) : null
-  const vars = { base, head, brief: briefPath ?? undefined, findings: flags.findings ? path.resolve(flags.findings) : undefined }
+  const findingsPath = flags.findings ? path.resolve(flags.findings) : null
+  const vars = {
+    base, head,
+    brief: briefPath ?? undefined,
+    findings: findingsPath ?? undefined,
+    briefDir: briefPath ? path.dirname(briefPath) : undefined,
+    findingsDir: findingsPath ? path.dirname(findingsPath) : undefined,
+  }
   const pass = (tool, kind) => tool && {
     tool,
     name: redTeam.reviewers[tool].name ?? tool,
@@ -579,7 +621,8 @@ function cmdRedteam(root, config, flags, print) {
   }
   if (briefPath) {
     fs.mkdirSync(path.dirname(briefPath), { recursive: true })
-    fs.writeFileSync(briefPath, brief(redTeam, { base, head }))
+    const dish = briefPath.match(/[\\/]\.brigade[\\/]dishes[\\/]([^\\/]+)[\\/]/)
+    fs.writeFileSync(briefPath, brief(redTeam, { base, head, dish: dish ? dish[1] : null }))
   }
   if (flags.json) print(JSON.stringify(doc, null, 2))
   else {
@@ -720,14 +763,15 @@ function main(argv, print = console.log) {
   if (!known.includes(command)) throw new UsageError(`unknown command ${command ?? '(none)'}; commands: ${known.join(', ')}`)
   const root = repoRoot()
   const config = loadConfig(root)
+  const checkout = checkoutRoot(root)
   switch (command) {
     case 'template':
       process.stdout.write(template(config))
       return 0
-    case 'check': return cmdCheck(root, config, flags, positional, print)
-    case 'size': return cmdSize(root, config, flags, print)
-    case 'redteam': return cmdRedteam(root, config, flags, print)
-    case 'commits': return cmdCommits(root, config, flags, print)
+    case 'check': return cmdCheck(checkout, config, flags, positional, print)
+    case 'size': return cmdSize(checkout, config, flags, print)
+    case 'redteam': return cmdRedteam(checkout, config, flags, print)
+    case 'commits': return cmdCommits(checkout, config, flags, print)
   }
 }
 

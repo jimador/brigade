@@ -151,7 +151,7 @@ const DEFAULTS = {
       // The order tools are picked in for the find and verify passes.
       reviewerOrder: ['codex', 'claude', 'cursor'],
       // `bin` is looked up on PATH; a tool that is not installed is skipped. Commands fill
-      // {base}, {head}, {brief} and {findings} when they run.
+      // {base}, {head}, {brief}, {findings}, {briefDir} and {findingsDir} when they run.
       reviewers: {
         codex: {
           name: 'Codex',
@@ -163,7 +163,9 @@ const DEFAULTS = {
           name: 'Claude Code',
           bin: 'claude',
           find: 'claude -p --model sonnet "/code-review {base}...{head}"',
-          verify: 'claude -p --model sonnet "Verify pass. Read {brief}. For each finding in {findings}, try to refute it against git diff {base}...{head}. Keep only the findings you reproduce or trace, in the format the brief gives."',
+          // --add-dir grants the dish folders the brief and findings live in, which sit outside
+          // the delivery worktree the pass runs in. It takes several paths, so it goes last.
+          verify: 'claude -p --model sonnet "Verify pass. Read {brief}. For each finding in {findings}, try to refute it against git diff {base}...{head}. Keep only the findings you reproduce or trace, in the format the brief gives." --add-dir "{briefDir}" "{findingsDir}"',
         },
         cursor: {
           name: 'Cursor',

@@ -72,7 +72,8 @@ current head, after the acceptance pass and before any PR text. It adds to the p
 and never replaces it. Its settings are `review.redTeam` (`CONFIG.md` § Red team and PR
 template).
 
-1. Record the head and range, pick the tools, and write the brief both passes read:
+1. Record the head and range, pick the tools, and write the brief both passes read. Run it
+   from the delivery worktree: it reviews the HEAD of the checkout it runs in.
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-pr" redteam --base <main_branch> --author claude \

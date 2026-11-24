@@ -197,7 +197,7 @@ function validateArgs(spec, A) {
 // pins that a malformed one leaves every prompt as it was rather than stopping the run.
 const ARGS_EXECUTE = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', deliveryBranch: 'string', deliverySlug: 'string', items: 'array', gate: 'string[]' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string' },
 }
 const ARGS_RESEARCH = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', questions: 'array' },
@@ -220,9 +220,9 @@ const SCHEMA_VERDICT_RETURN = { type: 'object', required: ['verdict', 'verdictPa
 // @schemas:end verdict-return
 
 // What the execute workflow's verdict probe returns: whether the inspector's verdict file is
-// on disk, whether it passes brigade-validate with the verdict the workflow is about to land,
-// and one line on what the probe saw.
-const SCHEMA_VERDICT_PROBE = { type: 'object', required: ['exists', 'valid', 'detail'], properties: { exists: { type: 'boolean' }, valid: { type: 'boolean' }, detail: { type: 'string' } } }
+// on disk, the file's frontmatter and brigade-validate's JSON exactly as printed (the workflow
+// judges those itself), the steward's own reading, and one line on what it saw.
+const SCHEMA_VERDICT_PROBE = { type: 'object', required: ['exists', 'valid', 'detail', 'frontmatter', 'validatorOutput'], properties: { exists: { type: 'boolean' }, valid: { type: 'boolean' }, detail: { type: 'string' }, frontmatter: { type: 'string' }, validatorOutput: { type: 'string' } } }
 
 const SCHEMA_STEWARD_RETURN = { type: 'object', required: ['ok', 'detail'], properties: { ok: { type: 'boolean' }, detail: { type: 'string' }, landedRange: { type: 'string' }, contamination: { type: 'boolean' } } }
 

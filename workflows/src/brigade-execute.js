@@ -302,10 +302,18 @@ ${item.packet}
 // so the stewards read the line rather than the exit status.
 const validOnlyWhen = (subject, doc) => `${subject} passes only when the validator prints a line starting ok that names it and ends (${doc}), and no FAIL or warn line; the exit status alone is not enough, since a warning exits 0.`
 
-// Workflow agents do not always get CLAUDE_PLUGIN_ROOT in their shell. Without it the validate
-// command points at /scripts/brigade-validate, and a steward that read that failure as
-// "invalid" would refuse every landing, so it is told where else the validator lives.
-const VALIDATOR_FALLBACK = `If CLAUDE_PLUGIN_ROOT is empty in your shell, run the brigade-validate in the highest-version folder under ~/.claude/plugins/cache/*/brigade/ instead, or ${A.repoRoot}/scripts/brigade-validate when that exists. If no copy can be found, return ok: false (or valid: false) saying the validator is unreachable; never judge the file by eye instead.`
+// Workflow agents do not always get CLAUDE_PLUGIN_ROOT in their shell, and scanning the plugin
+// cache for a copy can pick a stale version. So the planner passes the validator's absolute
+// path as args.validator, and the variable is only the fallback when it did not.
+const VALIDATOR = A.validator ? `'${A.validator}'` : '${CLAUDE_PLUGIN_ROOT}/scripts/brigade-validate'
+const VALIDATOR_FALLBACK = A.validator
+  ? `If ${A.validator} does not exist, return ok: false (or valid: false) saying the validator is unreachable; never judge the file by eye instead.`
+  : `If CLAUDE_PLUGIN_ROOT is empty in your shell, use ${A.repoRoot}/scripts/brigade-validate when that exists. If no copy can be found, return ok: false (or valid: false) saying the validator is unreachable; never judge the file by eye instead, and never search the plugin cache for a copy, since it holds stale versions.`
+
+// A validator that exits 0 and prints nothing did not run, for example because Node loaded it
+// as the wrong module type. Reading that as "file invalid" or "file missing" sends the
+// workflow off to rewrite a verdict that is fine, so the stewards are told to say so instead.
+const SILENT_VALIDATOR = 'If the validator prints nothing at all, it is broken, not the file: say "validator printed nothing" in your detail.'
 
 // The line the landing steward starts its detail with when the item's commits landed but its
 // worktree still holds uncommitted changes, so it keeps the worktree and the branch.
@@ -323,9 +331,9 @@ order and stop at the first failure.
 
 1b. Artifact check — run: head -3 ${verdictPath} and head -3 ${reportPath} to see
    what is there, then run the validator on each:
-     \${CLAUDE_PLUGIN_ROOT}/scripts/brigade-validate '${verdictPath}'
-     \${CLAUDE_PLUGIN_ROOT}/scripts/brigade-validate '${reportPath}'
-   ${VALIDATOR_FALLBACK}
+     ${VALIDATOR} '${verdictPath}'
+     ${VALIDATOR} '${reportPath}'
+   ${VALIDATOR_FALLBACK} ${SILENT_VALIDATOR}
    ${validOnlyWhen('The verdict', 'verdict')} The same goes for the report with
    (report). Treat any other output for a file as invalid, and handle an invalid
    artifact exactly like a missing one: a fenced frontmatter, a placeholder model, a
@@ -424,23 +432,66 @@ const verdictAccepts = (verdictResult) => (verdictResult && verdictResult.trivia
   : 'verdict: PASS')
 
 // Checks that the inspector's verdict file is really on disk before anything lands. The
-// workflow cannot read files itself, so a steward looks and reports back.
-const verdictProbePrompt = (verdictPath, accepts = 'verdict: PASS') => `
+// workflow cannot read files itself, so a steward runs two commands and hands back their
+// output word for word; the workflow then judges that output itself (judgeVerdictProbe), so
+// no model is reading validator text to decide whether a verdict counts.
+const verdictProbePrompt = (verdictPath) => `
 You are the Steward checking that an inspector's verdict file is on disk. You only look:
 never create, edit, move or delete any file.
 
 Run these two commands:
   awk 'NR==1 && /^---$/ {f=1; print; next} f {print} f && /^---$/ {exit}' '${verdictPath}'
-  \${CLAUDE_PLUGIN_ROOT}/scripts/brigade-validate '${verdictPath}'
+  ${VALIDATOR} --json '${verdictPath}'
 ${VALIDATOR_FALLBACK}
 
 Return:
 - exists: true when the file is there, false when awk says it cannot open it.
-- valid: true only when brigade-validate printed its ok line for the file AND its
-  frontmatter says doc: verdict AND ${accepts}. ${validOnlyWhen('The file', 'verdict')}
-  Anything else, a warning included, is false.
-- detail: one line saying what you saw (the validate line, or the error).
+- frontmatter: the awk command's stdout exactly as printed, or "" when it printed nothing.
+- validatorOutput: the validator's stdout exactly as printed, unedited and unsummarized, or ""
+  when it printed nothing. Do not interpret it; the workflow does.
+- valid: your own reading, true only when the validator's JSON says ok: true.
+- detail: one line saying what you saw, including any error from either command.
 `
+
+// Lines of a frontmatter block with trailing comments dropped, for exact key matches.
+const frontLines = (text) => String(text || '').split('\n')
+  .map((line) => line.replace(/\r$/, '').replace(/\s+#.*$/, '').trim())
+
+// Judges a probe's return from the raw command output it carried. Returns one of:
+//   hit      the file exists, the validator ran and passed it, and it says the accepted verdict
+//   missing  the file is not on disk, so writing out the inspector's returned text is safe
+//   invalid  the file is there but is not a landable verdict; never overwrite it
+//   broken   the validator ran but printed nothing usable, so the file was never judged
+const judgeVerdictProbe = (probe, verdictResult) => {
+  if (!probe) return { state: 'missing', detail: 'probe returned no result' }
+  if (probe.exists === false) return { state: 'missing', detail: probe.detail }
+  if (typeof probe.validatorOutput !== 'string') {
+    // An older steward that left out the raw output: fall back to its own reading.
+    return probe.exists === true && probe.valid === true
+      ? { state: 'hit', detail: probe.detail }
+      : { state: probe.exists === true ? 'invalid' : 'missing', detail: probe.detail }
+  }
+  if (!probe.validatorOutput.trim()) {
+    return { state: 'broken', detail: `brigade-validate printed nothing for an existing file (${probe.detail})` }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(probe.validatorOutput)
+  } catch {
+    return { state: 'broken', detail: `brigade-validate printed something that is not its JSON: ${probe.validatorOutput.trim().split('\n')[0].slice(0, 160)}` }
+  }
+  const result = parsed && Array.isArray(parsed.results) ? parsed.results[0] : null
+  if (!result) return { state: 'broken', detail: 'brigade-validate --json returned no result for the file' }
+  const problems = [...(result.problems || []), ...(result.warnings || [])]
+  if (result.doc !== 'verdict') problems.unshift(`doc is ${result.doc ?? 'missing'}, not verdict`)
+  const front = frontLines(probe.frontmatter)
+  const accepted = front.includes('verdict: PASS') ||
+    (!!(verdictResult && verdictResult.trivialOnly) && front.includes('verdict: FAIL') && front.includes('trivial_only: true'))
+  if (!accepted) problems.push(`frontmatter does not say ${verdictAccepts(verdictResult)}`)
+  return problems.length
+    ? { state: 'invalid', detail: problems.join('; ') }
+    : { state: 'hit', detail: probe.detail }
+}
 
 // The line the transcriber adds under a verdict it wrote out for the inspector, so a later
 // reader knows the inspector wrote every other word but not the file.
@@ -472,14 +523,17 @@ const transcribedText = (doc) => `${doc.endsWith('\n') ? doc : `${doc}\n`}${TRAN
 const verdictTranscribePrompt = (verdictPath, doc) => `
 You are the Steward writing out a verdict an inspector returned but could not save, because
 its own Write call was refused. You do not judge, fix, reformat or add to its text: the
-inspector wrote every word. Run exactly this one command with your Bash tool, unchanged:
+inspector wrote every word. The file must not exist yet: noclobber makes the shell refuse to
+replace one, and a verdict file already on disk is never yours to overwrite. Run exactly this
+one command with your Bash tool, unchanged:
 
-cat > '${verdictPath}' <<'${TRANSCRIBE_EOF}'
+set -o noclobber; cat > '${verdictPath}' <<'${TRANSCRIBE_EOF}'
 ${transcribedText(doc)}${TRANSCRIBE_EOF}
 
 Then run: tail -1 '${verdictPath}'
 Return ok: true when the command ran and that last line is the attribution line, otherwise
-ok: false with the error in detail. Write no other file.
+ok: false with the error in detail. If the shell refused because the file exists, return
+ok: false and change nothing. Write no other file.
 `
 
 // Added to the second inspector's prompt when the first returned a verdict but no file.
@@ -753,26 +807,37 @@ async function runItem(item, promises) {
       },
     ))
 
-    // Asks a steward whether the verdict file is on disk and passes brigade-validate with the
-    // verdict about to land. Anything short of a clear yes is a miss.
+    // Asks a steward for the raw output of reading the verdict file and validating it, and
+    // judges that output here. Anything short of a clear hit is a miss of some kind.
     const probeVerdict = async (passed) => {
-      const probe = await stewardAgent(`probe:${item.slug}:${i}`, 'Inspect', verdictProbePrompt(verdictPath, verdictAccepts(passed)), SCHEMA_VERDICT_PROBE)
-      const hit = !!(probe && probe.exists === true && probe.valid === true)
-      blog('inspector', `verdict file ${hit ? 'found' : 'missing or invalid'} for ${item.slug} attempt ${i + 1}: ${probe ? probe.detail : 'probe returned no result'}`)
-      return hit
+      const probe = await stewardAgent(`probe:${item.slug}:${i}`, 'Inspect', verdictProbePrompt(verdictPath), SCHEMA_VERDICT_PROBE)
+      const judged = judgeVerdictProbe(probe, passed)
+      blog('inspector', `verdict file ${judged.state} for ${item.slug} attempt ${i + 1}: ${judged.detail}`)
+      return judged
     }
 
-    // When the inspector handed back its verdict text, a steward writes that text out as is
-    // and the probe looks again. Without usable text there is nothing to write.
+    // When the inspector handed back its verdict text and no file is on disk at all, a steward
+    // writes that text out as is and the probe looks again. A file that is already there is
+    // never written over: that would put a PASS on disk that no reviewer wrote.
     // A verdict file the workflow wrote out is recorded in `reconstructed` once the item lands.
     let transcribed = false
-    const transcribeVerdict = async (passed) => {
-      if (!usableVerdictDoc(passed.verdictDoc, passed)) return false
+    const transcribeVerdict = async (passed, judged) => {
+      if (judged.state !== 'missing') return judged
+      if (!usableVerdictDoc(passed.verdictDoc, passed)) return judged
       const written = await stewardAgent(`transcribe:${item.slug}:${i}`, 'Inspect', verdictTranscribePrompt(verdictPath, passed.verdictDoc), SCHEMA_STEWARD_RETURN)
       blog('inspector', `transcribed the returned verdict for ${item.slug} attempt ${i + 1}: ${written ? written.detail : 'transcriber returned no result'}`)
-      const onDisk = await probeVerdict(passed)
-      if (onDisk) transcribed = true
-      return onDisk
+      const after = await probeVerdict(passed)
+      if (after.state === 'hit') transcribed = true
+      return after
+    }
+
+    // A validator that printed nothing cannot judge any file, so no inspector can fix that.
+    // The item blocks with a reason that names the validator, not the verdict.
+    const blockOnBrokenValidator = (judged) => {
+      attempts.push({ agentType, result: 'failed', cause: 'no-result' })
+      status = 'blocked'
+      blockedReason = `validator broken, verdict not judged: ${judged.detail}`
+      blog('blocked', `blocked ${item.slug}: ${blockedReason}`)
     }
 
     blog('inspector', `inspect ${item.slug}: attempt ${i + 1}`)
@@ -794,10 +859,15 @@ async function runItem(item, promises) {
     }
 
     // A PASS only counts once its verdict file is on disk; the steward refuses to land without
-    // it. Probe first, then write out the inspector's own returned text, then try one fresh
-    // inspector. Its FAIL is an ordinary FAIL; a second miss blocks the item.
-    if (!(await probeVerdict(verdictResult)) && !(await transcribeVerdict(verdictResult))) {
-      blog('inspector', `no verdict file for ${item.slug} attempt ${i + 1}: dispatching a fresh inspector`)
+    // it. Probe first, then (only when no file exists) write out the inspector's own returned
+    // text, then try one fresh inspector, which writes the file itself. Its FAIL is an ordinary
+    // FAIL; a second miss blocks the item.
+    let judged = await probeVerdict(verdictResult)
+    if (judged.state === 'broken') { blockOnBrokenValidator(judged); break }
+    if (judged.state !== 'hit') judged = await transcribeVerdict(verdictResult, judged)
+    if (judged.state === 'broken') { blockOnBrokenValidator(judged); break }
+    if (judged.state !== 'hit') {
+      blog('inspector', `no landable verdict file for ${item.slug} attempt ${i + 1}: dispatching a fresh inspector`)
       const redo = await inspect(`inspect:${item.slug}:${i}:redo`, `\n${redoInspectorSentence(verdictPath)}\n`)
 
       if (redo && redo.verdict === 'FAIL' && !redo.trivialOnly) {
@@ -811,12 +881,14 @@ async function runItem(item, promises) {
       // A redo with no return may still have written its file, so the probe decides. The
       // returned verdict to land on is the redo's when there is one.
       const passed = redo || verdictResult
-      const onDisk = (await probeVerdict(passed)) || (redo ? await transcribeVerdict(redo) : false)
-      if (!onDisk) {
+      judged = await probeVerdict(passed)
+      if (judged.state !== 'hit' && redo) judged = await transcribeVerdict(redo, judged)
+      if (judged.state === 'broken') { blockOnBrokenValidator(judged); break }
+      if (judged.state !== 'hit') {
         // Not an inspector FAIL, so it does not count toward the breaker's maxTotalFails.
         attempts.push({ agentType, result: 'failed', cause: 'no-result' })
         status = 'blocked'
-        blockedReason = `verdict file missing after a fresh inspector: ${verdictPath}`
+        blockedReason = `verdict file ${judged.state === 'invalid' ? 'invalid' : 'missing'} after a fresh inspector: ${verdictPath} (${judged.detail})`
         blog('blocked', `blocked ${item.slug}: ${blockedReason}`)
         break
       }

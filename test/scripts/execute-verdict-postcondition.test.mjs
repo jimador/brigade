@@ -9,6 +9,10 @@
 //   E4  a FAIL from that fresh inspector is an ordinary FAIL and the next rung cooks
 //   E5  a miss after the fresh inspector blocks the item, names the path, and lands nothing
 //   E1  the probe's read command prints the whole frontmatter, trivial_only included
+//   E6  a validator that prints nothing blocks the item as a broken validator, never a missing verdict
+//   E7  a verdict file already on disk is never transcribed over; a fresh inspector writes it
+//   E8  the validator's absolute path comes from args.validator when the planner passes it
+//   E9  the workflow judges the probe's raw validator JSON and frontmatter itself
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -39,7 +43,7 @@ const miss = { exists: false, valid: false, detail: 'No such file' }
 
 // Runs the workflow for one item. `script` maps a label prefix to a list of answers handed out
 // in order; the last answer repeats. Every call is recorded with its label and prompt.
-async function run(script, item = {}) {
+async function run(script, item = {}, extraArgs = {}) {
   const calls = []
   const queues = Object.fromEntries(Object.entries(script).map(([k, v]) => [k, [...v]]))
   const answer = (prefix) => {
@@ -63,6 +67,7 @@ async function run(script, item = {}) {
     dishDir: '/path/to/dish', repoRoot: '/path/to/repo', now: '2026-01-01T00:00:00Z', tier: 'two-star',
     deliverySlug: 'd', deliveryBranch: 'feat/d', gate: ['true'], maxParallel: 1, overrides: {}, promptOverrides: {},
     items: [{ slug: 'a', status: 'todo', dependsOn: [], heavy: false, packet: 'P', ...item }],
+    ...extraArgs,
   }
   const fn = new Function('args', 'phase', 'log', 'agent', 'parallel', 'pipeline', 'workflow', SRC)
   const ledger = await fn(args, () => {}, () => {}, agent, async (t) => Promise.all(t.map((f) => f())), undefined, undefined)
@@ -87,7 +92,7 @@ test('E2: a probe hit lands once with no transcription or redo', async () => {
   assert.ok(labels.indexOf('probe:a:0') < labels.indexOf('steward-land:a'))
   const probe = calls.find((c) => c.label === 'probe:a:0').prompt
   assert.ok(probe.includes(`awk 'NR==1 && /^---$/ {f=1; print; next} f {print} f && /^---$/ {exit}' '${VERDICT_PATH}'`))
-  assert.ok(probe.includes(`\${CLAUDE_PLUGIN_ROOT}/scripts/brigade-validate '${VERDICT_PATH}'`))
+  assert.ok(probe.includes(`\${CLAUDE_PLUGIN_ROOT}/scripts/brigade-validate --json '${VERDICT_PATH}'`))
   assert.match(probe, /never create, edit, move or delete any file/)
   assert.deepEqual(item.attempts, [{ agentType: item.attempts[0].agentType, result: 'done' }])
 })
@@ -154,7 +159,7 @@ test('E4: a FAIL from the fresh inspector is an ordinary FAIL and the next rung 
 test('E5: a miss after the fresh inspector blocks with the path and lands nothing', async () => {
   const { item, count, ledger } = await run({ 'inspect:': [pass()], 'probe:': [miss], redo: [pass()] })
   assert.equal(item.status, 'blocked')
-  assert.equal(item.blockedReason, `verdict file missing after a fresh inspector: ${VERDICT_PATH}`)
+  assert.ok(item.blockedReason.startsWith(`verdict file missing after a fresh inspector: ${VERDICT_PATH}`), item.blockedReason)
   assert.equal(count(/^steward-land:/), 0)
   assert.equal(count(/:redo$/), 1)
   assert.equal(count(/^cook:/), 1)
@@ -174,9 +179,12 @@ test('E5: the fresh inspector\'s own verdictDoc is transcribed before the item b
 
 test('E2: a trivial-only FAIL still lands when its file says FAIL with trivial_only: true', async () => {
   const trivial = { verdict: 'FAIL', verdictPath: VERDICT_PATH, trivialOnly: true, findings: [] }
-  const { item, calls } = await run({ 'inspect:': [trivial], 'probe:': [hit] })
+  const { item } = await run({ 'inspect:': [trivial], 'probe:': [hit] })
   assert.equal(item.status, 'done')
-  assert.match(calls.find((c) => c.label.startsWith('probe:')).prompt, /verdict: FAIL together with trivial_only: true/)
+  // Judged from raw output: a file that says FAIL with trivial_only: true lands a trivial-only FAIL.
+  const front = VERDICT_DOC.split('\n## Verdict')[0].replace('verdict: PASS', 'verdict: FAIL').replace('trivial_only: false', 'trivial_only: true')
+  const raw = await run({ 'inspect:': [trivial], 'probe:': [{ exists: true, valid: true, detail: 'ok', frontmatter: front, validatorOutput: validatorJson() }] })
+  assert.equal(raw.item.status, 'done')
 })
 
 test('E1: the probe reads the whole frontmatter, so trivial_only shows past several findings', async () => {
@@ -207,4 +215,75 @@ test('E1: the probe reads the whole frontmatter, so trivial_only shows past seve
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// brigade-validate --json output for one clean verdict file, from the real script.
+function validatorJson(problems = [], warnings = []) {
+  return JSON.stringify({ checked: 1, ok: problems.length === 0, results: [{ file: VERDICT_PATH, doc: 'verdict', problems, warnings }] }, null, 2)
+}
+const FRONT = VERDICT_DOC.split('\n## Verdict')[0]
+
+test('E9: the real validator\'s JSON for a written verdict is judged a hit and lands', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'verdict-json-'))
+  const file = path.join(dir, 'a-verdict.md')
+  fs.writeFileSync(file, `${VERDICT_DOC}\n## Findings\nNone.\n\n## Evidence check\nRe-ran the gate.\n`.replace('model: m', 'model: claude-sonnet-5-5'))
+  const out = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'brigade-validate'), '--json', file], { encoding: 'utf8' })
+  const { item, count } = await run({ 'inspect:': [pass()], 'probe:': [{ exists: true, valid: true, detail: 'ok', frontmatter: FRONT, validatorOutput: out }] })
+  assert.equal(item.status, 'done')
+  assert.equal(count(/^steward-land:/), 1)
+  // A warning in the JSON is not a hit, whatever the steward's own valid flag says.
+  const warned = await run({ 'inspect:': [pass()], 'probe:': [{ exists: true, valid: true, detail: 'ok', frontmatter: FRONT, validatorOutput: validatorJson([], ['placeholder model']) }], redo: [pass()] })
+  assert.equal(warned.count(/:redo$/), 1)
+  assert.equal(warned.item.status, 'blocked')
+})
+
+test('E6: a validator that prints nothing blocks as a broken validator, with no transcription or redo', async () => {
+  for (const output of ['', '   \n']) {
+    const { item, count } = await run({
+      'inspect:': [pass({ verdictDoc: VERDICT_DOC })],
+      'probe:': [{ exists: true, valid: false, detail: 'rc=0, no output', frontmatter: FRONT, validatorOutput: output }],
+      'transcribe:': [{ ok: true, detail: 'written' }], redo: [pass()],
+    })
+    assert.equal(item.status, 'blocked')
+    assert.match(item.blockedReason, /^validator broken, verdict not judged: brigade-validate printed nothing/)
+    assert.equal(count(/^transcribe:|:redo$|^steward-land:/), 0)
+  }
+  // Output that is not the validator's JSON, such as a module load error, is broken too.
+  const garbled = await run({ 'inspect:': [pass()], 'probe:': [{ exists: true, valid: false, detail: 'x', frontmatter: FRONT, validatorOutput: 'SyntaxError: Cannot use import statement' }] })
+  assert.match(garbled.item.blockedReason, /^validator broken/)
+})
+
+test('E7: a verdict file already on disk is never transcribed over; a fresh inspector writes it', async () => {
+  const invalid = { exists: true, valid: false, detail: 'there', frontmatter: FRONT, validatorOutput: validatorJson(['missing verdict key: reran_gate']) }
+  const { item, count, calls } = await run({
+    'inspect:': [pass({ verdictDoc: VERDICT_DOC })], 'probe:': [invalid, hit],
+    'transcribe:': [{ ok: true, detail: 'written' }], redo: [pass({ verdictDoc: VERDICT_DOC })],
+  })
+  assert.equal(count(/^transcribe:/), 0)
+  assert.equal(count(/:redo$/), 1)
+  assert.equal(item.status, 'done')
+  assert.deepEqual(item.reconstructed, [])
+  // The redo's file is still invalid: it blocks, still without writing over the file.
+  const stuck = await run({ 'inspect:': [pass({ verdictDoc: VERDICT_DOC })], 'probe:': [invalid], redo: [pass({ verdictDoc: VERDICT_DOC })] })
+  assert.equal(stuck.count(/^transcribe:/), 0)
+  assert.match(stuck.item.blockedReason, /^verdict file invalid after a fresh inspector/)
+  // When the transcriber does run, its shell refuses to replace an existing file.
+  const healed = await run({ 'inspect:': [pass({ verdictDoc: VERDICT_DOC })], 'probe:': [miss, hit], 'transcribe:': [{ ok: true, detail: 'written' }] })
+  assert.equal(healed.count(/^transcribe:/), 1)
+  assert.ok(healed.calls.find((c) => c.label.startsWith('transcribe:')).prompt.includes(`set -o noclobber; cat > '${VERDICT_PATH}'`))
+  void calls
+})
+
+test('E8: the validator path comes from args.validator, with no cache scan', async () => {
+  const validator = '/path/to/plugin/scripts/brigade-validate'
+  const { calls } = await run({ 'inspect:': [pass()], 'probe:': [hit] }, {}, { validator })
+  for (const label of ['probe:a:0', 'steward-land:a']) {
+    const prompt = calls.find((c) => c.label === label).prompt
+    assert.ok(prompt.includes(`'${validator}'`), label)
+    assert.ok(!prompt.includes('CLAUDE_PLUGIN_ROOT'), label)
+    assert.ok(!/highest-version/.test(prompt), label)
+  }
+  const fallback = (await run({ 'inspect:': [pass()], 'probe:': [hit] })).calls.find((c) => c.label === 'probe:a:0').prompt
+  assert.ok(!/highest-version/.test(fallback))
+  assert.match(fallback, /never search the plugin cache/)
 })

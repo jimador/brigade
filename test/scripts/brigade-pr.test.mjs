@@ -474,3 +474,51 @@ test('a switched-off tool is skipped, and the brief carries the configured lense
   assert.doesNotMatch(text, /- Scope\./)
   assert.match(text, /error\[review:rule-name\]/)
 })
+
+test('redteam run from a delivery worktree reviews that worktree\'s head, not the main checkout\'s', () => {
+  const { dir, head: mainHead } = fixture()
+  const tree = path.join(dir, '.brigade', 'worktrees', 'd')
+  const g = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=alex', '-c', 'user.email=alex@example.com',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { stdio: 'pipe' }).toString().trim()
+  g(dir, 'worktree', 'add', '-q', '-b', 'feat/d', tree)
+  fs.writeFileSync(path.join(tree, 'delivery.js'), 'export const d = 1\n')
+  g(tree, 'add', 'delivery.js')
+  g(tree, 'commit', '-q', '-m', 'delivery')
+  const treeHead = g(tree, 'rev-parse', 'HEAD')
+  assert.notEqual(treeHead, mainHead)
+  const r = spawnSync(process.execPath, [PR, 'redteam', '--json'], {
+    cwd: tree, encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PROJECT_DIR: '', BRIGADE_PROJECT_DIR: '', BRIGADE_HOME: path.join(dir, 'home'), PATH: stubPath(dir, ['claude']) },
+  })
+  const p = JSON.parse(r.stdout)
+  assert.equal(p.head, treeHead, r.stderr)
+  assert.equal(p.range, `main...${treeHead}`)
+  // A project dir set to the main checkout still reads the worktree the command runs in.
+  const pinned = spawnSync(process.execPath, [PR, 'redteam', '--json'], {
+    cwd: tree, encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home'), PATH: stubPath(dir, ['claude']) },
+  })
+  assert.equal(JSON.parse(pinned.stdout).head, treeHead, pinned.stderr)
+})
+
+test('the default Claude verify grants the brief and findings folders with --add-dir', () => {
+  const { dir } = fixture()
+  const briefFile = path.join(dir, '.brigade', 'dishes', 'dish', 'reports', 'red-team-brief.md')
+  const findings = path.join(dir, '.brigade', 'dishes', 'dish', 'reports', 'find.txt')
+  const p = JSON.parse(pr(dir, ['redteam', '--brief', briefFile, '--findings', findings, '--json'], { PATH: stubPath(dir, ['claude']) }).out)
+  assert.equal(p.verify.tool, 'claude')
+  const reports = path.dirname(briefFile)
+  assert.ok(p.verify.command.endsWith(`--add-dir "${reports}" "${reports}"`), p.verify.command)
+})
+
+test('the red-team brief carries frontmatter that brigade-validate accepts', () => {
+  const { dir, head } = fixture()
+  const briefFile = path.join(dir, '.brigade', 'dishes', 'dish', 'reports', 'red-team-brief.md')
+  pr(dir, ['redteam', '--brief', briefFile, '--json'], { PATH: stubPath(dir, ['claude']) })
+  const text = fs.readFileSync(briefFile, 'utf8')
+  assert.match(text, /^---\ndoc: red_team_brief\nschema: 1\ndish: dish\n/)
+  assert.match(text, new RegExp(`^range: main\\.\\.\\.${head}$`, 'm'))
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'brigade-validate'), briefFile], { cwd: dir, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stdout)
+  assert.match(r.stdout, /^ok\s+\S*red-team-brief\.md \(red_team_brief\)$/m, r.stdout)
+})

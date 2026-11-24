@@ -27,6 +27,7 @@ conformance of the artifacts it reviews.
   - `roadmap_batch`
   - `review_report`
   - `red_team`
+  - `red_team_brief`
   - `ledger`
   - `heuristic`
   - `learnings`
@@ -649,6 +650,27 @@ fixing commit and its failing-first test, or the recorded decision). `verdict: c
 when no `error` and no undecided `warning` survives; `stopped` when a pass could not run;
 `override` needs the human's `Override: <name>, <reason>` line in the body. Budget: ≤ 150
 lines. Authority: the two pass outputs on disk.
+
+### `red_team_brief`: the reviewers' brief (`reports/red-team-brief.md`)
+
+Producer: `brigade-pr redteam --brief` (`HANDOFF.md` § 3), never a model. Consumers: the find
+and verify passes. It is rewritten on every `redteam` run, so it always names the head under
+review; the round's result goes in `red_team`, not here.
+
+---
+doc: red_team_brief
+schema: 1
+dish: <dish-slug>                 # present when the brief sits under .brigade/dishes/<dish>/
+role: planner
+model: brigade-pr                 # written by the script, not a model
+created: 2026-07-04T03:10:00Z
+head: 0123abcdef                  # the sha the passes review
+range: main...0123abcdef
+lenses: [correctness, scope]
+---
+
+Body: the range, the find pass and its lenses, the verify pass's rules and the finding format.
+No required sections and no budget. Authority: the resolved `review.redTeam` config.
 
 ### `ledger` — cook working memory (`.brigade/dishes/<dish>/state/<item>.md`)
 

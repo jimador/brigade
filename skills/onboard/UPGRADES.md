@@ -61,6 +61,21 @@ how it is run. `touches` is `none`, or any comma-separated mix of `tickets`, `di
 exact. An entry with `touches: none` changes procedure only: open work picks it up at its
 next phase and the pass records it without edits.
 
+### 0.54.0
+
+- touches: dishes
+- what: the helper scripts carry `scripts/package.json` (`"type": "module"`), so an installed copy
+  under a folder whose `package.json` says `commonjs` still runs instead of exiting 0 with no output.
+  `brigade-execute` takes the validator's absolute path as `args.validator`, judges
+  `brigade-validate --json` output itself, blocks on a validator that prints nothing as a broken
+  validator rather than a missing verdict, and never transcribes over a verdict file already on disk.
+  `brigade-pr` reads the git history of the worktree it runs in, the default Claude verify command
+  grants the brief and findings folders with `--add-dir`, and the red-team brief carries
+  `doc: red_team_brief` frontmatter. A verify command copied into a config layer keeps the old text;
+  add `--add-dir "{briefDir}" "{findingsDir}"` to it by hand.
+- find: open dishes whose `reports/red-team-brief.md` has no frontmatter.
+- change: re-run `brigade-pr redteam --brief <that path>` from the delivery worktree to rewrite it.
+
 ### 0.53.3
 
 - touches: dishes, roadmaps
