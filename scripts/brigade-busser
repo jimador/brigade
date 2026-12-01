@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// brigade-busser — clears the table after a dish. It looks at finished dishes and lists what
+// brigade-busser: clears the table after a dish. It looks at finished dishes and lists what
 // is safe to clean up: item worktrees and item branches the dish recorded that are already
 // merged and clean, the dish folder's scratch, and the dish's own leftover coordination lease.
 // Everything else is kept, with the reason.
@@ -524,7 +524,7 @@ function recheck(ctx, slug, row, state) {
     surveyLease(ctx, slug, probe)
     const still = probe.would_remove.find((r) => r.kind === 'lease')
     if (!still) return (probe.kept[0] && probe.kept[0].reason) || 'changed'
-    if (row.owner && still.owner !== row.owner) return 'changed-hands'
+    if (!row.owner || still.owner !== row.owner) return 'changed-hands'
     return null
   }
   return 'unknown-kind'
@@ -540,9 +540,9 @@ function act(ctx, slug, row, state) {
   } else if (row.kind === 'scratch') {
     removePath(row.path, [state.dir], ctx.root)
   } else if (row.kind === 'lease') {
-    // brigade-coord moves the lease aside to an archive file rather than deleting it, so a
-    // freed lease can still be read afterwards.
-    execFileSync(process.execPath, [path.join(SELF_DIR, 'brigade-coord'), 'break', slug, '--force'], {
+    // Released as its owner, with the owner token the lease file itself names, so
+    // brigade-coord's own checks still apply and nothing is forced.
+    execFileSync(process.execPath, [path.join(SELF_DIR, 'brigade-coord'), 'release', slug, row.owner], {
       cwd: ctx.root, stdio: ['ignore', 'pipe', 'pipe'],
     })
   }

@@ -197,7 +197,7 @@ The busser is the cleanup role, named after the restaurant busser who clears tab
 
 - Item worktrees and item branches the dish recorded in its cook reports' `branch` field, only when `git merge-base --is-ancestor` proves them merged into main or the delivery branch and the worktree is clean.
 - The dish folder's scratch folders: `runs/`, `frames/`, `tmp/`, `scratch/`. A run folder that lists artifacts it produced is kept as not-stored.
-- The finished dish's own leftover lease, once its last heartbeat is older than `busser.staleLeaseHours`. It is freed with `brigade-coord break <slug> --force`, which archives the lease file. Another dish's lease is never touched.
+- The finished dish's own leftover lease, once its last heartbeat is older than `busser.staleLeaseHours`. It is released through `brigade-coord release` with the owner token the lease file names, so nothing is forced. Another dish's lease is never touched.
 
 **What it keeps.** The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`. Every row it will not remove carries a reason: `protected` (main, the delivery branch, the default branch, a branch checked out in a worktree it does not own), `not-created-by-dish`, `not-contained` (squash-merged or unmerged), `unknown`, `retention` (younger than `keepScratchDays`), or refused as `dirty` or `symlink`.
 

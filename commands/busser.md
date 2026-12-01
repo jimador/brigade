@@ -15,8 +15,8 @@ keeps or refuses, with reasons. It changed nothing.
 1. Show it as one table per dish that has rows: path, would remove / kept / refused, reason,
    size. Say which dishes are unfinished and were skipped, the total bytes that would be
    freed, and the disk budget line from `extra` (call out `budget_warning: true`).
-2. Ask the user which dishes to clean, with AskUserQuestion. Apply only after the user says
-   yes, and only for the dishes they named.
+2. Ask the user which dishes to clean, with AskUserQuestion.
+   Apply only after the user says yes, and only for the dishes they named.
 3. For each approved dish, save that dish's dry-run JSON to a scratch file outside the repo
    and run `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser" --dish <slug> --apply --from <file> --record`,
    then `brigade-validate` on the report path it prints as `recorded`.
