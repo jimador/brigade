@@ -61,6 +61,15 @@ how it is run. `touches` is `none`, or any comma-separated mix of `tickets`, `di
 exact. An entry with `touches: none` changes procedure only: open work picks it up at its
 next phase and the pass records it without edits.
 
+### 0.55.0
+
+- touches: none
+- what: `brigade-config` resolves a station profile as a config layer that sits right after the
+  defaults, picked by the `station` setting (default `code`) from `config.md`, any JSON layer,
+  `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
+  `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
+  `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+
 ### 0.54.0
 
 - touches: dishes
