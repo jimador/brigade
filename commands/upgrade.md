@@ -11,5 +11,5 @@ allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brigade-onboard:*), Bash(${CLA
 
 Follow `skills/onboard/UPGRADES.md` (read the gap, inventory open work, plan, confirm once,
 apply, verify and record) using the status above as the gap. When a pending entry touches `stations`, the inventory
-also lists the team and personal stations with `brigade-config stations --json`. If `drift` is also true and
+also lists the personal, team and local station files with `brigade-config stations --json`. If `drift` is also true and
 `board-config` is pending, finish that with `skills/onboard/SKILL.md` first.

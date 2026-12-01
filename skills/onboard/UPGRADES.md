@@ -58,10 +58,11 @@ finds nothing and changes nothing.
 Newest first. One entry per plugin version that changes what open work should contain or
 how it is run. `touches` is `none`, or any comma-separated mix of `tickets`, `dishes`,
 `roadmaps` and `stations` (`dishes` covers their `plan.html`); the status script reads it, so
-keep the line exact. `stations` means the team and personal station definitions, not the
-stations the plugin ships: for such an entry the inventory adds every station
-`brigade-config stations --json` lists, and its `find` reads station values only through
-`brigade-config`. An entry with `touches: none` changes procedure only: open work picks it up at its
+keep the line exact. `stations` means the station files people keep, not the ones the plugin
+ships: personal `~/.brigade/config-<id>.json`, team `brigade.config-<id>.json` at the repo root
+and local `.brigade/config.local-<id>.json`, each with its optional `.md` guidance. For such
+an entry the inventory adds every station `brigade-config stations --json` lists, and its
+`find` reads station values only through `brigade-config` (`station show <id> --json`). An entry with `touches: none` changes procedure only: open work picks it up at its
 next phase and the pass records it without edits.
 
 An `### Unreleased` entry, when present, sits at the top and collects changes that ship in the
@@ -71,11 +72,14 @@ only versioned headings, so it is never applied before then.
 ### Unreleased
 
 - touches: none
-- what: `brigade-config` resolves a station profile as a config layer that sits right after the
-  defaults, picked by the `station` setting (default `code`) from `config.md`, any JSON layer,
-  `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
-  `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
-  `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+- what: a station is a named config profile. `brigade-config` reads `config-<id>.json` beside each
+  config file it already reads (the plugin's `config/`, `~/.brigade/`, `brigade.config-<id>.json`
+  at the repo root for a team, `.brigade/config.local-<id>.json`), merged after that location's
+  base file, with optional guidance in `config-<id>.md`. The station is picked by `--station`,
+  `BRIGADE_STATION`, the `station` key, or the plugin's /config menu, which the hooks module
+  passes to scripts as `BRIGADE_USER_STATION`; the default is `code`, which changes nothing, so
+  open work needs no edit. `brigade-config stations`, `station show <id>` and
+  `resolve --origins` show what is defined and where each value came from.
 - what (onboarding and upgrade): the upgrade check runs first at session start, so its notice is
   the first line the hook prints, and a session with nothing to upgrade sees the same output as
   before. `brigade-onboard detect` reports `is_git_repo` and the `stations` you can pick. The

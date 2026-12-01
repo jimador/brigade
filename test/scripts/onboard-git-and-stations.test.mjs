@@ -184,6 +184,39 @@ test('the upgrade ledger accepts the stations touches word', () => {
   }
 })
 
+test('a repo station file counts as work to upgrade, a personal one alone does not', () => {
+  const plug = tmp('onboard-plug')
+  fs.mkdirSync(path.join(plug, '.claude-plugin'))
+  fs.mkdirSync(path.join(plug, 'skills', 'onboard'), { recursive: true })
+  fs.writeFileSync(path.join(plug, '.claude-plugin', 'plugin.json'), '{ "version": "2.0.0" }\n')
+  fs.writeFileSync(path.join(plug, 'skills', 'onboard', 'UPGRADES.md'), '## Ledger\n\n### 2.0.0\n\n- touches: stations\n')
+  const pending = (repo, env) => {
+    const r = run(ONBOARD, ['status', '--json'], { ...env, BRIGADE_PLUGIN_ROOT: plug })
+    assert.equal(r.status, 0, r.stderr)
+    return JSON.parse(r.stdout).work_upgrades_pending
+  }
+  // Only a personal station file: nothing in the repo to upgrade.
+  const personal = tmp('onboard-personal')
+  const env = cleanEnv(personal)
+  fs.mkdirSync(env.BRIGADE_HOME, { recursive: true })
+  fs.writeFileSync(path.join(env.BRIGADE_HOME, 'config-lights.json'), '{}\n')
+  assert.deepEqual(pending(personal, env), [])
+  // A team station file at the repo root.
+  const team = tmp('onboard-team')
+  fs.writeFileSync(path.join(team, 'brigade.config-lights.json'), '{}\n')
+  assert.deepEqual(pending(team, cleanEnv(team)), ['2.0.0'])
+  // A local station file under .brigade/.
+  const local = tmp('onboard-local')
+  fs.mkdirSync(path.join(local, '.brigade'))
+  fs.writeFileSync(path.join(local, '.brigade', 'config.local-lights.json'), '{}\n')
+  assert.deepEqual(pending(local, cleanEnv(local)), ['2.0.0'])
+  // A file that only looks close is not a station file.
+  const near = tmp('onboard-near')
+  fs.writeFileSync(path.join(near, 'brigade.config.json'), '{}\n')
+  fs.writeFileSync(path.join(near, 'brigade.config-.json'), '{}\n')
+  assert.deepEqual(pending(near, cleanEnv(near)), [])
+})
+
 test('a ledger entry that touches stations is pending for a repo with work', () => {
   const plug = tmp('onboard-plug')
   fs.mkdirSync(path.join(plug, '.claude-plugin'))

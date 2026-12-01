@@ -103,8 +103,9 @@ which keys those were. Only when the file does not exist yet: copy
 `verification_gate`, `test_convention`, `remote_pr`, `station`.
 
 **station**: write the picked id as `- station: <id>` in the `## Repo` section of
-`.brigade/config.md`. Read station values only through `brigade-config`, never from where
-the station is defined.
+`.brigade/config.md`. A team's own station is shared as `brigade.config-<id>.json` at the
+repo root. Read station values only through `brigade-config` (`stations`, `station show`,
+`resolve`), never by opening a station file.
 
 **store block**, only with consent from Plan: run
 `${CLAUDE_PLUGIN_ROOT}/scripts/brigade-onboard store-block`. It writes the station's

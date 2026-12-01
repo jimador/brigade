@@ -153,8 +153,27 @@ function roadmapFolders(root) {
     .filter((dir) => fs.existsSync(path.join(dir, 'ROADMAP.md')))
 }
 
-// Whether the repo has any work an upgrade pass could touch: a board config, a dish or a
-// roadmap.
+// Whether the repo has station files of its own: a team one, brigade.config-<id>.json at the
+// repo root, or a local one, .brigade/config.local-<id>.json. It only checks that one exists
+// and reads none, because status runs at every session start and must not spawn
+// brigade-config; station values come from brigade-config everywhere else. Personal station
+// files in ~/.brigade/ alone never count: they follow the person from repo to repo and are not
+// this repo's open work.
+const TEAM_STATION_FILE = /^brigade\.config-[A-Za-z0-9][A-Za-z0-9_-]*\.json$/
+const LOCAL_STATION_FILE = /^config\.local-[A-Za-z0-9][A-Za-z0-9_-]*\.json$/
+function hasRepoStations(root) {
+  const found = (dir, re) => {
+    try {
+      return fs.readdirSync(dir).some((name) => re.test(name))
+    } catch {
+      return false
+    }
+  }
+  return found(root, TEAM_STATION_FILE) || found(path.join(root, '.brigade'), LOCAL_STATION_FILE)
+}
+
+// Whether the repo has any work an upgrade pass could touch: a board config, a dish, a
+// roadmap or a station file of the repo's own.
 function hasWork(root) {
   if (fs.existsSync(path.join(root, '.brigade', 'config.md'))) return true
   try {
@@ -162,7 +181,8 @@ function hasWork(root) {
   } catch {
     // no dishes folder
   }
-  return roadmapFolders(root).length > 0
+  if (roadmapFolders(root).length > 0) return true
+  return hasRepoStations(root)
 }
 
 // The ledger versions above the recorded work version, up to the installed one, whose

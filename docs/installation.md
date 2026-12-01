@@ -77,7 +77,7 @@ Open work means board tickets that are not `done`, dishes under `.brigade/dishes
 
 Each plugin version that changes what open work should contain gets an entry in the ledger, [`skills/onboard/UPGRADES.md`](../skills/onboard/UPGRADES.md), newest first. An entry has:
 
-- **touches:** what it changes. `none` means the version changed procedure only, so open work picks it up at its next phase and nothing is edited. Otherwise it names any mix of `tickets`, `dishes`, `roadmaps` and `stations`. `stations` means your team and personal station definitions, which the pass lists with `brigade-config stations`.
+- **touches:** what it changes. `none` means the version changed procedure only, so open work picks it up at its next phase and nothing is edited. Otherwise it names any mix of `tickets`, `dishes`, `roadmaps` and `stations`. `stations` means the station files you keep: `~/.brigade/config-<id>.json` for yourself, `brigade.config-<id>.json` at the repo root for a team, and `.brigade/config.local-<id>.json` for one repo, each with its optional guidance file. The pass lists them with `brigade-config stations`.
 - **find:** a content check that spots the artifacts needing the change, for example a plan missing a section. It looks at what the file says, never at a version number, so running the pass twice changes nothing the second time.
 - **change:** the edit to make on each match.
 
