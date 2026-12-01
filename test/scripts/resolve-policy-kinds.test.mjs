@@ -1,11 +1,11 @@
 // Tests for resolvePolicy's per-kind routes in workflows/config.js. One test per guarantee:
 //   K1  a repo with no station and the code station resolve exactly as the base commit did,
 //       plus an empty kinds map and the busser agent
-//   K2  each kind gets its agent, heavy agent, gate and both ladders; a kind with no gate runs
-//       the repo gate, and heavy: true sets startHeavy
-//   K3  the code station's kinds (cook null, heavy false) each take exactly the tier ladder
+//   K2  each kind gets its agent, heavy agent, gate and both ladders; a kind with no gate has
+//       gate null so execute falls back, and heavy: true sets startHeavy
+//   K3  the code station's kinds (no agent, heavy false) each take exactly the tier ladder
 //   K4  turned-off kinds, kinds with no id and prototype names get no route
-//   K5  a station ladder replaces the tier ladder; null keeps it
+//   K5  a kind's own ladder replaces the tier ladder for that kind only
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,11 +25,11 @@ const withNewFields = (base) => ({ ...base, agents: { ...base.agents, busser: 'b
 const STATION = {
   config: {
     station: 'render',
-    kinds: {
-      clip: { enabled: true, cook: 'acme:clip-cook', heavy: false, gate: ['clip-check --strict'] },
-      layout: { enabled: true, cook: 'acme:layout-cook', heavyAgent: 'acme:layout-cook-heavy', heavy: true },
-      feature: { enabled: false },
-    },
+    kinds: [
+      { id: 'clip', enabled: true, agent: 'acme:clip-cook', heavy: false, gate: ['clip-check --strict'] },
+      { id: 'layout', enabled: true, agent: 'acme:layout-cook', heavyAgent: 'acme:layout-cook-heavy', heavy: true },
+      { id: 'feature', enabled: false },
+    ],
   },
 }
 
@@ -56,7 +56,7 @@ test('K2: each kind gets its agents, gate and ladders', () => {
     layout: {
       agent: 'acme:layout-cook',
       heavyAgent: 'acme:layout-cook-heavy',
-      gate: ['repo-gate'],
+      gate: null,
       attempts: ['acme:layout-cook', 'acme:layout-cook', 'acme:layout-cook-heavy'],
       heavyAttempts: ['acme:layout-cook-heavy', 'acme:layout-cook-heavy'],
       startHeavy: true,
@@ -64,9 +64,8 @@ test('K2: each kind gets its agents, gate and ladders', () => {
   })
   // The three-star ladder has only heavy rungs, so a kind climbs its heavy agent there.
   assert.deepEqual(resolvePolicy('three-star', STATION).kinds.clip.attempts, ['brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy'])
-  // An id-keyed list reads the same as the map.
-  const list = Object.entries(STATION.config.kinds).map(([id, k]) => ({ id, ...k }))
-  assert.deepEqual(resolvePolicy('two-star', { kinds: list }, ['repo-gate']).kinds, resolvePolicy('two-star', STATION, ['repo-gate']).kinds)
+  // Kinds are a list keyed by id; a map is not read.
+  assert.deepEqual(resolvePolicy('two-star', { kinds: { clip: { agent: 'x' } } }).kinds, {})
   // A configured heavy cook is the heavy rung of a kind that names none.
   const swapped = resolvePolicy('two-star', { config: { ...STATION.config, models: { cookHeavy: 'acme:big' } } })
   assert.equal(swapped.kinds.clip.heavyAgent, 'acme:big')
@@ -75,17 +74,17 @@ test('K2: each kind gets its agents, gate and ladders', () => {
 })
 
 // The code station's kinds as the plugin defaults write them: every one on, no cook of its own.
-const CODE_KINDS = Object.fromEntries(['feature', 'bug', 'chore', 'docs', 'research', 'contract']
-  .map((id) => [id, { enabled: true, cook: null, heavy: false, packet: 'work', evidence: [] }]))
+const CODE_KINDS = ['feature', 'bug', 'chore', 'docs', 'research', 'contract'].map((id) => ({ id, enabled: true, heavy: false }))
+const CODE_IDS = CODE_KINDS.map((k) => k.id)
 
 test('K3: each code station kind takes exactly the tier ladder and the repo gate', () => {
   for (const tier of ['one-star', 'two-star', 'three-star']) {
-    const policy = resolvePolicy(tier, { config: { station: 'code', kinds: CODE_KINDS, ladder: null } }, ['repo-gate'])
-    const legacy = resolvePolicy(tier, {}, ['repo-gate'])
-    assert.deepEqual(Object.keys(policy.kinds), Object.keys(CODE_KINDS))
-    for (const id of Object.keys(CODE_KINDS)) {
+    const policy = resolvePolicy(tier, { config: { station: 'code', kinds: CODE_KINDS } })
+    const legacy = resolvePolicy(tier, {})
+    assert.deepEqual(Object.keys(policy.kinds), CODE_IDS)
+    for (const id of CODE_IDS) {
       assert.deepEqual(policy.kinds[id], {
-        agent: 'brigade:brigade-cook', heavyAgent: 'brigade:brigade-cook-heavy', gate: ['repo-gate'],
+        agent: 'brigade:brigade-cook', heavyAgent: 'brigade:brigade-cook-heavy', gate: null,
         attempts: legacy.attempts, heavyAttempts: legacy.heavyAttempts, startHeavy: false,
       })
     }
@@ -100,18 +99,17 @@ test('K3: each code station kind takes exactly the tier ladder and the repo gate
 })
 
 test('K4: turned-off kinds, kinds with no id and prototype names get no route', () => {
-  const policy = resolvePolicy('two-star', { kinds: [{ cook: 'x' }, { id: 'off', enabled: false }, { id: '__proto__', cook: 'x' }, { id: 'ok', cook: 'x', gate: [] }] }, ['g'])
+  const policy = resolvePolicy('two-star', { kinds: [{ agent: 'x' }, { id: 'off', enabled: false }, { id: '__proto__', agent: 'x' }, { id: 'ok', agent: 'x', gate: [] }] })
   assert.deepEqual(Object.keys(policy.kinds), ['ok'])
-  // An empty gate list never removes the gate: the kind runs the repo gate.
-  assert.deepEqual(policy.kinds.ok.gate, ['g'])
+  // An empty gate list is no gate of its own, so execute falls back to the station's gate.
+  assert.equal(policy.kinds.ok.gate, null)
   assert.ok(!('feature' in resolvePolicy('two-star', STATION).kinds))
 })
 
-test('K5: a station ladder replaces the tier ladder, rung for rung', () => {
-  const ladder = ['brigade:brigade-cook', 'brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy']
-  const policy = resolvePolicy('two-star', { config: { ...STATION.config, ladder } })
-  assert.deepEqual(policy.attempts, ladder)
-  assert.deepEqual(policy.kinds.clip.attempts, ['acme:clip-cook', 'brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy'])
-  // null keeps the tier's ladder.
-  assert.deepEqual(resolvePolicy('two-star', { config: { ladder: null } }).attempts, GOLDEN.two.attempts)
+test('K5: a kind ladder replaces the tier ladder for that kind only', () => {
+  const ladder = ['acme:clip-cook', 'acme:clip-cook-heavy']
+  const policy = resolvePolicy('two-star', { config: { kinds: [{ id: 'clip', agent: 'acme:clip-cook', ladder }, { id: 'plain', agent: 'acme:plain' }] } })
+  assert.deepEqual(policy.kinds.clip.attempts, ladder)
+  assert.deepEqual(policy.kinds.plain.attempts, ['acme:plain', 'acme:plain', 'brigade:brigade-cook-heavy'])
+  assert.deepEqual(policy.attempts, GOLDEN.two.attempts)
 })

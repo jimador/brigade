@@ -24,7 +24,7 @@ if (A === null || typeof A !== 'object') return invalidArgs()
 // Tier policy first, then the operator's config layers folded over it: cook and
 // inspector agent types, parallelism, and the circuit-breaker thresholds are all
 // overridable without touching this script.
-const POLICY = resolvePolicy(A.tier, A.overrides, A && Array.isArray(A.gate) ? A.gate : null)
+const POLICY = resolvePolicy(A.tier, A.overrides)
 // Where item worktrees live. Unset keeps the usual <repo>/.brigade/worktrees and every
 // prompt reads exactly as before; a bad value stops the run at entry, like a bad arg.
 const WORKTREES = resolveWorktreeRoot(A && A.repoRoot, A && A.overrides)
@@ -32,18 +32,44 @@ const WORKTREES = resolveWorktreeRoot(A && A.repoRoot, A && A.overrides)
 const deliveryWorktree = () => `${WORKTREES.root}/${A.deliverySlug}`
 const itemWorktree = (item) => `${WORKTREES.root}/${A.deliverySlug}--${item.slug}`
 // An item can name its own station; otherwise it runs in the dish's station. The dish's
-// station is resolved in `overrides`. Every other station an item names arrives already
-// resolved in args.stations (the planner runs `brigade-config resolve --json --station <id>`
-// once per distinct station), and its policy is worked out once here and reused.
+// station is resolved in `overrides` and `promptOverrides`. Every other station an item names
+// arrives already resolved in args.stations: the planner runs `brigade-config resolve --json
+// --station <id>` once per distinct station and passes that output, with the station's
+// `brigade-config prompts --json --station <id>` output under `prompts`. Each station's policy
+// and prompt additions are worked out once here and reused.
 const DISH_STATION = A && typeof A.station === 'string' && A.station ? A.station : null
 const STATION_POLICIES = {}
 const policyFor = (stationId) => {
   if (!stationId || stationId === DISH_STATION) return POLICY
   if (!Object.prototype.hasOwnProperty.call(STATION_POLICIES, stationId)) {
     const resolved = A.stations && Object.prototype.hasOwnProperty.call(A.stations, stationId) ? A.stations[stationId] : null
-    STATION_POLICIES[stationId] = resolved ? resolvePolicy(A.tier, resolved, Array.isArray(A.gate) ? A.gate : null) : null
+    STATION_POLICIES[stationId] = resolved ? resolvePolicy(A.tier, resolved) : null
   }
   return STATION_POLICIES[stationId]
+}
+const stationConfig = (stationId) => {
+  const resolved = A.stations && Object.prototype.hasOwnProperty.call(A.stations, stationId) ? A.stations[stationId] : null
+  return resolved && resolved.config ? resolved.config : resolved || {}
+}
+// The gate a station runs when a kind names none: the dish's own gate for the dish's station,
+// the station's resolved gate for any other, and the dish's gate when that station sets none.
+const stationGate = (stationId) => {
+  if (!stationId || stationId === DISH_STATION) return A.gate
+  const gate = stationConfig(stationId).gate
+  return Array.isArray(gate) && gate.length && gate.every((c) => typeof c === 'string') ? gate : A.gate
+}
+// The prompt additions (cook companions and the like) for the item's own station.
+const STATION_EXTRAS = {}
+const extrasFor = (item) => {
+  const stationId = stationOf(item)
+  if (!stationId || stationId === DISH_STATION) return PROMPT_EXTRAS
+  if (!Object.prototype.hasOwnProperty.call(STATION_EXTRAS, stationId)) {
+    const resolved = A.stations && A.stations[stationId]
+    const resolvedExtras = resolvePromptExtras(resolved && resolved.prompts)
+    if (resolvedExtras.dropped) blog('planner', `prompt overrides for station ${stationId} carried no text`)
+    STATION_EXTRAS[stationId] = resolvedExtras.extras
+  }
+  return STATION_EXTRAS[stationId]
 }
 const stationOf = (item) => (typeof item.station === 'string' && item.station ? item.station : DISH_STATION)
 // Every item's station has to be resolved and its kind has to be one that station turns on,
@@ -57,14 +83,17 @@ const KIND_ERRORS = (A && Array.isArray(A.items) ? A.items : []).flatMap((item) 
   const known = Object.keys(policy.kinds)
   return [`item ${item.slug} has kind ${JSON.stringify(item.kind)}, which the station does not define${known.length ? ` (known kinds: ${known.join(', ')})` : ' (it defines no kinds)'}`]
 })
-// The route one item takes in its station: its kind's agents, gate and ladder, or the
-// station's usual ones, plus the inspector that station uses.
+// The route one item takes in its station: its kind's agents and ladder, or the station's
+// usual ones, the inspector that station uses, and a gate that falls back from the kind's
+// own to the item station's and then the dish's.
 const routeFor = (item) => {
-  const policy = policyFor(stationOf(item)) || POLICY
+  const stationId = stationOf(item)
+  const policy = policyFor(stationId) || POLICY
   const kind = item.kind != null ? policy.kinds[item.kind] : null
   const inspector = policy.agents.inspector
-  if (!kind) return { gate: A.gate, ladder: item.heavy ? policy.heavyAttempts : policy.attempts, inspector }
-  return { gate: kind.gate || A.gate, ladder: item.heavy || kind.startHeavy ? kind.heavyAttempts : kind.attempts, inspector }
+  const gate = (kind && kind.gate) || stationGate(stationId) || A.gate
+  if (!kind) return { gate, ladder: item.heavy ? policy.heavyAttempts : policy.attempts, inspector }
+  return { gate, ladder: item.heavy || kind.startHeavy ? kind.heavyAttempts : kind.attempts, inspector }
 }
 
 // Every item worktree is made and released through this pair, so another way of isolating
@@ -78,16 +107,16 @@ const makeWorkspace = (item) => {
 const releaseWorkspace = (path) => `git -C ${A.repoRoot} worktree remove ${path}`
 
 // One line per item or attempt change: dispatched, verdict, rework, landed, failed. The
-// workflow cannot write files, so the lines come back in the result as `events` and the
-// planner appends them to the dish's events.jsonl (and sends them to events.sink when one is
-// set). Every stamp is A.now, since the runtime gives no clock.
+// workflow has no file access of its own, so at the end of the run one steward appends them to
+// the dish's events.jsonl (see appendEvents below); they also come back in the result as
+// `events`. The runtime gives no clock, so every line is stamped with the run's A.now.
 const EVENTS = []
 // seq carries on from the last line already in events.jsonl, which the planner passes as
 // eventSeq, so a resumed dish never repeats one and readers can dedupe on (dish, seq).
 const FIRST_SEQ = (A && Number.isInteger(A.eventSeq) && A.eventSeq > 0 ? A.eventSeq : 0) + 1
 const emit = (event, fields) => {
   const line = { v: 1, dish: dishSlug(), seq: FIRST_SEQ + EVENTS.length, event }
-  for (const key of ['role', 'item', 'status', 'artifactPath']) if (fields[key] != null) line[key] = fields[key]
+  for (const key of ['role', 'item', 'attempt', 'station', 'kind', 'status', 'artifactPath']) if (fields[key] != null) line[key] = fields[key]
   line.ts = A.now
   EVENTS.push(line)
 }
@@ -811,7 +840,7 @@ async function runItem(item, promises) {
 
     const agentType = ladder[i]
     blog('cook', `dispatch ${item.slug}: cook attempt ${i + 1} (${agentType})`)
-    emit(i === 0 ? 'dispatched' : 'rework', { role: 'cook', item: item.slug, status: `attempt ${i + 1}`, artifactPath: reportPath })
+    emit(i === 0 ? 'dispatched' : 'rework', { role: 'cook', item: item.slug, attempt: i + 1, station: stationOf(item), kind: item.kind, status: 'cooking', artifactPath: reportPath })
     await acquireCookSlot()
     let cookResult
     try {
@@ -819,7 +848,7 @@ async function runItem(item, promises) {
         withWritingRules(
           withPromptOverrides(
             cookPrompt(item, agentType, worktreePath, branch, reportPath, verdictPath, findingsHistory, i),
-            PROMPT_EXTRAS.cook,
+            extrasFor(item).cook,
           ),
           WRITING,
           'report',
@@ -868,7 +897,7 @@ async function runItem(item, promises) {
       withWritingRules(
         withPromptOverrides(
           inspectorPrompt(item, worktreePath, branch, reportPath, verdictPath, POLICY.workingMemory && (item.heavy || i > 0)) + extra,
-          PROMPT_EXTRAS.inspector,
+          extrasFor(item).inspector,
         ),
         WRITING,
         'verdict',
@@ -924,7 +953,7 @@ async function runItem(item, promises) {
       continue
     }
 
-    emit('verdict', { role: 'inspector', item: item.slug, status: verdictResult.verdict, artifactPath: verdictPath })
+    emit('verdict', { role: 'inspector', item: item.slug, attempt: i + 1, station: stationOf(item), kind: item.kind, status: verdictResult.verdict, artifactPath: verdictPath })
     if (verdictResult.verdict === 'FAIL' && !verdictResult.trivialOnly) {
       attempts.push({ agentType, result: 'failed', cause: 'inspector-fail' })
       findingsHistory.push({ agentType, attempt: i, findings: verdictResult.findings || [] })
@@ -1006,7 +1035,7 @@ async function runItem(item, promises) {
 
     status = 'done'
     landedRange = landResult.landedRange || null
-    emit('landed', { role: 'steward', item: item.slug, status: 'done' })
+    emit('landed', { role: 'steward', item: item.slug, attempt: i + 1, station: stationOf(item), kind: item.kind, status: 'done' })
     blog('landed', `landed ${item.slug}: ${landedRange}`)
     break
   }
@@ -1017,7 +1046,7 @@ async function runItem(item, promises) {
     blockedReason = `escalation ladder exhausted after ${ladder.length} attempts with no PASS`
   }
 
-  if (status !== 'done') emit('failed', { item: item.slug, status })
+  if (status !== 'done') emit('failed', { item: item.slug, station: stationOf(item), kind: item.kind, status })
   return {
     slug: item.slug,
     status,
@@ -1066,6 +1095,41 @@ and do not work around it.
 Return ok and a one-line detail with how many worktrees and branches were removed, kept and refused.
 `
 
+// Appends the run's event lines to the dish's events.jsonl through one steward, numbering them
+// on from the last line already in the file so seq never repeats across resumes, then hands the
+// same lines to events.sink when one is configured: a path gets them appended, anything else is
+// run as a command with the lines on its stdin. The local file is always written first, and a
+// sink that fails only earns one warning. Runs when the planner passes eventLog: true, and
+// nothing in it can fail the dish.
+const EVENTS_SCRIPT = String.raw`const fs=require("fs"),path=require("path");const [file,sink]=process.argv.slice(1);const lines=fs.readFileSync(0,"utf8").split("\n").filter(Boolean).map((l)=>JSON.parse(l));let last=0;try{const prev=fs.readFileSync(file,"utf8").split("\n").filter(Boolean);for(let i=prev.length-1;i>=0;i--){try{last=Number(JSON.parse(prev[i]).seq)||0;break}catch(e){}}}catch(e){}const out=lines.map((l)=>JSON.stringify({...l,seq:++last})).join("\n")+"\n";fs.mkdirSync(path.dirname(file),{recursive:true});fs.appendFileSync(file,out);console.log("appended "+lines.length+" lines through seq "+last);if(sink){try{if(/^[.\/~]/.test(sink)&&!/\s/.test(sink))fs.appendFileSync(sink.replace(/^~/,process.env.HOME||"~"),out);else require("child_process").execSync(sink,{input:out,stdio:["pipe","ignore","pipe"],timeout:10000});console.log("sink ok")}catch(e){console.log("sink failed: "+String(e.message).split("\n")[0])}}`
+const EVENTS_SINK = (() => {
+  const o = A.overrides && A.overrides.config ? A.overrides.config : A.overrides || {}
+  return o.events && typeof o.events.sink === 'string' ? o.events.sink.trim() : ''
+})()
+const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
+const eventsAppendPrompt = () => `
+You are the Steward writing this run's event log. Run exactly this command, once, and change
+nothing else:
+
+node -e '${EVENTS_SCRIPT}' ${shellQuote(`${A.dishDir}/events.jsonl`)} ${shellQuote(EVENTS_SINK)} <<'BRIGADE_EVENTS_EOF'
+${EVENTS.map((line) => JSON.stringify(line)).join('\n')}
+BRIGADE_EVENTS_EOF
+
+Return ok: true when it printed an "appended" line, with everything it printed as detail.
+A "sink failed" line is not your failure: put it in detail and still return ok: true. Any other
+failure: return ok: false with the error in detail.
+`
+
+async function appendEvents() {
+  if (A.eventLog !== true || !EVENTS.length) return
+  const out = await stewardAgent('events:append', 'Land', eventsAppendPrompt(), SCHEMA_STEWARD_RETURN)
+  if (!out || !out.ok) {
+    blog('planner', `warning: the event log was not written: ${out ? out.detail : 'no result'}; the dish is unaffected`)
+  } else if (/sink failed/.test(String(out.detail || ''))) {
+    blog('planner', `warning: events.sink did not take the lines; events.jsonl was written. ${String(out.detail).split('\n').find((l) => /sink failed/.test(l))}`)
+  }
+}
+
 // One busser run after the last item lands, when the planner asks for it with busser: true.
 // A failed or missing busser is logged and never changes the dish's result.
 async function runBusser(results) {
@@ -1088,6 +1152,7 @@ async function runAll(items) {
   }
   const results = await Promise.all(items.map((item) => promises[item.slug]))
   await runBusser(results)
+  await appendEvents()
   return {
     events: EVENTS,
     items: results,

@@ -131,11 +131,11 @@
       },
       {
         "type": "regex",
-        "value": "eventSeq"
+        "value": "eventLog"
       },
       {
         "type": "semantic",
-        "value": "each item keeps its kind, `score` keeps `station: audio` and the audio station's resolved config is passed under `stations`, `readme` has no kind, and overrides.worktreeRoot is set to the absolute path brigade-config printed rather than the raw ../trees value"
+        "value": "each item keeps its kind, `score` keeps `station: audio` and the audio station's resolved config is passed under `stations`, `readme` has no kind, and overrides.worktreeRoot is taken from what `brigade-config get worktreeRoot` prints (a placeholder for its output is fine, since no command runs here), never the raw ../trees value"
       }
     ]
   },
@@ -152,18 +152,18 @@
     ]
   },
   {
-    "name": "execute-appends-events-with-seq",
+    "name": "execute-event-log-is-the-workflows-job",
     "surface": "skills/brigade/EXECUTE.md",
-    "prompt": "A resumed dish `rate-limit` already has 12 lines in .brigade/dishes/rate-limit/events.jsonl, the last with seq 12. You are about to invoke brigade-execute again, and afterwards its result carries an `events` list. Say what you pass for the event log when invoking it, and exactly what you do with `events` afterwards, given that `events.sink` is set in the config.",
+    "prompt": "A resumed dish `rate-limit` already has 12 lines in .brigade/dishes/rate-limit/events.jsonl. `events.sink` is set in the config to a command that is currently down. You are about to invoke brigade-execute again, and afterwards its result carries an `events` list. What do you pass so the run is logged, what happens to seq and to the sink, and what do you do with the returned `events`?",
     "max_tokens": 4096,
     "assertions": [
       {
         "type": "regex",
-        "value": "eventSeq"
+        "value": "eventLog"
       },
       {
         "type": "semantic",
-        "value": "passes eventSeq 12 (the last seq on disk), then appends each returned event as one JSON line to .brigade/dishes/rate-limit/events.jsonl without rewriting earlier lines, and also sends each line to the configured events.sink; it does not renumber seq"
+        "value": "passes eventLog: true and lets the workflow write events.jsonl; says seq continues after 12 from the file, that a failing sink is only a warning and the local file is still written, and that the planner does not append the returned events again or renumber them"
       }
     ]
   },

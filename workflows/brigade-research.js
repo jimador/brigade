@@ -47,14 +47,10 @@ const DEFAULT_AGENTS = {
 
 // Fold the resolved config (from `brigade-config resolve --json`, handed in as
 // args.overrides) over the built-in tier policy. Anything absent keeps the default,
-// so a partial override is always safe. `gate` is the repo's own gate (args.gate); a
-// station kind that names no gate of its own runs that one.
-function resolvePolicy(tier, overrides, gate) {
-  const tierPolicy = BRIGADE_TIERS[tier] || BRIGADE_TIERS['two-star']
+// so a partial override is always safe.
+function resolvePolicy(tier, overrides) {
+  const base = BRIGADE_TIERS[tier] || BRIGADE_TIERS['two-star']
   const o = overrides && overrides.config ? overrides.config : overrides || {}
-  // A station can name its own ladder; null (the code station) keeps the tier's.
-  const ownLadder = Array.isArray(o.ladder) && o.ladder.length && o.ladder.every((a) => typeof a === 'string' && a) ? o.ladder : null
-  const base = ownLadder ? { ...tierPolicy, attempts: ownLadder } : tierPolicy
   const models = o.models || {}
   const agentFor = (role) => models[role] || DEFAULT_AGENTS[role]
   // The retry rung follows the resolved first-attempt agent, not the shipped one, so a
@@ -72,7 +68,7 @@ function resolvePolicy(tier, overrides, gate) {
     return agentType
   })
   const heavyAttempts = HEAVY_ATTEMPTS.map(() => agentFor('cookHeavy'))
-  const kinds = resolveKinds(o.kinds, base, gate, agentFor, retryAgent)
+  const kinds = resolveKinds(o.kinds, base, agentFor, retryAgent)
   const policy = o.policy || {}
   const breaker = o.circuitBreaker || {}
   return {
@@ -105,39 +101,36 @@ function resolvePolicy(tier, overrides, gate) {
 
 // Turns the active station's kinds, as brigade-config resolved them, into one route per kind:
 // which agent cooks it, which agent takes the heavy rung, which gate it runs and which ladder
-// it climbs. Kinds arrive as a map keyed by kind id (an id-keyed list works too), read only from
-// the resolved config. A kind turned off with `enabled: false` gets no route, so execute refuses
-// its items. `cook: null` means the configured cook, so each of the code station's kinds takes
-// exactly the tier ladder it always did; `heavy: true` starts that kind's items on the heavy
-// ladder. A kind with no gate of its own runs the repo gate.
-function resolveKinds(raw, base, gate, agentFor, retryAgent) {
-  const list = Array.isArray(raw)
-    ? raw
-    : raw && typeof raw === 'object'
-      ? Object.keys(raw).map((id) => ({ ...raw[id], id }))
-      : []
-  const repoGate = Array.isArray(gate) ? gate : null
+// it climbs. Kinds arrive as a list keyed by `id`, read only from the resolved config. A kind
+// turned off with `enabled: false` gets no route, so execute refuses its items. A kind with no
+// `agent` uses the configured cook, so it takes exactly the tier ladder it always did. A kind's
+// own `ladder` (agent names, cheapest first) replaces the tier ladder for that kind only, and
+// `heavy: true` starts its items on the heavy ladder. `gate` is null when the kind names none,
+// so the caller can fall back to the station's gate and then the dish's.
+function resolveKinds(raw, base, agentFor, retryAgent) {
+  const list = Array.isArray(raw) ? raw : []
   const named = (v) => (typeof v === 'string' && v ? v : null)
   const kinds = {}
   for (const kind of list) {
     if (!kind || typeof kind !== 'object' || !named(kind.id) || kind.enabled === false) continue
     if (kind.id === '__proto__' || kind.id === 'constructor' || kind.id === 'prototype') continue
-    const ownCook = named(kind.cook) || named(kind.agent)
-    const agent = ownCook || agentFor('cook')
+    const ownAgent = named(kind.agent)
+    const agent = ownAgent || agentFor('cook')
     const heavyAgent = named(kind.heavyAgent) || agentFor('cookHeavy')
+    const ownLadder = Array.isArray(kind.ladder) && kind.ladder.length && kind.ladder.every(named) ? kind.ladder : null
     // The same rung mapping as the tier ladder: the first cheap rung cooks, later cheap rungs
-    // retry (on the kind's own cook when it names one), the heavy rung is the heavy agent.
+    // retry (on the kind's own agent when it names one), the heavy rung is the heavy agent.
     let cheapRungs = 0
-    const attempts = (base.attempts || []).map((agentType) => {
+    const attempts = ownLadder || (base.attempts || []).map((agentType) => {
       if (agentType === DEFAULT_AGENTS.cookHeavy) return heavyAgent
-      if (agentType === DEFAULT_AGENTS.cook) return cheapRungs++ === 0 ? agent : ownCook || retryAgent
+      if (agentType === DEFAULT_AGENTS.cook) return cheapRungs++ === 0 ? agent : ownAgent || retryAgent
       return agentType
     })
     const ownGate = Array.isArray(kind.gate) && kind.gate.length && kind.gate.every((c) => typeof c === 'string') ? kind.gate : null
     kinds[kind.id] = {
       agent,
       heavyAgent,
-      gate: ownGate || repoGate,
+      gate: ownGate,
       attempts,
       heavyAttempts: HEAVY_ATTEMPTS.map(() => heavyAgent),
       startHeavy: kind.heavy === true,
@@ -284,7 +277,7 @@ function validateArgs(spec, A) {
 // pins that a malformed one leaves every prompt as it was rather than stopping the run.
 const ARGS_EXECUTE = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', deliveryBranch: 'string', deliverySlug: 'string', items: 'array', gate: 'string[]' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean' },
 }
 const ARGS_RESEARCH = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', questions: 'array' },
