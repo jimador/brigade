@@ -111,6 +111,14 @@ only versioned headings, so it is never applied before then.
   the packet template and the cook and inspector agents mark their code-only parts `(code)`; skill
   text names the `worktreeRoot` setting instead of a fixed `.brigade/worktrees`. The plugin ships
   example `java` and `python` stations in `config/`. Wording only for open work: no edit needed.
+- what (routing and cleanup): `brigade-execute` sends each plan item with a `kind` to its
+  station kind's agent and gate, and refuses a kind the station does not define before any
+  dispatch. The `worktreeRoot` setting now works: `brigade-config get worktreeRoot` prints it as
+  an absolute path, `doctor` refuses a root inside `.git` or at the repo root, and execute, the
+  git guard, `brigade-status`, the board and the board demo all use it. With `busser: true`,
+  execute runs the busser once at handoff to remove landed item worktrees and branches only.
+  An item can run in its own station, and with `eventLog: true` execute appends one line per
+  item or attempt change to the dish's `events.jsonl` and to `events.sink` when one is set. Unset, every path and prompt is the same as before.
 - what (station profile files): station profiles are not folders any more. Each config location
   holds a base file and station files beside it: `config/config.json` and `config-<id>.json` in
   the plugin (the built-in defaults moved there, and `config-code.json` is empty), `~/.brigade/config-<id>.json`,

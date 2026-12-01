@@ -13,6 +13,7 @@ import { activityOf, applyEvent, prune } from './lib/fleet.mjs'
 import { colorOf, ROLES, sizeOf } from './lib/sprites.mjs'
 import { advance } from './lib/stage.mjs'
 import { forecast } from './lib/weather.mjs'
+import { withUsualWorktrees, worktreeRootFrom } from './lib/worktree-root.mjs'
 import { PHASES, pickDish, planItems, ticketCards, toWorkLanes, workCards } from './lib/work.mjs'
 
 const PANE = 'brigade-board'
@@ -90,6 +91,26 @@ const learn = async ($: EngineInterface, event: { type: 'tool'; id: string; path
   } catch {
     // The roster stays as it was.
   }
+}
+
+// Where this repo's item worktrees live, read from its config files once a refresh pass. Tool
+// calls only read this, so a moved root costs them nothing extra. Null until the first pass, and
+// then the usual folder whenever the config names none or can't be read.
+let worktreeRoot: string | null = null
+
+// Some text from a tool call or a prompt, with a moved worktree root written the usual way, so
+// the roster still knows a cook working there. Text is left as it is with the usual root.
+const usual = (value: unknown) => (typeof value === 'string' && worktreeRoot !== null ? withUsualWorktrees(worktreeRoot, value) : value)
+
+// Reads the worktree root from the repo's committed and local config files. The personal config
+// under the home folder is out of the board's reach, so a root set only there is not seen.
+async function refreshWorktreeRoot($: EngineInterface) {
+  const root = await rootOf($)
+  const texts: (string | null)[] = []
+  for (const file of [`${root}/brigade.config.json`, `${root}/.brigade/config.local.json`]) {
+    texts.push((await $.fs.exists(file)) ? await $.fs.read(file) : null)
+  }
+  worktreeRoot = worktreeRootFrom(root, texts) as string
 }
 
 // Whether a main-session tool call touches a dish's or a worktree's folder. Only those can move
@@ -419,6 +440,11 @@ const refresh = async ($: EngineInterface) => {
       await foldActivities($)
     } catch {
       // Agents keep saying what they said before.
+    }
+    try {
+      await refreshWorktreeRoot($)
+    } catch {
+      // The worktree root stays as it was.
     }
     try {
       await refreshTickets($)
@@ -1026,7 +1052,7 @@ export const register: Register = on => {
           description: e.description,
           subagentType: e.subagentType,
           name: e.name,
-          prompt: e.prompt,
+          prompt: usual(e.prompt),
         })
       }
     } catch {
@@ -1064,17 +1090,19 @@ export const register: Register = on => {
     }
     if (act === null) return next(e)
     try {
+      // A cook in a moved worktree reads as one in the usual folder from here on.
+      act = { tool: act.tool, filePath: usual(act.filePath), command: usual(act.command) }
       // A call without an agent id is the main session's. It works ticket after ticket, so it is
       // heard for its whole life, with no cap, but only when the call names a board folder.
       if (id === undefined) {
-        const paths = [fields.file_path, fields.command].filter((value): value is string => typeof value === 'string')
+        const paths = [act.filePath, act.command].filter((value): value is string => typeof value === 'string')
         if (onBoard(paths)) await learn($, { type: 'tool', id: 'main', paths, act }, true)
       } else {
         // Every call counts toward the cap, so past it an agent's tool calls cost nothing more here.
         const looks = toolLooks.get(id) ?? 0
         if (looks < TOOL_LOOKS) toolLooks.set(id, looks + 1)
         if (looks < TOOL_LOOKS) {
-          const paths = [fields.file_path, fields.command].filter(value => typeof value === 'string')
+          const paths = [act.filePath, act.command].filter(value => typeof value === 'string')
           // A write can tell us the role; reads and mentions never do.
           await learn($, { type: 'tool', id, paths, act })
         }

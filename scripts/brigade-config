@@ -815,6 +815,33 @@ function readLayer(layer) {
   }
 }
 
+// --- worktree root -----------------------------------------------------------
+
+// Where item worktrees live, as an absolute path. Unset means <repo>/.brigade/worktrees.
+// A leading ~ means the home folder and a relative value is read from the repo root.
+// `..` and trailing slashes are tidied away, but symlinks are left as written, so the
+// path people see is the one they configured.
+function resolveWorktreeRoot(value) {
+  const repo = repoRoot()
+  if (value === null || value === undefined || value === '') return path.join(repo, '.brigade', 'worktrees')
+  let raw = String(value)
+  if (raw === '~' || raw.startsWith('~/')) raw = path.join(os.homedir(), raw.slice(1))
+  return path.resolve(repo, raw)
+}
+
+// A root inside .git, or the repo root itself, would put worktrees where git keeps its
+// own data or mix them into the working tree, so doctor refuses both.
+function worktreeRootProblems(value) {
+  if (value === null || value === undefined) return []
+  if (typeof value !== 'string' || value.trim() === '') return ['worktreeRoot must be a non-empty path or null']
+  const repo = path.resolve(repoRoot())
+  const root = resolveWorktreeRoot(value)
+  const gitDir = path.join(repo, '.git')
+  if (root === repo) return [`worktreeRoot must not be the repo root (${root})`]
+  if (root === gitDir || root.startsWith(gitDir + path.sep)) return [`worktreeRoot must not be inside .git (${root})`]
+  return []
+}
+
 // --- stations ----------------------------------------------------------------
 
 // S6: a station id becomes a folder name, so anything else (`..`, a slash, an empty
@@ -1194,6 +1221,9 @@ function validate() {
   }
   if (config.maxParallel != null && (!Number.isInteger(config.maxParallel) || config.maxParallel < 1)) {
     problems.push({ layer: 'merged', file: null, problem: 'maxParallel must be a positive integer' })
+  }
+  for (const problem of worktreeRootProblems(config.worktreeRoot)) {
+    problems.push({ layer: 'merged', file: null, problem })
   }
   if (config.workingMemory != null && typeof config.workingMemory !== 'boolean') {
     problems.push({ layer: 'merged', file: null, problem: 'workingMemory must be a boolean (true or false)' })
@@ -1735,7 +1765,7 @@ function printDoctor(json) {
 
 function printGet(dotted, json) {
   const { config, provenance } = resolveConfig()
-  const value = getByPath(config, dotted)
+  const value = dotted === 'worktreeRoot' ? resolveWorktreeRoot(config.worktreeRoot) : getByPath(config, dotted)
   if (value === undefined) {
     console.error(`brigade-config: no such key "${dotted}"`)
     return 1

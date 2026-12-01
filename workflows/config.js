@@ -35,6 +35,9 @@ const DEFAULT_AGENTS = {
   busser: 'brigade:brigade-busser',
   design: 'brigade:brigade-design',
   steward: STEWARD.agentType,
+  // The cleanup agent execute sends once at handoff. It runs on haiku (set in its own
+  // agent file) and only drives the brigade-busser script, so it needs no strong model.
+  busser: 'brigade:brigade-busser',
 }
 
 // Fold the resolved config (from `brigade-config resolve --json`, handed in as
@@ -60,6 +63,7 @@ function resolvePolicy(tier, overrides) {
     return agentType
   })
   const heavyAttempts = HEAVY_ATTEMPTS.map(() => agentFor('cookHeavy'))
+  const kinds = resolveKinds(o.kinds, base, agentFor, retryAgent)
   const policy = o.policy || {}
   const breaker = o.circuitBreaker || {}
   return {
@@ -84,13 +88,83 @@ function resolvePolicy(tier, overrides) {
       analyst: agentFor('analyst'),
       design: agentFor('design'),
       steward: agentFor('steward'),
+      busser: agentFor('busser'),
     },
+    kinds,
   }
+}
+
+// Turns the active station's kinds, as brigade-config resolved them, into one route per kind:
+// which agent cooks it, which agent takes the heavy rung, which gate it runs and which ladder
+// it climbs. Kinds arrive as a list keyed by `id`, read only from the resolved config. A kind
+// turned off with `enabled: false` gets no route, so execute refuses its items. A kind with no
+// `agent` uses the configured cook, so it takes exactly the tier ladder it always did. A kind's
+// own `ladder` (agent names, cheapest first) replaces the tier ladder for that kind only, and
+// `heavy: true` starts its items on the heavy ladder. `gate` is null when the kind names none,
+// so the caller can fall back to the station's gate and then the dish's.
+function resolveKinds(raw, base, agentFor, retryAgent) {
+  const list = Array.isArray(raw) ? raw : []
+  const named = (v) => (typeof v === 'string' && v ? v : null)
+  const kinds = {}
+  for (const kind of list) {
+    if (!kind || typeof kind !== 'object' || !named(kind.id) || kind.enabled === false) continue
+    if (kind.id === '__proto__' || kind.id === 'constructor' || kind.id === 'prototype') continue
+    const ownAgent = named(kind.agent)
+    const agent = ownAgent || agentFor('cook')
+    const heavyAgent = named(kind.heavyAgent) || agentFor('cookHeavy')
+    const ownLadder = Array.isArray(kind.ladder) && kind.ladder.length && kind.ladder.every(named) ? kind.ladder : null
+    // The same rung mapping as the tier ladder: the first cheap rung cooks, later cheap rungs
+    // retry (on the kind's own agent when it names one), the heavy rung is the heavy agent.
+    let cheapRungs = 0
+    const attempts = ownLadder || (base.attempts || []).map((agentType) => {
+      if (agentType === DEFAULT_AGENTS.cookHeavy) return heavyAgent
+      if (agentType === DEFAULT_AGENTS.cook) return cheapRungs++ === 0 ? agent : ownAgent || retryAgent
+      return agentType
+    })
+    const ownGate = Array.isArray(kind.gate) && kind.gate.length && kind.gate.every((c) => typeof c === 'string') ? kind.gate : null
+    kinds[kind.id] = {
+      agent,
+      heavyAgent,
+      gate: ownGate,
+      attempts,
+      heavyAttempts: HEAVY_ATTEMPTS.map(() => heavyAgent),
+      startHeavy: kind.heavy === true,
+    }
+  }
+  return kinds
+}
+
+// Where execute puts item worktrees. The planner passes the setting through overrides,
+// ideally already resolved by `brigade-config get worktreeRoot`. Unset means the usual
+// <repo>/.brigade/worktrees, and `custom` stays false so every prompt reads as it always
+// has. A relative value is read from the repo root. A value starting with ~ cannot be
+// expanded here, so it comes back as an error asking for the resolved path instead.
+function resolveWorktreeRoot(repoRoot, overrides) {
+  const o = overrides && overrides.config ? overrides.config : overrides || {}
+  const fallback = `${repoRoot}/.brigade/worktrees`
+  // The planner may set it on overrides itself even when it passed the whole resolve output.
+  const value = overrides && overrides.worktreeRoot != null ? overrides.worktreeRoot : o.worktreeRoot
+  if (value === null || value === undefined || value === '') return { root: fallback, custom: false, error: null }
+  if (typeof value !== 'string') return { root: fallback, custom: false, error: 'worktreeRoot must be a path string' }
+  if (value.startsWith('~')) {
+    return { root: fallback, custom: false, error: `worktreeRoot "${value}" starts with ~: pass the output of brigade-config get worktreeRoot instead` }
+  }
+  const joined = value.startsWith('/') ? value : `${repoRoot}/${value}`
+  const parts = []
+  for (const part of joined.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  const root = `/${parts.join('/')}`
+  if (root === fallback) return { root: fallback, custom: false, error: null }
+  if (root === repoRoot || root === '/' ) return { root: fallback, custom: false, error: `worktreeRoot must not be the repo root (${root})` }
+  return { root, custom: true, error: null }
 }
 
 // Log-line badges, keyed by ROLE rather than agentType so the icons stay stable when a
 // config layer swaps an agent in. Plain unicode — renders in any terminal, no emoji font.
-const BADGE = { planner: '✦', scout: '⌕', cook: '♨', inspector: '✓', analyst: '∴', steward: '⚑', landed: '➤', blocked: '⊘' }
+const BADGE = { planner: '✦', scout: '⌕', cook: '♨', inspector: '✓', analyst: '∴', steward: '⚑', busser: '⌫', landed: '➤', blocked: '⊘' }
 const blog = (role, msg) => log(`${BADGE[role] || '·'} ${msg}`)
 
 // Prompt overrides resolved by `brigade-config prompt <name>` arrive as an ordered
@@ -198,7 +272,7 @@ function validateArgs(spec, A) {
 // pins that a malformed one leaves every prompt as it was rather than stopping the run.
 const ARGS_EXECUTE = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', deliveryBranch: 'string', deliverySlug: 'string', items: 'array', gate: 'string[]' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean' },
 }
 const ARGS_RESEARCH = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', questions: 'array' },

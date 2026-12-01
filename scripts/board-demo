@@ -34,6 +34,7 @@ import { forecast } from '../hooks/board/lib/weather.mjs'
 import { PALETTE, ROLES, colorOf, sizeOf } from '../hooks/board/lib/sprites.mjs'
 import { cellWidth, safeText } from '../hooks/board/lib/canvas.mjs'
 import { spriteMarkup } from '../hooks/board/lib/board-svg.mjs'
+import { worktreeRootFrom } from '../hooks/board/lib/worktree-root.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..')
@@ -63,7 +64,10 @@ const REPO = 'storefront'
 const HOME = `/path/to/${REPO}`
 const DISH = 'rate-limit'
 const DISH_DIR = `${HOME}/.brigade/dishes/${DISH}`
-const worktree = (item) => `${HOME}/.brigade/worktrees/${DISH}--${item}`
+// The made-up repo has no config files, so its worktrees sit in the usual folder, found the way
+// the live board finds them.
+const WORKTREE_ROOT = worktreeRootFrom(HOME, [])
+const worktree = (item) => `${WORKTREE_ROOT}/${DISH}--${item}`
 
 // The six work items: slug, goal, what it depends on, the files it may touch.
 const ITEMS = [

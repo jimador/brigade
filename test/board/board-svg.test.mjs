@@ -823,10 +823,12 @@ test('thirty sprites add at most 20000 characters and cost little next to the bo
   assert.equal(paths.length, 30)
   const added = paths.join('').length
   assert.ok(added <= 20000, `sprites added ${added} characters`)
-  for (let i = 0; i < 3; i++) { pictureOf({ rows, columns: 160 }); pictureOf({ rows, columns: 160, sprites }) }
-  const without = bestOf(5, () => { for (let i = 0; i < 4; i++) pictureOf({ rows, columns: 160 }) })
-  const withSprites = bestOf(5, () => { for (let i = 0; i < 4; i++) pictureOf({ rows, columns: 160, sprites }) })
-  assert.ok(withSprites <= without * 2, `with sprites ${withSprites.toFixed(2)} ms, without ${without.toFixed(2)} ms`)
+  // Cost is counted as work (characters and elements), not wall-clock time, so a busy machine
+  // can't fail it. Sprites may add one path each and no more than double the board.
+  const bare = workIn(pictureOf({ rows, columns: 160 }).source)
+  const drawn = workIn(pic.source)
+  assert.ok(drawn.count <= bare.count + sprites.length + 2, `with sprites ${drawn.count} elements, without ${bare.count}`)
+  assert.ok(drawn.length <= bare.length * 2, `with sprites ${drawn.length} chars, without ${bare.length}`)
 })
 
 // A second small board with two sprites, l and xl this time, so the pin covers the sizes whose

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 class GuardError(Exception): pass
 SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
@@ -279,6 +280,29 @@ def broad_path(path):
     elif path.startswith(":/"):
         pattern = path[2:]
     return os.path.normpath(pattern) == "." or any(char in pattern for char in "*?[")
+_ROOT_UNSET = object()
+_worktree_root = _ROOT_UNSET
+def worktree_root():
+    """Where item worktrees live, as an absolute path, or None for the default.
+
+    Asks brigade-config once per run (only git add and git commit get this far). Any
+    failure, a bad answer or a slow one means None, so the guard falls back to the default
+    .brigade/worktrees check and never loosens because the lookup broke.
+    """
+    global _worktree_root
+    if _worktree_root is not _ROOT_UNSET: return _worktree_root
+    _worktree_root = None
+    plugin = os.environ.get("CLAUDE_PLUGIN_ROOT")
+    if plugin:
+        try:
+            done = subprocess.run([os.path.join(plugin, "scripts", "brigade-config"), "get", "worktreeRoot"],
+                                  capture_output=True, text=True, timeout=5, cwd=os.getcwd())
+            answer = done.stdout.strip()
+            if done.returncode == 0 and answer and os.path.isabs(answer):
+                _worktree_root = os.path.normpath(answer)
+        except Exception:
+            pass
+    return _worktree_root
 def repo_relative(path):
     """The path as its OWN repository sees it.
 
@@ -289,6 +313,15 @@ def repo_relative(path):
     purely because it spelled the path absolutely instead of relatively.
     Anything below the worktree root is therefore judged on its own.
     """
+    root = worktree_root()
+    if root:
+        full = os.path.abspath(path)
+        if full == root:
+            return [".brigade", "worktrees"]
+        if full.startswith(root + os.sep):
+            below = full[len(root) + 1:].split(os.sep)
+            # The worktree folder itself is state; only what is inside it is the worktree's own.
+            return below[1:] if len(below) > 1 else [".brigade", *below]
     parts = os.path.normpath(path).split(os.sep)
     for i in range(len(parts) - 2):
         if parts[i] == ".brigade" and parts[i + 1] == "worktrees":

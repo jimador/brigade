@@ -263,6 +263,24 @@ after that. Release the dish lease before returning the handoff to the operator.
 6. Never merge without approval, never enable auto-merge, and never push to the main line
    directly.
 
+## Busser at handoff
+
+Once the last item lands, execute sends the busser once, in a limited mode, when the Planner
+passed `busser: true`. It does a dry run, then removes only item worktrees and item branches the
+delivery branch already contains, and only the rows the dry run marked removable. It never
+touches the dish folder, its scratch or stored outputs: handoff is the human's checkpoint, so
+compaction and anything else that can lose data wait for a full busser run after the PR lands.
+A busser that fails or is missing is logged, and the dish carries on.
+
+What the busser runs, with a made-up dish:
+
+```
+brigade-busser --dish rate-limit --items-only
+brigade-busser --dish rate-limit --items-only --apply --record
+```
+
+The second line runs only when the first lists something under `would_remove`.
+
 ## Fresh inspector pass for paths that skip the gate
 
 Four paths skip the gate quietly: a commit you made directly to the integration branch, a

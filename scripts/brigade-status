@@ -39,6 +39,29 @@ if [ ! -d "$B" ]; then
   exit 0
 fi
 
+# Where item worktrees live. brigade-config knows the configured root and prints it as an
+# absolute path; when it can't answer (no node, a broken config) we use the usual folder.
+worktree_root() {
+  local here root
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  root="$(BRIGADE_PROJECT_DIR="$ROOT" "$here/brigade-config" get worktreeRoot 2>/dev/null)" || root=""
+  case "$root" in
+    /*) ;;
+    *) root="" ;;
+  esac
+  case "$root" in *$'\n'*|*$'\t'*) root="" ;; esac
+  if [ -n "$root" ]; then printf '%s\n' "$root"; else printf '%s\n' "$B/worktrees"; fi
+}
+
+WT="$(worktree_root)"
+# How reports name a worktree folder. The usual root keeps the short relative form reports have
+# always used; a moved root is named by its full path, so a cleanup hint points at the real place.
+if [ "$WT" = "$B/worktrees" ] || [ "$WT" = "$(CDPATH='' cd -- "$B/worktrees" 2>/dev/null && pwd || true)" ]; then
+  WT_SHOWN=".brigade/worktrees"
+else
+  WT_SHOWN="$WT"
+fi
+
 # --- collectors -------------------------------------------------------------
 
 config_pairs() { # "key\tvalue" lines from config.md
@@ -150,7 +173,7 @@ CLEANUP_VERB=remove
 CLEANUP_CMD="git worktree $CLEANUP_VERB"
 
 stale_worktrees() { # "name\treason\tbranch\tdirty\tmerged" per leftover worktree; read-only
-  [ -d "$B/worktrees" ] || return 0
+  [ -d "$WT" ] || return 0
   local main dish_rows plan dbranch dir name dslug islug reason p branch dirty merged
   main="$(main_branch_value)"
   # One row per dish that names a delivery branch: "branch\tall_done\t done-slugs " (space-padded
@@ -165,9 +188,12 @@ stale_worktrees() { # "name\treason\tbranch\tdirty\tmerged" per leftover worktre
         END { printf "%s\t%s\t%s \n", b, (n > 0 && d == n ? "yes" : "no"), done }'
     done
   )"
-  for dir in "$B"/worktrees/*/; do
+  for dir in "$WT"/*/; do
     [ -d "$dir" ] || continue
     p="${dir%/}"
+    # A symlink here points somewhere outside the root, and a cleanup hint for it could remove a
+    # worktree that lives elsewhere, so it is never reported.
+    [ -L "$p" ] && continue
     name="$(basename "$p")"
     case "$name" in *$'\t'*|*$'\n'*) continue ;; esac
     case "$name" in
@@ -237,11 +263,11 @@ if [ "$MODE" = "--json" ]; then
 
   # || true inside the group: with pipefail, a failed ls/grep plus an outer
   # `|| echo '[]'` emitted "[]\n[]" (jq -Rn already prints [] on empty input).
-  WTS_JSON="$( { ls -1 "$B/worktrees" 2>/dev/null || true; } | jq -Rn '[inputs]')"
-  STALE_JSON="$(stale_worktrees | jq -Rn --arg cmd "$CLEANUP_CMD" '[inputs | split("\t") |
-    {name: .[0], path: (".brigade/worktrees/" + .[0]), reason: .[1], branch: .[2],
+  WTS_JSON="$( { ls -1 "$WT" 2>/dev/null || true; } | jq -Rn '[inputs]')"
+  STALE_JSON="$(stale_worktrees | jq -Rn --arg cmd "$CLEANUP_CMD" --arg shown "$WT_SHOWN" '[inputs | split("\t") |
+    {name: .[0], path: ($shown + "/" + .[0]), reason: .[1], branch: .[2],
      dirty: (.[3] == "yes"), merged: (.[4] == "yes"),
-     cleanup: (if .[3] == "no" and .[4] == "yes" then $cmd + " .brigade/worktrees/" + .[0] else null end)}]')"
+     cleanup: (if .[3] == "no" and .[4] == "yes" then $cmd + " " + $shown + "/" + .[0] else null end)}]')"
   LEARN_JSON="$( { [ -f "$B/LEARNINGS.md" ] && grep -E '^## ' "$B/LEARNINGS.md" | tail -3 || true; } | jq -Rn '[inputs]')"
 
   EFF_JSON="$(efficiency_sums | jq -Rn 'input | split(" ") | map(tonumber) |
@@ -298,8 +324,8 @@ efficiency_sums | awk '{
   print line ", escalated: " $4 ", conflicts: " $5
 }'
 
-if [ -d "$B/worktrees" ]; then
-  wts="$(ls -1 "$B/worktrees" 2>/dev/null || true)"
+if [ -d "$WT" ]; then
+  wts="$(ls -1 "$WT" 2>/dev/null || true)"
   if [ -n "$wts" ]; then
     echo "## worktrees"
     echo "$wts" | sed 's/^/  /'
@@ -309,9 +335,11 @@ fi
 stale="$(stale_worktrees)"
 if [ -n "$stale" ]; then
   echo "## stale worktrees"
-  printf '%s\n' "$stale" | awk -F'\t' -v cmd="$CLEANUP_CMD" '{
-    printf "  .brigade/worktrees/%s  reason: %s  branch: %s  dirty: %s  merged: %s\n", $1, $2, $3, $4, $5
-    if ($4 == "no" && $5 == "yes") printf "    cleanup: %s .brigade/worktrees/%s\n", cmd, $1
+  # The folder goes through the environment, since awk -v would read backslashes in it as escapes.
+  printf '%s\n' "$stale" | WT_SHOWN="$WT_SHOWN" awk -F'\t' -v cmd="$CLEANUP_CMD" '{
+    shown = ENVIRON["WT_SHOWN"]
+    printf "  %s/%s  reason: %s  branch: %s  dirty: %s  merged: %s\n", shown, $1, $2, $3, $4, $5
+    if ($4 == "no" && $5 == "yes") printf "    cleanup: %s %s/%s\n", cmd, shown, $1
   }'
 fi
 
