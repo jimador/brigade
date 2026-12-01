@@ -60,27 +60,13 @@ you can read what it checks.
 
 ```bash
 for f in install.sh scripts/brigade-status hooks/*.sh; do bash -n "$f" || exit 1; done
-node --check scripts/brigade-validate
-node --check scripts/brigade-config
-node --check scripts/brigade-bundle
-node --check scripts/brigade-coord
-node --check scripts/brigade-subagent-line
-node --check scripts/brigade-onboard
-node --check scripts/brigade-risk
-node --check scripts/brigade-eval
-node --check scripts/brigade-evidence
-node --check scripts/brigade-pr
-node --check scripts/brigade-scope
-node --check scripts/brigade-plan-view
-node --check scripts/brigade-rehearse
-node --check scripts/brigade-roadmap
-node --check scripts/brigade-roadmap-view
-node --check scripts/lib/plan.mjs
-node --check scripts/lib/schemas.mjs
-node --check scripts/lib/roadmap.mjs
-node --check scripts/lib/dag.mjs
+for f in scripts/* stations/*/checks/* stations/*/corrections/*; do
+  [ -f "$f" ] || continue
+  head -1 "$f" | grep -q node || continue
+  node --check "$f" || exit 1
+done
+for f in scripts/lib/*.mjs; do node --check "$f" || exit 1; done
 node --check hooks/turn-budget.mjs
-node --check scripts/board-demo
 node --check workflows/config.js
 for f in hooks/board/lib/*.mjs; do node --check "$f" || exit 1; done
 scripts/brigade-bundle --check
@@ -93,6 +79,11 @@ node --test test/scripts/*.test.mjs
 claude plugin test .
 ./test/regression.sh
 ```
+
+The `node --check` loop covers every script under `scripts/` and every station check or
+correction whose first line names `node`, so a new script is checked without editing this list;
+bash scripts are left to `bash -n`. Regression pins live in their own files under
+`test/regression.d/`, which `./test/regression.sh` sources (see the README there).
 
 The board's `.tsx` files are checked by `claude plugin validate` and `claude plugin test`,
 since `node --check` cannot read them.
