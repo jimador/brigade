@@ -251,12 +251,13 @@ Runs the pipeline's mechanical checks over a whole plan before anything is dispa
 Premise and Verify commands run in a temporary detached worktree of the base, reset before each packet and removed afterwards, with a 60 second limit each.
 
 ```text
-brigade-rehearse <PLAN.md> [--base <ref>] [--json] [--no-exec]
+brigade-rehearse <PLAN.md> [--base <ref>] [--station <id>] [--json] [--no-exec]
 ```
 
 - `--base`: the ref to rehearse against. Defaults to the plan's `delivery_branch`; when that is unset or doesn't exist yet, it falls back to the main line and prints one `base:` line saying so.
 - `--json`: one JSON object per finding, one per line.
 - `--no-exec`: skips running premise and Verify commands and prints `premises: skipped`.
+- `--station <id>`: reads the station's work-item kinds (`kinds` in `brigade-config resolve --station <id> --json`) and checks that every open item whose `kind` names one of them has a Verify that can run. A shell Verify block is dry-run as for any item and prints `OK <item>`. Without one, the kind's `verify.probe` is run (exit 0 is OK), or else `<verify.runner> --help`; the result is `OK <item>` or `UNRUNNABLE <item>: <reason>`. With no shell block and no `verify.runner`, a kind with `rubric` prints `RUBRIC <item>` (a reviewer judges it, exit unaffected) and any other kind is `UNRUNNABLE`. With `--no-exec` the probe is not run, only the declared runner is checked. Items with no kind, and plans rehearsed without `--station`, behave as before, prose-only Verify included.
 
 Run it from inside the repository the plan describes.
 

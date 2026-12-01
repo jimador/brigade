@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { parsePlan } from '../../scripts/lib/plan.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const REHEARSE = path.join(ROOT, 'scripts', 'brigade-rehearse')
@@ -907,4 +908,88 @@ test('runner3 E3: an option value is never an option, and a script argument is n
     'verify UNRUNNABLE: one: node -- missing-script.mjs: ' +
       'missing-script.mjs does not exist on base and the packet does not create it',
   ])
+})
+
+// ---- station kinds (--station) ----
+// All station fixture writing sits in writeStation, so a change in where stations are stored edits
+// one place. The items below need the plan parser to carry an item's optional `kind`.
+
+function writeStation(repoDir, homeDir, id, profile) {
+  const dir = path.join(repoDir, '.brigade-stations', id)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ id, ...profile }, null, 2))
+}
+
+const PARSER_CARRIES_KIND = parsePlan('---\ndoc: plan\nitems:\n  - { slug: k, kind: metric, files: [a] }\n---\n')
+  .items.some((it) => it.kind === 'metric')
+
+// A repo with one station, and a one-item plan whose item has kind `kind` and the given packet body.
+function stationPlan(kinds, kind, body = []) {
+  const root = makeRepo()
+  writeStation(root, BRIGADE_HOME, 'demo', { kinds })
+  const plan = writePlan(root, [{ slug: 'one', files: [['src/a.js', 'edit']], body }])
+  const text = fs.readFileSync(plan, 'utf8').replace('slug: one, ', `slug: one, kind: ${kind}, `)
+  fs.writeFileSync(plan, text)
+  return { root, plan }
+}
+
+function stationRehearse(root, args) {
+  const env = { ...cleanEnv(), CLAUDE_PROJECT_DIR: root }
+  return spawnSync(process.execPath, [REHEARSE, ...args], { cwd: root, encoding: 'utf8', env })
+}
+
+const SHELL_VERIFY = ['**Verify:**', '', '```bash', 'true', '```']
+const opts = { skip: PARSER_CARRIES_KIND ? false : 'plan parser does not carry item kind yet' }
+
+test('station: a runner with a passing probe prints OK', opts, () => {
+  const { root, plan } = stationPlan([{ id: 'metric', agent: 'cook', verify: { runner: 'sh', probe: 'true' } }], 'metric')
+  const r = stationRehearse(root, [plan, '--station', 'demo', '--base', 'main'])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^OK one$/m)
+})
+
+test('station: a failing probe is UNRUNNABLE with exit 1', opts, () => {
+  const { root, plan } = stationPlan([{ id: 'metric', agent: 'cook', verify: { runner: 'sh', probe: 'exit 3' } }], 'metric')
+  const r = stationRehearse(root, [plan, '--station', 'demo', '--base', 'main'])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^UNRUNNABLE one: probe exit 3 failed \(exit 3\)$/m)
+})
+
+test('station: a runner without a probe is tried with --help', opts, () => {
+  const ok = stationPlan([{ id: 'metric', agent: 'cook', verify: { runner: 'sh' } }], 'metric')
+  const r = stationRehearse(ok.root, [ok.plan, '--station', 'demo', '--base', 'main'])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const bad = stationPlan([{ id: 'metric', agent: 'cook', verify: { runner: 'no-such-runner-here' } }], 'metric')
+  const b = stationRehearse(bad.root, [bad.plan, '--station', 'demo', '--base', 'main'])
+  assert.equal(b.status, 1, b.stdout + b.stderr)
+  assert.match(b.stdout, /^UNRUNNABLE one: no-such-runner-here --help failed/m)
+})
+
+test('station: no shell block, no runner and no rubric is UNRUNNABLE; a rubric kind prints RUBRIC', opts, () => {
+  const bare = stationPlan([{ id: 'metric', agent: 'cook' }], 'metric', ['**Verify:** check it reads well.'])
+  const r = stationRehearse(bare.root, [bare.plan, '--station', 'demo', '--base', 'main'])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^UNRUNNABLE one: .*no shell Verify block, no verify.runner and no rubric$/m)
+  const rub = stationPlan([{ id: 'metric', agent: 'cook', rubric: true }], 'metric', ['**Verify:** check it reads well.'])
+  const q = stationRehearse(rub.root, [rub.plan, '--station', 'demo', '--base', 'main'])
+  assert.equal(q.status, 0, q.stdout + q.stderr)
+  assert.match(q.stdout, /^RUBRIC one$/m)
+})
+
+test('station: a shell Verify block on a station kind is dry-run as today', opts, () => {
+  const { root, plan } = stationPlan([{ id: 'metric', agent: 'cook' }], 'metric', SHELL_VERIFY)
+  const r = stationRehearse(root, [plan, '--station', 'demo', '--base', 'main'])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^OK one$/m)
+})
+
+test('station: a build item (no kind) with prose-only Verify keeps today\'s behaviour', () => {
+  const root = makeRepo()
+  writeStation(root, BRIGADE_HOME, 'demo', { kinds: [{ id: 'metric', agent: 'cook' }] })
+  const plan = writePlan(root, [{ slug: 'one', files: [['src/a.js', 'edit']], body: ['**Verify:** looks fine.'] }])
+  const withStation = stationRehearse(root, [plan, '--station', 'demo', '--base', 'main'])
+  const without = rehearse(root, [plan, '--base', 'main'])
+  assert.equal(withStation.status, 0, withStation.stdout + withStation.stderr)
+  assert.equal(without.status, 0)
+  assert.equal(withStation.stdout, without.stdout)
 })
