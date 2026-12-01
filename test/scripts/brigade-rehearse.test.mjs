@@ -915,9 +915,7 @@ test('runner3 E3: an option value is never an option, and a script argument is n
 // one place. The items below need the plan parser to carry an item's optional `kind`.
 
 function writeStation(repoDir, homeDir, id, profile) {
-  const dir = path.join(repoDir, '.brigade-stations', id)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ id, ...profile }, null, 2))
+  fs.writeFileSync(path.join(repoDir, `brigade.config-${id}.json`), JSON.stringify(profile, null, 2))
 }
 
 const PARSER_CARRIES_KIND = parsePlan('---\ndoc: plan\nitems:\n  - { slug: k, kind: metric, files: [a] }\n---\n')
