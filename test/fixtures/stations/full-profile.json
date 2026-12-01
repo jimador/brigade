@@ -1,0 +1,163 @@
+{
+  "id": "demo",
+  "kinds": [
+    {
+      "id": "render",
+      "agent": "brigade:brigade-cook",
+      "heavyAgent": "brigade:brigade-cook-heavy",
+      "heavy": false,
+      "triggers": [
+        "new codec"
+      ],
+      "gate": [
+        "true"
+      ],
+      "evidence": [
+        "metric"
+      ],
+      "verify": {
+        "runner": "sh",
+        "probe": "true"
+      },
+      "rubric": false,
+      "prompt": "prompts/render.md",
+      "metrics": [
+        {
+          "name": "loudness",
+          "command": "echo -14",
+          "threshold": -16,
+          "required": true
+        }
+      ],
+      "forbid": [
+        "a flat overlay in place of a render"
+      ],
+      "compare": {
+        "mode": "champion",
+        "agent": "brigade:brigade-inspector",
+        "requireLabels": [
+          "motion"
+        ],
+        "fallback": {
+          "command": "echo tie"
+        }
+      }
+    },
+    {
+      "id": "layout",
+      "agent": "brigade:brigade-cook",
+      "rubric": true,
+      "compare": "none"
+    }
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "metric",
+        "patterns": [
+          "job status"
+        ]
+      }
+    ]
+  },
+  "packet": {
+    "template": "templates/packet.md",
+    "rules": "rules/packet.md",
+    "rulePrefix": "M",
+    "sizeBar": {
+      "files": 3,
+      "lines": 200
+    }
+  },
+  "handoff": {
+    "review": [
+      "contact sheet"
+    ],
+    "apply": {
+      "dryRun": "echo plan",
+      "command": "echo apply",
+      "effects": "reversible"
+    }
+  },
+  "resources": [
+    {
+      "name": "gpu",
+      "kind": "mutex"
+    },
+    {
+      "name": "renders",
+      "kind": "capacity",
+      "limit": 2
+    },
+    {
+      "name": "spend",
+      "kind": "budget",
+      "limit": 5,
+      "unit": "usd"
+    }
+  ],
+  "storage": {
+    "classes": {
+      "scratch": {
+        "days": 7
+      }
+    },
+    "budgetGb": 20,
+    "minFreeGb": 5,
+    "patterns": [
+      "out/**"
+    ]
+  },
+  "review": {
+    "lenses": [
+      {
+        "id": "motion",
+        "title": "Motion",
+        "lens": "Does it move like the reference?"
+      }
+    ],
+    "bar": "rubrics/bar.md",
+    "outputsRead": "metadata"
+  },
+  "knowledge": {
+    "tag": "demo"
+  },
+  "corrections": [
+    {
+      "name": "loudness",
+      "command": "echo fix",
+      "bounds": {
+        "low": -16,
+        "high": -12
+      }
+    }
+  ],
+  "settings": [
+    {
+      "name": "hosted.model",
+      "type": "enum",
+      "values": [
+        "off",
+        "metadata",
+        "full"
+      ],
+      "default": "off",
+      "description": "What a hosted model may see."
+    }
+  ],
+  "overrides": [
+    {
+      "when": {
+        "setting": "hosted.model",
+        "in": [
+          "full"
+        ]
+      },
+      "set": {
+        "review": {
+          "outputsRead": "full"
+        }
+      }
+    }
+  ]
+}

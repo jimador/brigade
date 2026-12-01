@@ -379,3 +379,21 @@ test('the brace construct repeated three times still returns, one error each', (
   assert.equal(plan.errors.length, 6)
   assert.ok(plan.errors.every((e) => /unexpected \} in a \[ list/.test(e)), plan.errors.join('\n'))
 })
+
+test('an item kind is read as written, and is undefined when the item has none', () => {
+  const plan = parsePlan(`---
+doc: plan
+schema: 1
+dish: sample
+items:
+  - { slug: a, status: todo, kind: render }
+  - slug: b
+    status: todo
+    kind: "Render Job"
+  - { slug: c, status: todo }
+---
+`)
+  assert.deepEqual(plan.errors, [])
+  assert.deepEqual(plan.items.map((i) => i.kind), ['render', 'Render Job', undefined])
+  assert.equal(plan.items[2].raw.kind, undefined)
+})

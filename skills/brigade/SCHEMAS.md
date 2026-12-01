@@ -119,6 +119,7 @@ ticket_url: <url|null>
 delivery_branch: feat/<slug>       # delivery-named (repo's own convention); becomes the PR — never brigade/*
 source: notion                     # which adapter
 tier: two-star                     # service tier the dish is cooked at — three-star|two-star|one-star (TIERS.md)
+station: code                      # optional: the station the dish runs in, lowercase kebab-case (^[a-z][a-z0-9]*(-[a-z0-9]+)*$); absent means code
 level: implementation              # optional: contracts|implementation — the dish's planning level; absent means implementation
 kind: build                        # optional: build (default) | research — research dishes carry no packets; each item's board ticket is its contract, and items take a research depth (see the research type)
 writing: ste-80                    # optional: the writing preset the packets are checked against (see packet); leave it out and no writing check runs
@@ -142,6 +143,20 @@ Optional additions (schema stays 1; a plan without them validates as before):
   interface, its doc comment, the contract test suite every implementation must pass, one thin
   end-to-end path, and its decision record. A non-contract item may not list a path a contract
   item lists, whatever that item's status; change a merged contract through a new contract item.
+- `station` (top level, default `code`): the station the dish runs in, as a lowercase kebab-case id
+  matching `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. A plan without it runs in the `code` station, so every
+  existing plan validates unchanged. `brigade-validate` checks the shape only, not that the
+  station exists.
+- `kind` on an item (optional, lowercase kebab-case, same shape as `station`): which work-item kind
+  of the dish's station the item is. An item with no `kind` is a build item. It is not the
+  plan-level `kind: build|research` above. `brigade-validate` checks the shape only, not that the
+  station defines the kind; `scripts/lib/plan.mjs` exposes it as `item.kind`, `undefined` when
+  the item does not write one.
+- `station` on an item (optional, same shape as the plan's `station`): the station this one item
+  runs in, for a dish that mixes stations, such as a language specialist next to the code
+  station. An item without it runs in the plan's station. Unlike the plan key, `brigade-validate`
+  rejects an item station that no config location defines (`brigade-config stations` lists
+  them).
 - `cause` on an attempt — why it ended, when `result` is not `done`.
 - `reason` on an attempt — only when `trigger: escalation`: why the ladder moved up.
 - `trigger: answer-retry` — re-dispatch on the same rung after the Planner answered a

@@ -28,7 +28,21 @@ import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
 import { SEVERITIES, VERDICT_VALUES, VERDICT } from './lib/schemas.mjs'
 
+// The station ids the config defines, as seen from a folder inside the repo, or null when
+// brigade-config cannot be run.
+function definedStations(cwd) {
+  try {
+    const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-config')
+    const out = execFileSync(process.execPath, [script, 'stations', '--json'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    return new Set(JSON.parse(out).stations.map((s) => s.id))
+  } catch {
+    return null
+  }
+}
+
 const STATUSES = ['todo', 'dispatched', 'in_review', 'rework', 'done', 'blocked']
+// Station ids and item kinds share one lowercase kebab-case shape.
+const STATION_ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 const ATTEMPT_TRIGGERS = ['initial', 'fail-retry', 'escalation', 'answer-retry']
 const ATTEMPT_RESULTS = ['done', 'failed', 'blocked']
 const ATTEMPT_CAUSES = ['inspector-fail', 'turn-limit', 'wrap-up', 'blocked-missing-fact', 'blocked-other', 'no-result']
@@ -1553,6 +1567,39 @@ function validateFile(file, ticketPath = null) {
       const kind = fmValue(fm, 'kind')
       if (kind && !['build', 'research'].includes(kind)) {
         problems.push(`invalid plan kind: ${kind} (allowed: build|research)`)
+      }
+      // Optional station and item kinds: shape only. Nothing checks that a station or kind exists.
+      const stationText = (fmValue(fm, 'station') || '').replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2')
+      if (stationText !== '' && !STATION_ID_PATTERN.test(stationText)) {
+        problems.push(`invalid plan station: ${stationText} (key 'station' must match ${STATION_ID_PATTERN.source}; leave it out for the code station)`)
+      }
+      for (const item of plan.items) {
+        const itemKind = item.raw && item.raw.kind !== undefined ? String(item.raw.kind).trim() : ''
+        if (itemKind !== '' && !STATION_ID_PATTERN.test(itemKind)) {
+          problems.push(`invalid item kind on '${item.slug}': ${itemKind} (key 'kind' must match ${STATION_ID_PATTERN.source}; leave it out for a build item)`)
+        }
+      }
+      // Optional item station: same shape, and it must be a station some config location
+      // defines, so a typo fails here instead of at dispatch. An item without one runs in the
+      // plan's station. The station list comes from brigade-config, which reads file names only.
+      const itemStations = plan.items
+        .map((item) => ({ slug: item.slug, station: item.raw && item.raw.station !== undefined ? String(item.raw.station).trim() : '' }))
+        .filter((s) => s.station !== '')
+      for (const s of itemStations) {
+        if (!STATION_ID_PATTERN.test(s.station)) {
+          problems.push(`invalid item station on '${s.slug}': ${s.station} (key 'station' must match ${STATION_ID_PATTERN.source}; leave it out to use the plan's station)`)
+        }
+      }
+      const named = itemStations.filter((s) => STATION_ID_PATTERN.test(s.station) && s.station !== 'code')
+      if (named.length) {
+        const known = definedStations(path.dirname(path.resolve(file)))
+        if (known === null) {
+          problems.push('could not list stations with brigade-config to check item stations')
+        } else {
+          for (const s of named) {
+            if (!known.has(s.station)) problems.push(`unknown item station on '${s.slug}': ${s.station} (no config location defines it; \`brigade-config stations\` lists the ones that exist)`)
+          }
+        }
       }
       if (kind !== 'research') {
         for (const s of seen) {
