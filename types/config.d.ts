@@ -94,6 +94,8 @@ export interface BrigadeConfigFile extends StationFields {
   /** The active station. Ignored, and reported by doctor, in a station file. */
   station?: string
   events?: Events
+  /** Where item worktrees go. null means <repo>/.brigade/worktrees; `brigade-config get worktreeRoot` prints it resolved. */
+  worktreeRoot?: string | null
   /** Values for each station's own settings: stationSettings.<station>.<dotted name>. */
   stationSettings?: Record<string, Record<string, unknown>>
   [key: string]: unknown
