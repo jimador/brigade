@@ -30,10 +30,10 @@ name). Pick a short delivery slug at plan time and record it in PLAN.md frontmat
 `delivery_branch:` — e.g. `feat/config-users`, `fix/async-401`, `docs/everyday-setup` —
 matching the prefix convention the repo already uses (check `git log` and existing
 branches). Cut it from the repo's main line and create the standing delivery worktree once,
-before dispatch (the location `.brigade/worktrees/` stays — tidy and git-excluded):
+before dispatch, under the worktree root (`worktreeRoot`, default `.brigade/worktrees/`, tidy and git-excluded):
 
 ```bash
-git worktree add .brigade/worktrees/<delivery-slug> -b <delivery-branch> <main-line>
+git worktree add <worktreeRoot>/<delivery-slug> -b <delivery-branch> <main-line>
 ```
 
 Set every item about to be dispatched to its dispatched-equivalent PLAN.md status. On the
@@ -165,7 +165,7 @@ else is a reason to stop and ask.
 ## Landing, worktrees, and working memory
 
 Worktrees are script-owned, not native. The steward stage creates each item's worktree
-(`git worktree add .brigade/worktrees/<delivery-slug>--<item-slug> -b
+(`git worktree add <worktreeRoot>/<delivery-slug>--<item-slug> -b
 wip/<delivery-slug>/<item-slug> <delivery-branch>`) before its first cook attempt, and on
 PASS lands it: a stand-down check first — `git status --porcelain` against the main checkout
 — refuses to land if anything outside `.brigade/` is modified or untracked, so a stray cook

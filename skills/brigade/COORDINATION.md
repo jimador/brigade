@@ -63,9 +63,10 @@ separate operator approval, archive only that mutex with
 
 The shared wire contract is the canonical paths and shapes in `SCHEMAS.md`: PLAN statuses,
 `reports/<item>-cook.md`, `reports/<item>-verdict.md`, `state/<item>.md`,
-`wip/<delivery-slug>/<item>`, `.brigade/worktrees/<delivery-slug>--<item>`, and attempt
-records `{model, trigger, result}`. Runtime/model identifiers are opaque provenance
-strings; preserve unfamiliar Codex values.
+`wip/<delivery-slug>/<item>`, `<worktreeRoot>/<delivery-slug>--<item>`
+(the `worktreeRoot` setting, default `.brigade/worktrees`), and attempt records
+`{model, trigger, result}`. Runtime/model identifiers are opaque provenance strings;
+preserve unfamiliar Codex values.
 
 The shared config keeps Claude agent overrides in
 `models.scout|cook|cookHeavy|inspector|analyst|design|designer|steward`. Codex uses separate nested
