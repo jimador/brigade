@@ -85,7 +85,7 @@ test_profiles_stations_listing() {
     const java = byId.java
     if (!java) throw new Error("java missing")
     const sources = java.files.map((f) => f.source).join(",")
-    if (sources !== "global:java,team:java") throw new Error("java sources: " + sources)
+    if (sources !== "defaults:java,global:java,team:java") throw new Error("java sources: " + sources)
     if (java.hasGuidance !== true) throw new Error("java guidance not reported")
     if (java.kinds.join(",") !== "compile,migrate") throw new Error("java kinds: " + java.kinds.join(","))
     if (!byId.go || byId.go.hasGuidance !== false || byId.go.kinds.length !== 0) throw new Error("go: " + JSON.stringify(byId.go))

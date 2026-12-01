@@ -1,0 +1,315 @@
+# Stations
+
+Read when: a dish names a station other than `code`, a plan carries `station:`, a work item
+has a `kind` its station defines, or the operator asks how a kind of work is set up.
+
+A station is a kind of work and the settings that suit it. Code is one station; a planning
+station or a media station is another. A station says which kinds of work item it has, which
+agent cooks each kind, what a packet looks like, what counts as evidence, what the human
+reviews at handoff, and the settings only that station cares about. With no station set, the
+dish runs as the built-in `code` station, which is exactly today's fleet.
+
+## Contents
+
+- Defining a station
+- Choosing the station
+- Per-item stations
+- Precedence
+- The code station
+- Language stations
+- Profile fields
+- Station settings
+- Kinds and routing
+- Packets
+- Handoff
+- Worktree root
+- Station agents
+- Onboarding
+- The busser
+- Not acted on yet
+
+## Defining a station
+
+A station is a profile of the one Brigade config, in the style of Spring profiles. Beside each
+config base file, a station file `config-<id>.json` holds the settings that change for that
+station, and an optional guidance file `config-<id>.md` holds its prose for the Planner:
+
+| Location | Base file | Station file | Guidance file |
+| --- | --- | --- | --- |
+| plugin defaults | `<plugin>/config/config.json` | `<plugin>/config/config-<id>.json` | `<plugin>/config/config-<id>.md` |
+| global (you) | `~/.brigade/config.json` | `~/.brigade/config-<id>.json` | `~/.brigade/config-<id>.md` |
+| team (committed) | `<repo>/brigade.config.json` | `<repo>/brigade.config-<id>.json` | `<repo>/brigade.config-<id>.md` |
+| local (you, this repo) | `.brigade/config.local.json` | `.brigade/config.local-<id>.json` | `.brigade/config.local-<id>.md` |
+
+Only the active station's files are read. A station file holds the same keys as a base file:
+a station is a partial config, not a second config system. A station that only adds to code
+leaves every code value alone and changes the keys it names.
+
+In global, a personal `lights` station, `~/.brigade/config-lights.json`:
+
+```json
+{ "maxParallel": 2, "kinds": [{ "id": "show", "agent": "brigade:brigade-cook", "gate": ["./scripts/check-show"] }] }
+```
+
+In local, one repo tunes it without restating it, `.brigade/config.local-lights.json`:
+
+```json
+{ "kinds": [{ "id": "show", "heavy": true }] }
+```
+
+Files merge the way config layers do: nested objects key by key, id-keyed lists (`kinds`,
+`resources`) by `id` or `name`, anything else replaces. After every source merges, the whole
+resolved config is checked, so a partial file in a team or local location can never leave a
+station half-defined: a kind left with no `agent`, or an empty `gate`, fails `doctor`, and
+`resolve --json` reports `valid: false` with the key path and the file. A station id is
+letters, digits, `-` and `_`, starting with a letter or digit, and matches its file name
+exactly, case included. Relative asset paths (a packet template, a rules file, a prompt) resolve
+against the folder of the file that set them.
+
+Read station values only through `brigade-config`: `resolve --json`, `get <key>`,
+`station show [<id>]` and `station guidance [<id>]`. Never open a station file yourself; where
+stations are stored is the loader's business.
+
+## Choosing the station
+
+The active station is the first of:
+
+1. `--station <id>` (or `--station=<id>`) on a `brigade-config` command
+2. the `BRIGADE_STATION` environment variable
+3. a `station` key in the base files and the `/config` menu's station row (userConfig,
+   handed to scripts as `BRIGADE_USER_STATION`), merged in source order
+4. `code`
+
+A station file that sets `station` does not change the pick, and `doctor` reports it.
+
+A plan carries `station: <id>` in its frontmatter (`SCHEMAS.md` § plan); absent means `code`.
+Resolve the dish with `brigade-config resolve --station <id> --json` and pass the result to the
+workflows as `overrides`. Before writing packets, read the station's guidance with
+`brigade-config station guidance <id>` as a companion, the way `DECOMPOSE.md` is read.
+
+### Per-item stations
+
+A plan item may name its own station, `station: java`, when one dish touches more than one kind
+of work (a Java service and a Python script, say). Resolve each distinct item station once with
+`brigade-config resolve --station <id> --json` and `station guidance <id>`; the item's packet
+and evidence come from its own station, and its gate is its kind's gate, then its station's
+gate, then the dish gate. The dish's station covers every item that names none. An item station never changes the dish's checkpoints, tier or handoff.
+
+## Precedence
+
+Sources merge lowest first: defaults, `defaults:<id>`, config.md, global, `global:<id>`,
+userConfig, team, `team:<id>`, local, `local:<id>`, then environment and `--set`. Within a
+location the station file merges right after its base file, so a base file at a later location
+beats a station file at an earlier one: a team's `maxParallel` beats a personal station's.
+
+`brigade-config resolve --origins` shows the source and file behind each value,
+`brigade-config layers` lists every source found or absent, and `brigade-config stations`
+lists every station id found at any location, the files that define it, and which is active.
+
+## The code station
+
+`code` is the defaults. The plugin ships `config/config-code.json` with no settings in it, so
+`brigade-config stations` lists it and `doctor` can tell a known station from a typo. It
+declares no kinds, no packet template, no handoff apply step and no settings, so every rule,
+agent, ladder and gate is today's: the code rules in `DECOMPOSE.md`, the floors and triggers
+in `TIERS.md`, the PR path in `HANDOFF.md`. A repo with no station configured runs exactly as
+before.
+
+### Language stations
+
+The plugin ships two example stations that only add to code: `java` (`config/config-java.json`
+and `config/config-java.md`) and `python` (`config/config-python.json` and
+`config/config-python.md`). Each sets the verify command and evidence patterns for its
+toolchain and carries cook guidance for the language. Pick one per dish or per item.
+
+## Profile fields
+
+`brigade-config doctor` checks every station file, and the resolved config as a whole:
+unknown fields, prototype keys and wrong types fail and name the field and the file. `brigade-config profile-fields` prints every accepted
+field name, one per line.
+
+| Field | What it holds |
+| --- | --- |
+| `kinds` | The kinds of work item this station has, merged by `id`. |
+| `kinds.id` | The kind's name, as a plan item's `kind` names it. |
+| `kinds.agent` | The agent that cooks an item of this kind on its first attempt. |
+| `kinds.heavyAgent` | The agent for heavy items and rework of this kind. |
+| `kinds.enabled` | `false` hides a kind from the Planner, so a station can switch off a kind it inherits. |
+| `kinds.ladder` | This kind's own cook ladder, in place of the tier's. |
+| `kinds.heavy` | `true` starts every item of this kind on the heavy rung (a station floor). |
+| `kinds.triggers` | Short descriptions of what makes this kind hard; a match sets `heavy: true`. |
+| `kinds.gate` | Commands that prove an item of this kind done; never empty. Absent means the item station's gate, then the dish gate. |
+| `kinds.evidence` | The evidence kinds an item of this kind must show. |
+| `kinds.verify` | How the kind is verified: a `runner` and an optional `probe`. |
+| `kinds.verify.runner` | The command that runs this kind's check. |
+| `kinds.verify.probe` | A cheap command that proves the runner can start, tried before dispatch. |
+| `kinds.rubric` | Path to the rubric a reviewer scores this kind against. |
+| `kinds.prompt` | Path to extra instructions added to this kind's agent prompt. |
+| `kinds.metrics` | Measured checks: `name`, `command`, `threshold` and optional `required`. |
+| `kinds.metrics.name` | The metric's name in reports. |
+| `kinds.metrics.command` | The command that measures it. |
+| `kinds.metrics.threshold` | The value the measurement must meet. |
+| `kinds.metrics.required` | `true` makes a missed threshold fail the item. |
+| `kinds.forbid` | Shortcuts a cook of this kind must never take, one per entry. |
+| `kinds.compare` | `none` or `champion`: whether new work is judged against the current best. |
+| `kinds.compare.mode` | `champion` to judge new work against the current best. |
+| `kinds.compare.agent` | The agent that judges a comparison. |
+| `kinds.compare.command` | A local command that judges a comparison instead of an agent. |
+| `kinds.compare.requireLabels` | Labels every judged output must carry. |
+| `kinds.compare.fallback` | What judges when the first judge cannot run. |
+| `kinds.compare.fallback.agent` | The fallback judging agent. |
+| `kinds.compare.fallback.command` | The fallback judging command. |
+| `evidence` | Extra evidence kinds the station recognises. |
+| `evidence.kinds` | Each extra kind: an `id` and the command `patterns` that count as it. |
+| `evidence.kinds.id` | The evidence kind's name. |
+| `evidence.kinds.patterns` | Regular expressions over a command that mark it as this kind. |
+| `packet` | The station's packet shape. |
+| `packet.template` | Path to the station's packet template; it replaces the template's `(code)` sections. |
+| `packet.rules` | Path to the station's own packet rules. |
+| `packet.rulePrefix` | The letter the station's own rules are numbered under, beside P and D. |
+| `packet.sizeBar` | The station's size bar: `files` and `lines`, in place of the code limits. |
+| `packet.sizeBar.files` | The most files one packet may touch. |
+| `packet.sizeBar.lines` | About how many changed lines one packet should stay under. |
+| `handoff` | What the human gets at handoff. |
+| `handoff.review` | The things the human reviews at handoff, one line each. |
+| `handoff.apply` | The one apply step the human runs after handoff: `dryRun`, `command` and `effects`. |
+| `handoff.apply.dryRun` | The command that shows what apply would change; its output rides the handoff. |
+| `handoff.apply.command` | The command the human runs to apply; the fleet never runs it. |
+| `handoff.apply.effects` | `none`, `reversible` or `physical`: what applying changes in the world. |
+| `resources` | Shared things that need a lease: `name`, `kind` (`mutex`, `capacity` or `budget`), `limit`, `unit`. |
+| `resources.name` | The resource's name, used to merge and to lease. |
+| `resources.kind` | `mutex`, `capacity` or `budget`. |
+| `resources.limit` | How many holders, or how much budget, at once. |
+| `resources.unit` | The unit a budget counts in. |
+| `storage` | Where outputs outside git go and how long they stay: `classes`, `budgetGb`, `minFreeGb`, `patterns`. |
+| `storage.classes` | Retention classes for stored outputs. |
+| `storage.budgetGb` | The disk the store may use, in GB. |
+| `storage.minFreeGb` | Free disk to keep, in GB. |
+| `storage.patterns` | Paths that go to the store instead of git. |
+| `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
+| `review.lenses` | Extra review lenses for this station. |
+| `review.lenses.id` | The lens id. |
+| `review.lenses.title` | The lens title in reports. |
+| `review.lenses.lens` | What the reviewer hunts for through this lens. |
+| `review.bar` | The quality bar reviewers score against. |
+| `review.outputsRead` | `full` or `metadata`: how much of an output a reviewer may read. |
+| `knowledge` | Where the station's lessons go: a `tag` added to its heuristics. |
+| `knowledge.tag` | The tag added to this station's heuristics. |
+| `corrections` | Fixes a runner may apply without asking: `name`, `command` and `bounds`. |
+| `corrections.name` | The correction's name. |
+| `corrections.command` | The command that applies it. |
+| `corrections.bounds` | The limits it may not go past. |
+| `settings` | Settings this station declares, each with a `name`, a `default` and a `description`. |
+| `settings.name` | A dotted setting name, mapped to nested JSON under `stationSettings`. |
+| `settings.type` | `enum` or `string`. |
+| `settings.values` | The allowed values for an `enum` setting. |
+| `settings.default` | The value used when nobody picks one. |
+| `settings.description` | One line on what the setting does. |
+| `overrides` | Profile changes a setting switches on: `when` a setting has a value, `set` these fields. |
+| `overrides.when` | The condition: a setting and the values that switch the override on. |
+| `overrides.when.setting` | The setting the condition reads. |
+| `overrides.when.in` | The values that switch it on. |
+| `overrides.set` | The profile fields merged in when it is on. |
+| `stationSettings` | The values you chose for a station's settings, under the station's id. |
+| `events` | Where execute reports item transitions; any layer except a committed team file may set it. |
+| `events.sink` | `{ "file": <path> }` or `{ "command": [argv] }`; gets one JSON line per transition and never blocks the dish. |
+
+A kind's agent that matches the reviewer roles (`inspector`, `reviewer`) may not run on a
+haiku-class model; `doctor` fails it.
+
+## Station settings
+
+A station can declare its own settings, so a concern that belongs to one kind of work lives in
+that station's files instead of becoming a Brigade key. A station's settings belong to that
+station, and Brigade itself declares none. Three fields work together:
+
+- `settings` declares each setting: a dotted `name`, an optional `type` (`enum` or
+  `string`) and `values`, a `default` and a one-line `description`.
+- `overrides` lists profile changes: `when` a setting's value is `in` a list, `set` merges a
+  fragment into the station's fields.
+- `stationSettings` holds the values you pick, in any layer, under the station id. A dotted
+  name maps onto nested JSON.
+
+A made-up example: a `lights` station for a holiday light show declares whether a show may
+drive the real controller during review, and turns on a stricter gate when it may. The
+declarations sit in `brigade.config-lights.json`; the chosen value can sit in any layer:
+
+```json
+{
+  "settings": [
+    { "name": "preview.target", "type": "enum", "values": ["simulator", "controller"],
+      "default": "simulator", "description": "Where a show plays during review." }
+  ],
+  "overrides": [
+    { "when": { "setting": "preview.target", "in": ["controller"] },
+      "set": { "kinds": [{ "id": "show", "gate": ["./scripts/check-show --strict"] }] } }
+  ]
+}
+```
+
+The value, in `.brigade/config.local.json` or any other layer:
+
+```json
+{ "stationSettings": { "lights": { "preview": { "target": "controller" } } } }
+```
+
+`brigade-config get stationSettings.lights.preview.target` prints the value and the layer it
+came from, or the declared default. `doctor` fails an undeclared setting, a value outside
+`values`, and an override that names an unknown setting.
+
+## Kinds and routing
+
+`kinds` is a list keyed by `id`. A plan item's `kind` names one of its station's kinds, and a
+kind with `enabled: false` is not offered. Execute looks the kind up in the resolved settings and
+dispatches the item to that kind's `agent`, or its `heavyAgent` when the item is heavy, up the
+kind's own `ladder` when it has one and the tier's ladder otherwise. A kind with `heavy: true`
+starts on the heavy rung. The gate for an item is the first that is set: its kind's `gate`, then
+its station's gate, then the dish gate. One dish can mix kinds. An item with no kind, or a station
+with no kinds, routes exactly as the code fleet does today (`EXECUTE.md`).
+
+## Packets
+
+A packet for a station other than code follows the universal P and D rules in `DECOMPOSE.md`,
+plus the station's own rules (`packet.rules`, numbered under `packet.rulePrefix`), under its
+`packet.sizeBar`. Its shape comes from `packet.template`, which replaces the sections of
+`templates/work-packet.md` marked `(code)`. The cook and inspector agents
+(`../../agents/brigade-cook.md`, `../../agents/brigade-cook-heavy.md`,
+`../../agents/brigade-inspector.md`) skip steps marked `(code)` on such a packet. The Verify step, real evidence and the inspector gate stay.
+
+## Handoff
+
+`handoff.review` lists what the human reviews. `handoff.apply` names one step that changes
+the world (a host, a controller, a purchase): a `dryRun` command, the `command` itself and its
+`effects` (`none`, `reversible` or `physical`). The handoff shows the recorded dry-run output
+and the command; the fleet never runs it. The human checkpoints stay two: plan approval and
+handoff. Full rules: `HANDOFF.md` § 4.
+
+## Worktree root
+
+Every station works in git, and every cook works in a worktree. The `worktreeRoot` setting
+picks where worktrees go (default `.brigade/worktrees` in the repo); `brigade-config get
+worktreeRoot` prints the absolute path in use.
+
+## Station agents
+
+A station can ship its own agents. A station agent is named `brigade:<station>-<role>`, with
+role `cook`, `inspector`, `critic` or `scout` (for example `brigade:lights-cook`), and it
+gets the same end-of-run artifact check and turn budget as the shipped agents.
+
+## Onboarding
+
+`/brigade:onboard` asks which station a repo works in, from the stations `brigade-config
+stations` lists, and records the pick as `- station: <id>` under `## Repo`. A folder that is
+not inside a git work tree is offered `git init` first, and only after the operator agrees.
+
+## The busser
+
+The busser cleans up after finished dishes on every station: item worktrees under the
+worktree root and branches proven merged, plus dish scratch. It runs a dry run first, removes
+only what the dry run proves safe, and refuses dirty or unmerged work and lists it.
+
+## Not acted on yet
+
+`doctor` checks these fields, but nothing acts on them yet: `resources`, `storage`,
+`knowledge`, `corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
+Setting them is safe; they change nothing until their mechanism lands.

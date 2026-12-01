@@ -19,6 +19,13 @@ check cites a rule id.
 Rules are numbered so a retro, plan check, or analyst report cites `P3`/`D5`, not prose; each
 ends with the evidence that earned it, which stops a plausible exception talking it away.
 
+Each rule carries a tag after its id. A `(universal)` rule holds for every packet on every
+station. A `(code)` rule holds for code packets only. A packet for another station is held to
+the universal rules plus the rules its station adds: the station's `packet.rules` file numbers
+them under its own `packet.rulePrefix` (for example `M1`, `M2`), and its `packet.sizeBar`
+(`files`, `lines`) stands in for the haiku bar's code size limits. A station never renumbers
+or removes a P or D rule. See `STATIONS.md`.
+
 ## Write the plan
 
 Write `.brigade/dishes/<dish-slug>/PLAN.md` to the `plan` type in `SCHEMAS.md`: frontmatter
@@ -51,9 +58,9 @@ checks another, and the gap comes back as a FAIL.
 Any contract a packet states as fact is read at source level before dispatch. An unanchored
 scout claim is an inference to re-derive, not a fact to paste.
 
-- **P1 — Source-level reads.** Quote the real library signature, the precedent's real calls,
+- **P1 (code) — Source-level reads.** Quote the real library signature, the precedent's real calls,
   the query builder's WHERE/label clause, or the primary doc, never one you only read *about*.
-- **P2 — Dry-run every gate, and classify what it proves.** Run each distinct gate command
+- **P2 (universal) — Dry-run every gate, and classify what it proves.** Run each distinct gate command
   and self-check grep on the base branch before dispatch, then classify them, because a green
   exit says nothing about scope on its own:
   ```bash
@@ -62,23 +69,23 @@ scout claim is an inference to re-derive, not a fact to paste.
   A `targeted` result proves one file or one package, not the repo, and a suite narrowed by
   `--filter`, `--project`, `-k`, or a path argument exits 0 exactly like the full suite, so
   record each gate's `scope` in the Verify block for the cook, the inspector, and Phase 6.
-- **P3 — Exhaustiveness claims are re-derived.** "All call sites" comes from your own grep at
+- **P3 (universal) — Exhaustiveness claims are re-derived.** "All call sites" comes from your own grep at
   packet-write time, never from a brief or review — every copied list so far has been short.
-- **P4 — Parity claims are checked against base.** Verify "matches today's behavior" against
+- **P4 (universal) — Parity claims are checked against base.** Verify "matches today's behavior" against
   the base branch itself; sibling artifacts written alongside the change (docs, tests,
   comments) validate each other circularly and prove nothing.
-- **P5 — Coverage claims carry proof.** "Existing tests already cover X" cites the covering
+- **P5 (universal) — Coverage claims carry proof.** "Existing tests already cover X" cites the covering
   test's name and line, or the grep output that proves it — two sibling packets in one dish
   repeated the same unverified coverage claim that a one-line grep disproved.
-- **P6 — Propagation claims are read off the resolver.** "Existing records pick this up
+- **P6 (code) — Propagation claims are read off the resolver.** "Existing records pick this up
   automatically" — data denormalized at write time never retro-updates; when it doesn't
   propagate, the item carries the backfill or seed-migration step rather than a hope.
-- **P7 — Grep for the existing receiver before adding a new one.** Before proposing a new
+- **P7 (code) — Grep for the existing receiver before adding a new one.** Before proposing a new
   listener, sync, trigger, or handler class, find what already receives that event and read
   its doc comment; if you still want one, the item note cites the existing handler as extended
   or bypassed, and why. An uncited new mechanism is an unfinished plan — one Planner drafted
   four duplicate mechanisms across two dishes on one branch, every one caught downstream.
-- **P8 — A ticket's own test plan is copied, not paraphrased.** When the ticket has a
+- **P8 (universal) — A ticket's own test plan is copied, not paraphrased.** When the ticket has a
   `Validation`, `Test plan` or `Testing` section, copy each item word for word into `## Dish`
   under `### Ticket test plan` as a `TP<k>` line (`SCHEMAS.md` § plan), give each one to at
   least one packet's acceptance criteria, and never drop one or make it optional without the
@@ -87,12 +94,12 @@ scout claim is an inference to re-derive, not a fact to paste.
 
 ## D — Shape the DAG
 
-- **D1 — Disjointness is the spine.** Two items in one wave must not touch the same files,
+- **D1 (universal) — Disjointness is the spine.** Two items in one wave must not touch the same files,
   docs included; genuine overlap gets a dependency edge, not parallel dispatch. A later merge
   conflict means the decomposition was wrong: note it in `LEARNINGS.md`, sequence next time.
-- **D2 — A rewrite invalidates a verdict.** Any rewrite of a file that already carries an
+- **D2 (universal) — A rewrite invalidates a verdict.** Any rewrite of a file that already carries an
   inspector PASS needs a re-verdict covering the new content before merge.
-- **D3 — Shared contracts own their blast radius.** An item that edits a shared type, schema,
+- **D3 (code) — Shared contracts own their blast radius.** An item that edits a shared type, schema,
   or interface names every consumer that must compile against it in its scope, and goes first
   in the DAG so dependents branch from the merged contract. A contract item (`contract: true`)
   owns: the interface; a doc comment naming the decision it hides and the use cases it serves;
@@ -102,23 +109,23 @@ scout claim is an inference to re-derive, not a fact to paste.
   diff. Changing a merged contract is a new contract item, never an edit from an
   implementation item; when one is needed after `level: implementation` opened, the dish
   returns to `level: contracts` for it and takes the contract checkpoint again (D8).
-- **D4 — Ownership runs the whole call chain.** An item adding a leaf API, callback, or flag
+- **D4 (code) — Ownership runs the whole call chain.** An item adding a leaf API, callback, or flag
   names each hop the real consumer walks (leaf → panel → section → host; producer → resolver →
   policy) and verifies at the consumer end, not the producer — "the mechanism exists" is not
   "callers traverse it", so a scout question covers invocation topology (who mounts this, how
   the tests mount it) whenever behavior routes through a central handler, middleware, or DI.
-- **D5 — The producing item creates the shared facade.** A shared facade or re-export that
+- **D5 (code) — The producing item creates the shared facade.** A shared facade or re-export that
   ≥ 2 sibling items import is in the producing item's own files list, never left for the
   first downstream cook to discover missing.
-- **D6 — Cross-dish shared artifacts get a tracked bridge.** When another in-flight dish also
+- **D6 (code) — Cross-dish shared artifacts get a tracked bridge.** When another in-flight dish also
   compiles against a shared artifact, widen it behind a temporary backward-compatible
   overload so their branches keep building, and record removing that scaffolding as an
   explicit cleanup item in PLAN.md — an untracked bridge becomes permanent API.
-- **D7 — A wave-boundary gate is pasted into a packet.** A gate the plan schedules at a wave
+- **D7 (universal) — A wave-boundary gate is pasted into a packet.** A gate the plan schedules at a wave
   boundary goes verbatim into the Verify block of the packet that closes that wave; a gate
   that lives only in plan prose is a gate nobody runs — a promised post-wave production build
   never ran, and a blocking prerender regression survived every per-item gate.
-- **D8 — Plan one level at a time.** `level: contracts` in the PLAN.md frontmatter means only
+- **D8 (universal) — Plan one level at a time.** `level: contracts` in the PLAN.md frontmatter means only
   contract items carry packets; `level: implementation` (the default when absent) opens after
   every contract item is merged. A packet for a non-contract item that depends on an unmerged
   contract is a plan defect. A question that would not change a contract goes in `## Parked`
@@ -128,21 +135,21 @@ scout claim is an inference to re-derive, not a fact to paste.
   must change once `level: implementation` is open is a new contract item: set `level:
   contracts` back for it, take the contracts checkpoint, and reopen `implementation` after it
   merges.
-- **D9 — Depth stop.** Stop planning below the contract: no packets for adapter internals,
+- **D9 (code) — Depth stop.** Stop planning below the contract: no packets for adapter internals,
   key schemes, scripts or timers until their contract merges. Sync versus async, error
   shapes, and ownership of state are contract questions, not detail.
-- **D10 — Two real use cases or no abstraction yet.** Add an interface, port, or plugin seam
+- **D10 (code) — Two real use cases or no abstraction yet.** Add an interface, port, or plugin seam
   only when at least two real use cases need it this dish. One use case gets the direct
   implementation, and the plan records that the general interface waits for the second; when
   the operator asked for the abstraction, say so and ask before building it.
-- **D11 — Line limits are a backstop.** The haiku bar's size limits catch a packet that grew
+- **D11 (universal) — Line limits are a backstop.** The haiku bar's size limits catch a packet that grew
   too big; they never choose where a seam goes. Cut along the contract first, then check size.
-- **D12 — Design-review matches go to the operator.** Run `brigade-risk --files <item
+- **D12 (code) — Design-review matches go to the operator.** Run `brigade-risk --files <item
   files>` per item and read `design_review` and `design_matches`, over every contract item's
   files, or over every item's files when the dish has no contract item. A match (public
   contract, persisted data, security boundary) is shown to the operator at the dish's
   checkpoint with the item named; it never changes `escalate` or the heavy flag.
-- **D13 — A chain on one file is one slice.** When 3 or more items must edit the same file in
+- **D13 (universal) — A chain on one file is one slice.** When 3 or more items must edit the same file in
   sequence, make them one heavy item under the haiku bar's file cap, or split the file so each
   item owns one. A five-item chain on one shared schema file in one dish deadlocked the scope
   check and serialized the whole contract level.
@@ -152,19 +159,19 @@ scout claim is an inference to re-derive, not a fact to paste.
 Whatever model cooks it, a first-attempt packet clears all of this or is **split further** (D11:
 these limits are a backstop, not where the seams go):
 
-- Touches **1–3 named files** (plus its own new test file). Field data across
+- (universal) Touches **1–3 named files** (plus its own new test file). Field data across
   455 dishes: first-attempt PASS falls from 74% at 0–1 files to 58% at 11+, and rework rises from
   21% to 39%.
-- **About 150 changed lines is a splitting heuristic, not a limit.** That is roughly what a
+- (code) **About 150 changed lines is a splitting heuristic, not a limit.** That is roughly what a
   cheap cook lands in one attempt. A bigger item is fine when it is still one behavior inside
   the file cap and is flagged `heavy: true`; split it when it spans behaviors. The file cap is
   the hard bar because size by files, not lines, predicts rework: in 0.29.0 four of seven items
   ran 1.6–3.2x over 150 lines and passed with zero findings, while across 455 dishes rework
   rose from 21% at 0–1 files to 39% at 11+.
-- **One behavior** — describable in one sentence without "and".
-- **Zero exploration required** — every contract, snippet, and convention the Cook needs is
+- (universal) **One behavior** — describable in one sentence without "and".
+- (universal) **Zero exploration required** — every contract, snippet, and convention the Cook needs is
   *in the packet*; a hedge like "look around for…" means unfinished research or splitting.
-- **Mechanically verifiable** — the packet names the exact command(s) that prove it done, and
+- (universal) **Mechanically verifiable** — the packet names the exact command(s) that prove it done, and
   count-style checks assert the **delta against base** (new occurrences, changed lines),
   never an absolute count of a term the base file already contains.
 
@@ -182,6 +189,10 @@ to the heavy Cook from the start, at any tier. Hard means one of:
   mechanically; cheap cooks went 0/4 across this class and same-model retries fixed nothing.
 - **An exact-message assertion** — a test packet asserting an exact error or output string;
   haiku fabricates or case-swaps it rather than report the mismatch; a prose ban has not held.
+- **A station kind's own triggers.** A station kind with `heavy: true` starts every item of
+  that kind on the heavy rung. A kind that lists `triggers` names what makes its own work hard;
+  when an item matches any of its kind's `triggers`, set `heavy: true`. The code triggers above
+  still apply to code items. See `TIERS.md` § Station floors and triggers.
 - Verbatim insertion at an exact quoted anchor is **not** hard — cheap cooks paste at anchors
   cleanly (first-attempt clean where reformatting went 0/4), so leave those `heavy: false`.
 

@@ -8,83 +8,94 @@ shows where each setting lives, what every key does, and how to check which valu
 
 ## How the layers stack
 
-Settings come from six layers. Later layers win, key by key, so you can change one thing
+Settings come from these layers. Later layers win, key by key, so you can change one thing
 without restating everything above it.
 
 | # | Layer | File | Committed? | Scope |
 | --- | --- | --- | --- | --- |
-| 1 | defaults | built into `scripts/brigade-config` | n/a | what Brigade does with no config |
-| 2 | station | `stations/<id>/station.json` in the plugin, `~/.brigade/stations/<id>/station.json`, `<repo>/.brigade-stations/<id>/station.json` | plugin, and `.brigade-stations/` if you commit it | a kind of work's settings |
-| 3 | config.md | `.brigade/config.md`, `## Repo` section | no | only `tier`, `main_branch`, `verification_gate` and `station` |
-| 4 | global | `~/.brigade/config.json` | no | you, every repo |
+| 1 | defaults | shipped with the plugin | n/a | what Brigade does with no config |
+| 2 | config.md | `.brigade/config.md`, `## Repo` section | no | only `tier`, `main_branch`, `verification_gate` and `station` |
+| 3 | global | `~/.brigade/config.json` | no | you, every repo |
+| 4 | `/config` | the plugin's **Default station** row | n/a | only `station` |
 | 5 | team | `brigade.config.json` at the repo root | yes | everyone in this repo |
 | 6 | local | `.brigade/config.local.json` | no | you, this repo |
 
-### Station profiles
+Each JSON location can also hold a station file, `config-<id>.json` beside its base file, that
+merges right after that base file when station `<id>` is active. See [Stations](#stations).
 
-A station is a kind of work, and its profile holds the settings that suit that work. The
-`station` setting picks one, and the default is `code`. You can set it four ways:
+### Stations
 
-- in `.brigade/config.md`, as `- station: <id>` under `## Repo`
-- in any JSON layer, as `"station": "<id>"`
-- with `--station <id>` or `--station=<id>` on any `brigade-config` command
-- with the `BRIGADE_STATION` environment variable
+A station is a kind of work and the settings that suit it, kept as a profile of this same
+config, the way Spring profiles work. Beside any base file you can put a station file
+`config-<id>.json` with the keys that change for that station, and an optional guidance file
+`config-<id>.md` that the Planner reads as a companion:
 
-The flag beats the environment variable, and the environment variable beats every layer.
+| Location | Station file | Guidance file |
+| --- | --- | --- |
+| plugin defaults | `<plugin>/config/config-<id>.json` | `<plugin>/config/config-<id>.md` |
+| global | `~/.brigade/config-<id>.json` | `~/.brigade/config-<id>.md` |
+| team | `<repo>/brigade.config-<id>.json` | `<repo>/brigade.config-<id>.md` |
+| local | `.brigade/config.local-<id>.json` | `.brigade/config.local-<id>.md` |
 
-`brigade-config` works in two passes. First it picks the station id from the flag, the
-environment and the normal layers. Then it loads that station's profile, merging these files
-in order, with later files winning:
+The built-in `code` station is the defaults, so a repo with no station configured runs exactly
+as before. The plugin also ships `java` and `python` stations that only add to code. The full
+field list, kinds, packets and handoff are in [Stations](stations.md) and
+[`skills/brigade/STATIONS.md`](../skills/brigade/STATIONS.md).
 
-1. `stations/<id>/station.json` in the plugin
-2. `~/.brigade/stations/<id>/station.json`
-3. `<repo>/.brigade-stations/<id>/station.json`
+**Which station is active.** The first of:
 
-Together they make one layer named `station:<id>`, placed directly after `defaults`. So
-config.md, global, team and local all beat it: a profile sets the starting point for a kind of
-work, and your own files still have the last word.
+1. `--station <id>` or `--station=<id>` on any `brigade-config` command
+2. the `BRIGADE_STATION` environment variable
+3. a `station` key, merged from these sources, weakest first: the defaults (`code`),
+   `- station: <id>` under `## Repo` in `.brigade/config.md`, `~/.brigade/config.json`, the
+   **Default station** row in the plugin's `/config` menu, `brigade.config.json`, and
+   `.brigade/config.local.json`
+4. `code`
 
-A profile can hold any setting a JSON layer can hold. It can also carry an `id`, which is not
-a setting, so `brigade-config` drops it. A station id is made of letters, digits, `-` and
-`_`, and starts with a letter or digit. The plugin ships the `code` station as
-`{ "id": "code" }`, so the default station changes nothing.
+The `/config` row is your personal pick and sits with your global file: a station committed in
+`brigade.config.json` still wins in that repo, and `BRIGADE_STATION` or `--station` win over
+the menu. The menu offers a fixed list, so a team's own stations are chosen in config files,
+not the menu.
 
-For example, a repo that wants at most two agents at a time for media work can keep a profile at
-`.brigade-stations/media/station.json`:
+**How values merge.** Sources merge weakest first: `defaults`, `defaults:<id>`, config.md,
+`global`, `global:<id>`, the `/config` row, `team`, `team:<id>`, `local`, `local:<id>`, then
+environment variables and `--set`. A station file merges right after its own base file, so a
+later base file beats an earlier station file: a team's `maxParallel` beats your personal
+station's. After everything merges, the whole result is checked, so a team or local file that
+adds one field to a station kind is fine, but a kind left with no `agent`, or an empty `gate`,
+fails.
+
+A personal station in global, `~/.brigade/config-media.json`:
 
 ```json
-{ "id": "media", "maxParallel": 2 }
+{ "maxParallel": 2 }
+```
+
+The same station tuned for one repo, `.brigade/config.local-media.json`, and picked there in
+`.brigade/config.local.json` with `{ "station": "media" }`:
+
+```json
+{ "maxParallel": 1 }
 ```
 
 ```bash
-brigade-config get maxParallel --station media   # 2, unless a later layer sets it
+brigade-config stations                 # every station found, its files, and the active one
+brigade-config station show media       # the station's resolved values, each with its origin
+brigade-config station guidance media   # the stacked guidance files
+brigade-config resolve --origins        # every value with the source and file that set it
 ```
 
-A profile that is missing or broken never stops your work, but it can surprise you. These are
-the details people trip over:
+Details people trip over:
 
-- An id that has no profile, or that breaks the id rule, does not stop `resolve`, `get` or
-  `layers`. They carry on without a profile and exit 0. Only `brigade-config doctor` fails: for
-  an id with no profile it names every path it searched, and for an id that breaks the rule it
-  names the rule and searches nothing.
-- `doctor` also fails when a profile file is not valid JSON, or when its top level is not an
-  object, and it names the file.
-- A `station` key inside a profile does not change which station is picked, because the pick
-  happens in the first pass, before any profile is read.
-- Profile files merge with each other the same way layers do. Nested objects merge key by key,
-  id lists such as `contextSources` merge by id, writing rules append, a writing `terms` map
-  replaces whole, and any other value replaces.
-- The id must match the folder name exactly, case included, on every filesystem. `--station
-  Media` does not load `media/station.json`, even on a disk that ignores case.
+- A station id is letters, digits, `-` and `_`, starting with a letter or digit, and must
+  match the file name exactly, case included.
+- A `station` key inside a station file does not change the pick; `doctor` reports it.
+- `doctor` fails a picked id with no station file at any location, a file that is not a JSON
+  object, an unknown key, a prototype key or a wrong type, and names the file.
 - `--station` with no value exits 2 and prints a usage line.
-- In `brigade-config layers`, the station row says `found` and lists the profile files it
-  merged, or says `absent` and lists the paths it searched.
-
-To see what happened, `brigade-config layers` shows the station layer and the profile files it
-found, and `brigade-config resolve` and `brigade-config get station` show whether a layer, the
-`--station` flag or `BRIGADE_STATION` picked the station. `brigade-config doctor` fails when an
-id has no profile file, listing every path it searched, and fails when an id has any other
-characters.
+- Relative paths in a station file (a template, a prompt, a script) resolve against the folder
+  of the file that set them.
+- Tools and agents read station values only from `brigade-config`, never from the files.
 
 `brigade-config` answers every question about the stack at zero model tokens. Reach for it
 before asking Claude to read config files.
@@ -126,7 +137,7 @@ JSON layer beats them. Unfilled template placeholders are ignored, so the layers
 | `main_branch` | `brigade-config` | the line delivery branches are cut from |
 | `tier` | `brigade-config` | the repo's default tier |
 | `verification_gate` | `brigade-config` | the commands every cook runs and pastes output from |
-| `station` | `brigade-config` | picks the station profile; default `code` |
+| `station` | `brigade-config` | picks the active station; default `code` |
 | `roadmap_dir` | `/brigade:roadmap` | where roadmap folders live; default `.brigade/roadmaps` |
 | `test_convention` | the Planner | one line on how tests are written here |
 | `remote_pr` | the Planner | `false` stops handoff at a local branch |
@@ -158,7 +169,11 @@ folder sits at `<roadmap_dir>/<slug>/`. See [Roadmaps](roadmap.md).
 - `mainBranch`: the line delivery branches are cut from.
 - `maxParallel`: how many cooks run at once. Lower it on a laptop or with a slow test suite.
 - `gate`: the verification commands every cook must run and paste real output from.
-- `worktreeRoot`: where item worktrees go. `null` means `.brigade/worktrees` in the repo.
+- `worktreeRoot`: where the delivery and item worktrees go.
+  `null` is the default and means `.brigade/worktrees` in the repo.
+  A relative path or `~` resolves against the repo, and `brigade-config get worktreeRoot`
+  prints the absolute path execute uses. `doctor` rejects a root inside `.git` or equal to
+  the repo root.
   Set it when the repo lives on a slow or size-capped volume.
 - `remotePr`: `false` stops handoff at a local integration branch instead of a PR.
 - `workingMemory`: `false` turns off the ledger the execute workflow attaches to heavy items

@@ -41,6 +41,7 @@ It works with Notion, ClickUp, an Obsidian vault, or a plain folder of markdown 
 - [Overrides](overrides.md): prompt and agent overrides that stack across layers.
 - [Tiers](tiers.md): how much model each dish buys, and how to change one row.
 - [Sources](sources.md): ticket boards and the four-operation adapter contract.
+- [Stations](stations.md): set Brigade up for kinds of work other than code.
 
 ### Reference
 

@@ -96,6 +96,14 @@ only versioned headings, so it is never applied before then.
   `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
   `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
   `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+- what (station docs and guidance): `skills/brigade/STATIONS.md` and `docs/stations.md` explain
+  stations: profiles, picking one per dish or per plan item, kinds and routing, packets, the
+  handoff form, `worktreeRoot`, onboarding and the busser. Each P and D rule and each haiku-bar
+  bullet carries a `(universal)` or `(code)` tag (ids unchanged); `TIERS.md` adds station floors
+  and triggers; `HANDOFF.md` § 4 adds the station handoff (the fleet never runs an apply step);
+  the packet template and the cook and inspector agents mark their code-only parts `(code)`; skill
+  text names the `worktreeRoot` setting instead of a fixed `.brigade/worktrees`. The plugin ships
+  example `java` and `python` stations in `config/`. Wording only for open work: no edit needed.
 - what (station profile files): station profiles are not folders any more. Each config location
   holds a base file and station files beside it: `config/config.json` and `config-<id>.json` in
   the plugin (the built-in defaults moved there, and `config-code.json` is empty), `~/.brigade/config-<id>.json`,

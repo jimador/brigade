@@ -33,8 +33,8 @@ dimension as its intent source. `gh` missing/unauthenticated, or either command 
 for any other reason, fails fast with a decision-ready message naming the equivalent
 branch/range invocation to retry with — never a guess. There is no raw-diff-file input:
 the context probe and every dimension review need a real checkout. Review worktrees live
-at `.brigade/review/<slug>` — deliberately not under `.brigade/worktrees/` (that location
-is execute's; review runs independently of the item DAG) — checked out and torn down by
+at `.brigade/review/<slug>` — deliberately not under the worktree root
+(`worktreeRoot`, default `.brigade/worktrees/`; that location is execute's; review runs independently of the item DAG) — checked out and torn down by
 the script itself on every exit path.
 
 **Risk escalation.** Before building the invocation args, run

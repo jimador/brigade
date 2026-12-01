@@ -202,8 +202,8 @@ dispatching. Overrides only add instructions, never remove a gate: details in `C
 
 First run in a repo (no `.brigade/config.md`): run `/brigade:onboard`, or read `SETUP.md` for
 the manual init interview and layout. Never commit `.brigade/` (`.git/info/exclude`); dish
-artifacts live under `.brigade/dishes/<dish-slug>/`, executor worktrees under
-`.brigade/worktrees/`.
+artifacts live under `.brigade/dishes/<dish-slug>/`, executor worktrees under the
+`worktreeRoot` setting (default `.brigade/worktrees/`).
 
 ## The dish
 
@@ -428,6 +428,7 @@ path relative to this skill's directory. The phases above say when to read each 
 | `SCHEMAS.md` | Before producing or consuming any artifact — the type registry. |
 | `templates/work-packet.md` | Before writing PLAN.md packets. |
 | `TIERS.md` | At dish intake, to bind the tier and its escalation ladder. |
+| `STATIONS.md` | A dish, plan or item names a station other than `code`, or a station `kind`. |
 | `policies/risk-escalation.md` | The heavy-flag table `brigade-risk` enforces. |
 | `SETUP.md` | First run in a repo, or a workspace cwd. Prefer `/brigade:onboard`. |
 | `REVIEW.md` | Before `/brigade:review` or `/brigade:review-dispatch`. |

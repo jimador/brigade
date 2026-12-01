@@ -1,0 +1,35 @@
+{
+  "gate": [
+    "uv run ruff check .",
+    "uv run ruff format --check .",
+    "uv run pytest"
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "ruff",
+        "patterns": [
+          "\\bruff (check|format)\\b"
+        ]
+      },
+      {
+        "id": "pytest",
+        "patterns": [
+          "\\bpytest\\b"
+        ]
+      }
+    ]
+  },
+  "prompts": {
+    "cook": {
+      "append": [
+        "This is a Python repo managed with uv. Run tools through uv run, never a bare pip or python -m pip. Keep ruff check and ruff format --check clean, and add pytest tests beside the code they cover. Follow the station guidance the packet quotes."
+      ]
+    },
+    "cookHeavy": {
+      "append": [
+        "This is a Python repo managed with uv. Run tools through uv run, never a bare pip or python -m pip. Keep ruff check and ruff format --check clean, and add pytest tests beside the code they cover. Follow the station guidance the packet quotes."
+      ]
+    }
+  }
+}

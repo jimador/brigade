@@ -1,0 +1,40 @@
+{
+  "gate": [
+    "if [ -x ./mvnw ]; then ./mvnw -B verify; else mvn -B verify; fi"
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "maven",
+        "patterns": [
+          "mvnw? .*\\b(compile|package|install)\\b"
+        ]
+      },
+      {
+        "id": "surefire",
+        "patterns": [
+          "mvnw? .*\\b(test|verify)\\b",
+          "surefire"
+        ]
+      },
+      {
+        "id": "checkstyle",
+        "patterns": [
+          "checkstyle"
+        ]
+      }
+    ]
+  },
+  "prompts": {
+    "cook": {
+      "append": [
+        "This is a Java repo built with Maven. Run the build through ./mvnw when the repo has the wrapper, and mvn otherwise. Read the Surefire and Checkstyle output in the Verify log, not only the exit code. Follow the station guidance the packet quotes."
+      ]
+    },
+    "cookHeavy": {
+      "append": [
+        "This is a Java repo built with Maven. Run the build through ./mvnw when the repo has the wrapper, and mvn otherwise. Read the Surefire and Checkstyle output in the Verify log, not only the exit code. Follow the station guidance the packet quotes."
+      ]
+    }
+  }
+}

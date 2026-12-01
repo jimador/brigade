@@ -9,6 +9,7 @@ configured default (★★ out of the box), **brigade light** for ★.
 - The tiers
 - Reading the table
 - Difficult planning
+- Station floors and triggers
 - Choosing and recording a tier
 - Overriding individual rows
 - Tier tuning (the efficiency flywheel)
@@ -112,6 +113,21 @@ Triggers:
 
 When any trigger fires below ★★★, escalate the planning checkpoint to the tier's
 difficult-planning model, then drop back.
+
+## Station floors and triggers
+
+The floors and triggers above are the code station's. A station kind can declare its own,
+beside them, in its station profile (`STATIONS.md`):
+
+- **Station floor:** `heavy: true` on a kind starts every item of that kind on the heavy
+  rung, at any tier, the way the code floors start config and schema packets at sonnet.
+- **Station triggers:** `triggers` on a kind is a list of short descriptions of what makes
+  that kind's work hard. The Planner sets `heavy: true` on an item that matches any of its
+  kind's `triggers` (`DECOMPOSE.md` § Heavy flags).
+
+A kind with neither field follows the tier's rows. The code station declares neither, so
+code floors and triggers stay exactly as written here, and the risk table stays add-only on
+every station.
 
 ## Choosing and recording a tier
 

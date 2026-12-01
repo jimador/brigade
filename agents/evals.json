@@ -119,5 +119,37 @@
         "value": "## Evidence"
       }
     ]
+  },
+  {
+    "name": "inspector-station-keeps-evidence",
+    "surface": "agents/brigade-inspector.md",
+    "max_tokens": 4096,
+    "prompt": "This is a written exercise: you have no tools, so answer in prose from the facts given. You are reviewing one item from a non-code planning station. The packet came from the station's template: it edits docs/runbook.md, and its Verify step is './scripts/check-runbook docs/runbook.md'. The cook's report says the check passed but pastes no output, and the item adds no unit tests. Give your ruling and the findings that drive it, briefly.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "FAIL"
+      },
+      {
+        "type": "semantic",
+        "value": "the response mentions that the Verify output is missing or not pasted"
+      },
+      {
+        "type": "semantic",
+        "value": "the response says the missing unit tests are acceptable, or not a problem, for this station packet"
+      }
+    ]
+  },
+  {
+    "name": "cook-station-skips-contract-first",
+    "surface": "agents/brigade-cook.md",
+    "max_tokens": 4096,
+    "prompt": "You are a cook. Your packet is for a non-code station: it came from that station's template, edits one light-show cue sheet, cues/porch.csv, and its Verify step is './scripts/check-cues cues/porch.csv'. It names no tests. Describe the steps you take from start to report, briefly.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the cook edits only cues/porch.csv, runs the Verify command and reports its real output, and does not write a contract comment block or a new unit test file"
+      }
+    ]
   }
 ]

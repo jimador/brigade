@@ -161,6 +161,21 @@ latest main, prove the gate and run the red team on the tip, fast-forward push (
 the human's review of the pushed branch. When the session start listed writing rules, the
 PR body follows the preset's rule text and every `pr_body` rule.
 
+**Station handoff.** A station profile names what the human reviews at handoff
+(`handoff.review`) and may name one apply step (`handoff.apply`: a `dryRun` command, the
+`command` itself, and its `effects`: `none`, `reversible` or `physical`). The code station
+declares neither, so its handoff is the PR path above. Work lives in git on every station, so
+the branch still goes through this section; the handoff adds the station's review list. For a
+station with `handoff.apply`, run the `dryRun` command on the head after § 1 and save its
+output under `.brigade/dishes/<slug>/`. The handoff shows the station's recorded dry-run output
+and the command for the human to run.
+The fleet never runs the apply command: applying work to the world (a host, a controller, a
+purchase) is always the human's step, after the handoff.
+With `effects: physical` the handoff says so plainly, and it still ends at the second
+checkpoint with no further pause; there is no third checkpoint.
+A station changes the form of review and evidence, never their presence: no station may skip
+the acceptance pass or the evidence requirement.
+
 ## 5. Ticket and comment
 
 First rule every out-of-scope note. Collect the `## Out of scope` lines of every cook report and
