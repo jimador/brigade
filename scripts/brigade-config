@@ -47,6 +47,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { validateConfig } from './lib/config-schema.mjs'
 
 const TIERS = ['three-star', 'two-star', 'one-star']
 const PLAN_CHECKS = ['always', 'triggers', 'never']
@@ -140,7 +141,9 @@ const KIND_FIELDS = T.fields({
   id: req(T.stationId),
   agent: req(T.string),
   heavyAgent: T.string,
+  enabled: T.boolean,
   heavy: T.boolean,
+  ladder: T.strings,
   triggers: T.strings,
   gate: { type: 'gate' },
   evidence: T.strings,
@@ -194,8 +197,11 @@ const STATION_FIELDS = {
 // Keys any layer or station may set that are not part of a station profile. events.sink is a
 // file path or a command that gets one JSON line per transition.
 const EXTRA_FIELDS = {
-  events: T.fields({ sink: T.string }),
+  events: T.fields({ sink: { type: 'sink' } }),
 }
+// Sources that are committed or shipped, so a command sink there would run for anyone who
+// clones the repo or installs the plugin.
+const SHARED_SOURCE = /^(defaults|team)(:|$)/
 
 // Keys that hold a station's settings values, per station id: stationSettings.<id>.<name>.
 const STATION_SETTINGS_KEY = 'stationSettings'
@@ -288,6 +294,13 @@ function checkField(spec, value, where, problems) {
       // An empty gate would let a kind skip verification entirely, so it is refused.
       if (!Array.isArray(value) || value.length === 0 || !value.every(isSentence)) bad('must be a non-empty list of commands; a kind cannot drop its gate')
       return
+    case 'sink': {
+      const ok = isPlainObject(value) && Object.keys(value).length === 1 &&
+        ((typeof value.file === 'string' && value.file.trim() !== '') ||
+          (Array.isArray(value.command) && value.command.length > 0 && value.command.every(isSentence)))
+      if (!ok) bad('must be { "file": "<path>" } or { "command": ["program", "arg", ...] }')
+      return
+    }
     case 'rubric':
       if (typeof value !== 'boolean' && !isSentence(value)) bad('must be true, false or a path to a rubric')
       return
@@ -587,6 +600,135 @@ function layerFiles() {
 // plugin's hooks module hands each one through. A new menu field is one row here.
 const USER_OPTION_ENV = { station: 'BRIGADE_USER_STATION' }
 
+// The schema generated from types/config.d.ts. Every file and the resolved config are checked
+// against it; brigade-config never reads a file's own $schema line.
+const SCHEMA_FILE = path.join(PLUGIN_ROOT, 'schemas', 'brigade-config.schema.json')
+const SCHEMA = JSON.parse(fs.readFileSync(SCHEMA_FILE, 'utf8'))
+const schemaNode = (s) => {
+  let guard = 0
+  while (s && s.$ref && guard++ < 50) s = SCHEMA.definitions[decodeURIComponent(s.$ref.replace(/^#\/definitions\//, ''))]
+  return s || {}
+}
+
+// BRIGADE_ variables that tools use for their own work. They never bind to a config key, even
+// when the name happens to match one. Other tools share the prefix too, so a name that matches
+// no key is ignored.
+const RESERVED_ENV = new Set([
+  'BRIGADE_STATION', 'BRIGADE_USER_STATION', 'BRIGADE_HOME', 'BRIGADE_PROJECT_DIR', 'BRIGADE_PLUGIN_ROOT',
+  'BRIGADE_CONFIG', 'BRIGADE_TIERS', 'BRIGADE_RISK_POLICY', 'BRIGADE_COORD_GH', 'BRIGADE_PERF',
+  'BRIGADE_SCHEMAS_MODULE', 'BRIGADE_FORBIDDEN_TOKENS_FILE', 'BRIGADE_STATION_PATH',
+])
+const isReservedEnv = (name) => RESERVED_ENV.has(name) || /^BRIGADE_(EVAL|REGRESSION)_/.test(name) || /^BRIGADE_[A-Z0-9_]*_EOF$/.test(name)
+
+const squash = (s) => s.toLowerCase().replace(/[_-]/g, '')
+
+// Find the config path an environment name stands for, guided by the schema: the segments
+// after BRIGADE_ match property names left to right, ignoring case and any _ or - in the
+// property name, longest match first. Only fixed properties bind; maps and lists of entries
+// do not (use --set for those). Returns { path, node } or null.
+function bindEnvName(name) {
+  const segments = name.slice('BRIGADE_'.length).split('_').filter(Boolean)
+  const walk = (node, i, at) => {
+    node = schemaNode(node)
+    if (i === segments.length) return at.length ? { path: at, node } : null
+    const props = node.properties || {}
+    for (let j = segments.length; j > i; j--) {
+      const want = segments.slice(i, j).join('').toLowerCase()
+      const key = Object.keys(props).find((k) => squash(k) === want)
+      if (!key) continue
+      const found = walk(props[key], j, [...at, key])
+      if (found) return found
+    }
+    return null
+  }
+  return walk(SCHEMA, 0, [])
+}
+
+// Type a text value by the schema node it binds to: number, boolean, null, JSON for a list or
+// object, otherwise the string itself.
+function typedValue(text, node) {
+  const n = schemaNode(node)
+  const types = [].concat(n.type || (n.anyOf || []).flatMap((b) => [].concat(schemaNode(b).type || [])))
+  if (text === 'null' && types.includes('null')) return null
+  if ((types.includes('number') || types.includes('integer')) && text.trim() !== '' && !Number.isNaN(Number(text))) return Number(text)
+  if (types.includes('boolean') && (text === 'true' || text === 'false')) return text === 'true'
+  if (types.includes('array') || types.includes('object')) {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return text
+    }
+  }
+  return text
+}
+
+const nest = (parts, value) => parts.reduceRight((acc, key) => ({ [key]: acc }), value)
+
+// One source per bound environment variable, named like `env BRIGADE_MODELS_COOK`.
+function envLayers() {
+  const layers = []
+  for (const name of Object.keys(process.env).sort()) {
+    if (!name.startsWith('BRIGADE_') || isReservedEnv(name)) continue
+    const bound = bindEnvName(name)
+    if (!bound || bound.path.some((p) => UNSAFE_KEYS.has(p))) continue
+    layers.push({
+      name: `env ${name}`, file: null, origin: `${name}`, overrideDir: null, present: true, error: null, env: true,
+      data: nest(bound.path, typedValue(process.env[name], bound.node)),
+    })
+  }
+  return layers
+}
+
+// Environment names whose first segment matches a top-level key but bind to nothing: likely
+// typos, so doctor notes them.
+function halfBoundEnvNames() {
+  const tops = Object.keys(SCHEMA.properties || {}).map(squash)
+  return Object.keys(process.env).filter((name) => name.startsWith('BRIGADE_') && !isReservedEnv(name) && !bindEnvName(name) &&
+    tops.includes(squash(name.slice('BRIGADE_'.length).split('_')[0])))
+}
+
+// `--set <dotted.key>=<value>` values from the command line, in order. Set once from argv.
+const setFlags = []
+// One source per --set, after the environment. The value is JSON when it parses, else a string.
+function setLayers() {
+  return setFlags.map((expr) => {
+    const eq = expr.indexOf('=')
+    const key = expr.slice(0, eq)
+    const text = expr.slice(eq + 1)
+    let value
+    try {
+      value = JSON.parse(text)
+    } catch {
+      value = text
+    }
+    const parts = key.split('.').filter((p) => p && !UNSAFE_KEYS.has(p))
+    return { name: `--set ${key}`, file: null, origin: `--set ${expr}`, overrideDir: null, present: true, error: null, flag: true, data: nest(parts, value) }
+  })
+}
+
+// Station asset paths in a file are relative to that file's folder. They are made absolute
+// before the merge, so the resolved config never depends on where a command runs.
+function withAbsolutePaths(data, file) {
+  if (!file || !isPlainObject(data)) return data
+  const base = path.dirname(file)
+  const abs = (p) => (typeof p === 'string' && p.trim() !== '' && !path.isAbsolute(p) ? path.resolve(base, p) : p)
+  const out = { ...data }
+  if (isPlainObject(out.packet)) {
+    out.packet = { ...out.packet }
+    for (const key of ['template', 'rules']) if (key in out.packet) out.packet[key] = abs(out.packet[key])
+  }
+  if (Array.isArray(out.kinds)) {
+    out.kinds = out.kinds.map((k) => {
+      if (!isPlainObject(k)) return k
+      const kind = { ...k }
+      if ('prompt' in kind) kind.prompt = abs(kind.prompt)
+      if (typeof kind.rubric === 'string') kind.rubric = abs(kind.rubric)
+      return kind
+    })
+  }
+  return out
+}
+
 // Pull the four settings brigade-config honours out of the onboarding file
 // `.brigade/config.md`: `tier`, `main_branch` (as `mainBranch`), `station` and
 // `verification_gate` (as `gate`), and only from its
@@ -724,6 +866,7 @@ function readAllLayers() {
     layers.push(base[i])
     if (location.stationFile) layers.push(readStationRow(location, station.id))
   })
+  layers.push(...envLayers(), ...setLayers())
   station.files = layers.filter((l) => l.station && l.present).map((l) => l.file)
   station.guidance = isStationId(station.id)
     ? locations.filter((l) => l.guidanceFile && fs.existsSync(l.guidanceFile(station.id))).map((l) => l.guidanceFile(station.id))
@@ -930,7 +1073,7 @@ function resolveConfig({ preset = null } = {}) {
   const merged = {}
   for (const layer of layers) {
     const data = layer.name === 'defaults' ? DEFAULTS : layer.data
-    mergeLayer(merged, provenance, data, layer.name)
+    mergeLayer(merged, provenance, withAbsolutePaths(data, layer.file), layer.name)
   }
   // S4: the pick is reported as picked, whatever a profile file says about `station`.
   merged.station = station.id
@@ -1021,7 +1164,20 @@ function validate() {
     }
   }
 
+  // Every file checks against the schema on its own, where it may hold any part of the config,
+  // and the resolved config checks in full, so every required key exists at every depth.
+  for (const layer of layers) {
+    if (!layer.present || layer.builtin || layer.markdown || layer.userConfig || layer.error || !isPlainObject(layer.data)) continue
+    const { $schema: _schema, ...data } = layer.data
+    for (const p of validateConfig(SCHEMA, data, { partial: true })) {
+      problems.push({ layer: layer.name, file: layer.file, problem: `${p.path}: ${p.message}` })
+    }
+  }
   const { config, provenance } = resolveConfig()
+  for (const p of validateConfig(SCHEMA, config, { partial: false })) {
+    const source = sourceOfProblem(p.path, provenance, layers)
+    problems.push({ layer: source ? source.name : 'resolved', file: source ? source.file : null, problem: `${p.path}: ${p.message}` })
+  }
 
   for (const key of Object.keys(config)) {
     if (!KNOWN_TOP_LEVEL.has(key)) {
@@ -1050,6 +1206,20 @@ function validate() {
       if (typeof budgets.enabled !== 'boolean') problems.push({ layer: 'merged', file: null, problem: 'budgets.enabled must be a boolean (true or false)' })
       if (typeof budgets.softFraction !== 'number' || !(budgets.softFraction > 0 && budgets.softFraction < 1)) problems.push({ layer: 'merged', file: null, problem: 'budgets.softFraction must be a number above 0 and below 1' })
       if (!Number.isInteger(budgets.finalReserve) || budgets.finalReserve < 1) problems.push({ layer: 'merged', file: null, problem: 'budgets.finalReserve must be an integer of at least 1' })
+    }
+  }
+  // Busser settings: sizes, days and hours are plain non-negative numbers.
+  const busser = config.busser
+  if (busser != null) {
+    if (!isPlainObject(busser)) {
+      problems.push({ layer: 'merged', file: null, problem: 'busser must be an object with warnScratchMb, keepScratchDays, diskBudgetGb and staleLeaseHours' })
+    } else {
+      for (const key of ['warnScratchMb', 'keepScratchDays', 'staleLeaseHours']) {
+        if (typeof busser[key] !== 'number' || !(busser[key] >= 0)) problems.push({ layer: 'merged', file: null, problem: `busser.${key} must be a number of at least 0` })
+      }
+      if (busser.diskBudgetGb !== null && (typeof busser.diskBudgetGb !== 'number' || !(busser.diskBudgetGb > 0))) {
+        problems.push({ layer: 'merged', file: null, problem: 'busser.diskBudgetGb must be null or a number above 0' })
+      }
     }
   }
   // Every verdict comes from a fresh sonnet-or-stronger session, so a haiku-class model is refused
@@ -1093,6 +1263,13 @@ function validate() {
           }
         }
       }
+    }
+  }
+  // A command sink runs a program, so only a personal source may set one.
+  for (const layer of layers) {
+    const sink = layer.present && isPlainObject(layer.data) && isPlainObject(layer.data.events) ? layer.data.events.sink : undefined
+    if (isPlainObject(sink) && 'command' in sink && SHARED_SOURCE.test(layer.name)) {
+      problems.push({ layer: layer.name, file: layer.file, problem: 'events.sink.command cannot come from a committed or shipped file; set it in ~/.brigade/config.json, .brigade/config.local.json, the environment or --set' })
     }
   }
   // The resolved station profile is checked as one whole, after every layer has merged.
@@ -1399,7 +1576,7 @@ function printResolve(json, withOrigins = false) {
     const listed = layers.filter((l) => !(l.markdown && !l.present) && !(l.userConfig && !l.present))
     const entry = (l) => ({ layer: l.name, file: l.builtin ? null : l.file, present: l.present })
     // Which file each source name stands for, for every source that was found.
-    const origins = Object.fromEntries(layers.filter((l) => l.present && l.file && !l.builtin).map((l) => [l.name, l.file]))
+    const origins = Object.fromEntries(layers.filter((l) => l.present && (l.origin || (l.file && !l.builtin))).map((l) => [l.name, l.origin || l.file]))
     const problems = validate()
     console.log(JSON.stringify({
       config,
@@ -1535,6 +1712,7 @@ function printPrompt(name) {
 function doctorNotes() {
   const { config, provenance } = resolveConfig()
   const notes = []
+  for (const name of halfBoundEnvNames()) notes.push(`${name} looks like a config key but matches none, so it is ignored`)
   if (config.tier === 'three-star') {
     notes.push(`tier is three-star (set by ${provenance.tier || 'defaults'}); three-star showed no first-attempt quality gain over two-star in field data — prefer it per dish (TIERS.md)`)
   }
@@ -1624,6 +1802,13 @@ for (let i = 0; i < argv.length; i++) {
   } else if (argv[i].startsWith('--station=')) {
     stationFlag = argv[i].slice('--station='.length)
     if (stationFlag === '') stationUsage()
+  } else if (argv[i] === '--set' || argv[i].startsWith('--set=')) {
+    const value = argv[i] === '--set' ? argv[++i] : argv[i].slice('--set='.length)
+    if (!value || value.indexOf('=') < 1) {
+      console.error('usage: brigade-config <command> [--set <dotted.key>=<value>]')
+      process.exit(2)
+    }
+    setFlags.push(value)
   } else if (argv[i] === '--preset') {
     presetFlag = argv[i + 1] === undefined ? '' : argv[i + 1]
     i++

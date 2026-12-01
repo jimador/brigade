@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+// brigade-schema: rebuild schemas/brigade-config.schema.json from types/config.d.ts.
+//
+// The types are the source of truth for the config; the committed schema is what
+// brigade-config validates against at run time, so it must never drift from them. This runs
+// ts-json-schema-generator through npx (a dev-time tool, pinned here, never a runtime
+// dependency) into a temporary file, then either writes it over the committed schema or, with
+// --check, fails when the two differ.
+//
+// Usage:
+//   brigade-schema            regenerate the committed schema
+//   brigade-schema --check    exit 1 when the committed schema is stale
+//
+// With no network and no npm cache, npx cannot fetch the generator. Then it prints a notice
+// and exits 0, so an offline gate still passes on everything else.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const TYPES = path.join(ROOT, 'types', 'config.d.ts')
+const SCHEMA = path.join(ROOT, 'schemas', 'brigade-config.schema.json')
+const GENERATOR = 'ts-json-schema-generator@2.10.0'
+const OFFLINE = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ENETUNREACH|network|offline/i
+
+const check = process.argv.includes('--check')
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brigade-schema-'))
+const out = path.join(tmp, 'schema.json')
+const run = spawnSync('npx', ['-y', '-p', GENERATOR, 'ts-json-schema-generator',
+  '--path', TYPES, '--type', 'BrigadeConfig', '--tsconfig', path.join(ROOT, 'types', 'tsconfig.json'),
+  '--no-top-ref', '-o', out], { cwd: tmp, encoding: 'utf8' })
+if (run.error || run.status !== 0 || !fs.existsSync(out)) {
+  const text = `${run.stderr || ''}${run.stdout || ''}${run.error ? run.error.message : ''}`
+  fs.rmSync(tmp, { recursive: true, force: true })
+  if (OFFLINE.test(text) || (run.error && run.error.code === 'ENOENT')) {
+    console.log(`brigade-schema: skipped (could not run ${GENERATOR} through npx; offline or no npm)`)
+    process.exit(0)
+  }
+  console.error(`brigade-schema: ${GENERATOR} failed:\n${text.trim()}`)
+  process.exit(1)
+}
+// One trailing newline, and the same bytes every time.
+const fresh = JSON.stringify(JSON.parse(fs.readFileSync(out, 'utf8')), null, 2) + '\n'
+fs.rmSync(tmp, { recursive: true, force: true })
+if (check) {
+  const current = fs.existsSync(SCHEMA) ? fs.readFileSync(SCHEMA, 'utf8') : ''
+  if (current !== fresh) {
+    console.error('brigade-schema: schemas/brigade-config.schema.json is stale; run scripts/brigade-schema and commit it')
+    process.exit(1)
+  }
+  console.log('brigade-schema: schema matches types/config.d.ts')
+} else {
+  fs.mkdirSync(path.dirname(SCHEMA), { recursive: true })
+  fs.writeFileSync(SCHEMA, fresh)
+  console.log(`brigade-schema: wrote ${path.relative(ROOT, SCHEMA)}`)
+}

@@ -1,0 +1,1420 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "AgentRef": {
+      "description": "An agent type, such as `brigade:brigade-cook`.",
+      "type": "string"
+    },
+    "BusserSettings": {
+      "additionalProperties": {},
+      "description": "The busser's settings: the cleanup role that sweeps finished dishes.",
+      "properties": {
+        "diskBudgetGb": {
+          "description": "null warns on how full the disk is; a number warns on .brigade/ against this budget. A station may set it.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "keepScratchDays": {
+          "description": "Keep a dish's scratch folders this many days after they last changed. A station may set it.",
+          "type": "number"
+        },
+        "staleLeaseHours": {
+          "description": "A finished dish's own lease is released once its last heartbeat is this many hours old.",
+          "type": "number"
+        },
+        "warnScratchMb": {
+          "description": "brigade-status suggests a sweep once finished dishes hold more scratch than this many MB.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "warnScratchMb",
+        "keepScratchDays",
+        "diskBudgetGb",
+        "staleLeaseHours"
+      ],
+      "type": "object"
+    },
+    "EventSink": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Where fleet transitions go, one JSON line each: appended to a file, or written to the stdin of a command given as argv (no shell). Sending never blocks the fleet; a failure produces one warning. A command sink may only come from a personal source (global, local, the environment or --set), never from the committed team files or a shipped station file, so a cloned repo cannot make anyone run a command."
+    },
+    "Events": {
+      "additionalProperties": false,
+      "properties": {
+        "sink": {
+          "$ref": "#/definitions/EventSink"
+        }
+      },
+      "type": "object"
+    },
+    "IdEntry": {
+      "additionalProperties": {},
+      "description": "An entry in a list that later sources merge by id.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "KebabId": {
+      "description": "A station or work-item kind id: lowercase kebab-case, like `render-check`.",
+      "type": "string"
+    },
+    "Kind": {
+      "additionalProperties": false,
+      "description": "One kind of work item in a station and how the fleet handles it.",
+      "properties": {
+        "agent": {
+          "$ref": "#/definitions/AgentRef",
+          "description": "The agent that cooks this kind."
+        },
+        "compare": {
+          "anyOf": [
+            {
+              "const": "none",
+              "type": "string"
+            },
+            {
+              "const": "champion",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "$ref": "#/definitions/AgentRef"
+                },
+                "command": {
+                  "type": "string"
+                },
+                "fallback": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "agent": {
+                      "$ref": "#/definitions/AgentRef"
+                    },
+                    "command": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "mode": {
+                  "const": "champion",
+                  "type": "string"
+                },
+                "requireLabels": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Champion versus challenger review. The object form names exactly one judge."
+        },
+        "enabled": {
+          "description": "false switches the kind off, so a later source can drop a kind an earlier one added.",
+          "type": "boolean"
+        },
+        "evidence": {
+          "description": "Evidence kind ids a report for this kind must carry.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "forbid": {
+          "description": "Shortcuts a cook must never take for this kind.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gate": {
+          "description": "Gate commands. Never empty: a kind cannot drop verification.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "heavy": {
+          "description": "Start this kind on the heavy rung.",
+          "type": "boolean"
+        },
+        "heavyAgent": {
+          "$ref": "#/definitions/AgentRef",
+          "description": "The agent for the heavy rung."
+        },
+        "id": {
+          "$ref": "#/definitions/KebabId"
+        },
+        "ladder": {
+          "description": "The cook ladder for this kind, as agent types tried in order, in place of the tier's ladder.",
+          "items": {
+            "$ref": "#/definitions/AgentRef"
+          },
+          "type": "array"
+        },
+        "metrics": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "threshold": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "command",
+              "threshold"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "Path to extra prompt text for this kind's cook.",
+          "type": "string"
+        },
+        "rubric": {
+          "description": "true, or a path to a rubric, when a reviewer judges this kind against a rubric.",
+          "type": [
+            "boolean",
+            "string"
+          ]
+        },
+        "triggers": {
+          "description": "Words in a packet that make an item of this kind heavy.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "verify": {
+          "additionalProperties": false,
+          "description": "How a non-shell Verify runs, and a cheap command that proves it can.",
+          "properties": {
+            "probe": {
+              "type": "string"
+            },
+            "runner": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "runner"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "agent"
+      ],
+      "type": "object"
+    },
+    "Policy": {
+      "additionalProperties": {},
+      "properties": {
+        "heavyShareWarn": {
+          "type": "number"
+        },
+        "planCheck": {
+          "enum": [
+            "always",
+            "triggers",
+            "never",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retro": {
+          "type": [
+            "string",
+            "boolean",
+            "null"
+          ]
+        },
+        "scoutCap": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scoutCap",
+        "planCheck",
+        "retro",
+        "heavyShareWarn"
+      ],
+      "type": "object"
+    },
+    "PrTemplate": {
+      "additionalProperties": {},
+      "properties": {
+        "sections": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "hint": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "requiredWhen": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "size": {
+          "additionalProperties": {},
+          "properties": {
+            "enforce": {
+              "enum": [
+                "error",
+                "warning"
+              ],
+              "type": "string"
+            },
+            "exclude": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "maxChangedLines": {
+              "type": "number"
+            },
+            "maxStackDepth": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "maxChangedLines",
+            "maxStackDepth",
+            "enforce",
+            "exclude"
+          ],
+          "type": "object"
+        },
+        "uiPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "validation": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "paths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "run": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sections",
+        "validation",
+        "uiPaths",
+        "size"
+      ],
+      "type": "object"
+    },
+    "Review": {
+      "additionalProperties": {},
+      "properties": {
+        "bar": {},
+        "dimensions": {
+          "items": {
+            "$ref": "#/definitions/IdEntry"
+          },
+          "type": "array"
+        },
+        "lenses": {
+          "description": "Station review lenses, the station's quality bar and what reviewers may read of outputs.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "lens": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "lens"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "outputsRead": {
+          "enum": [
+            "full",
+            "metadata"
+          ],
+          "type": "string"
+        },
+        "redTeam": {
+          "additionalProperties": {},
+          "properties": {
+            "findingFormat": {
+              "type": "string"
+            },
+            "lenses": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "lens": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "required": {
+              "type": "boolean"
+            },
+            "reviewerOrder": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reviewers": {
+              "additionalProperties": {
+                "additionalProperties": {},
+                "properties": {
+                  "bin": {
+                    "type": "string"
+                  },
+                  "find": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "verify": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            "ruleNamespace": {
+              "type": "string"
+            },
+            "severities": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "meaning": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "required",
+            "findingFormat",
+            "ruleNamespace",
+            "severities",
+            "lenses",
+            "reviewerOrder",
+            "reviewers"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "dimensions",
+        "redTeam"
+      ],
+      "type": "object"
+    },
+    "StationFields": {
+      "additionalProperties": false,
+      "description": "The station fields. A station file holds any of them, plus any other config key.",
+      "properties": {
+        "corrections": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bounds": {},
+              "command": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "command",
+              "bounds"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "additionalProperties": false,
+          "properties": {
+            "kinds": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/definitions/KebabId"
+                  },
+                  "patterns": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "id",
+                  "patterns"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "handoff": {
+          "additionalProperties": false,
+          "properties": {
+            "apply": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string"
+                },
+                "dryRun": {
+                  "type": "string"
+                },
+                "effects": {
+                  "enum": [
+                    "none",
+                    "reversible",
+                    "physical"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "dryRun",
+                "command",
+                "effects"
+              ],
+              "type": "object"
+            },
+            "review": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "review"
+          ],
+          "type": "object"
+        },
+        "kinds": {
+          "items": {
+            "$ref": "#/definitions/Kind"
+          },
+          "type": "array"
+        },
+        "knowledge": {
+          "additionalProperties": false,
+          "properties": {
+            "tag": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "overrides": {
+          "description": "Profile changes switched on by a setting's value, applied after the settings resolve.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "$ref": "#/definitions/StationFields"
+              },
+              "when": {
+                "additionalProperties": false,
+                "properties": {
+                  "in": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "setting": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "setting",
+                  "in"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "when",
+              "set"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "packet": {
+          "additionalProperties": false,
+          "properties": {
+            "rulePrefix": {
+              "type": "string"
+            },
+            "rules": {
+              "type": "string"
+            },
+            "sizeBar": {
+              "additionalProperties": false,
+              "properties": {
+                "files": {
+                  "type": "number"
+                },
+                "lines": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "files",
+                "lines"
+              ],
+              "type": "object"
+            },
+            "template": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "resources": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "mutex",
+                  "capacity",
+                  "budget"
+                ],
+                "type": "string"
+              },
+              "limit": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "review": {
+          "additionalProperties": {},
+          "properties": {
+            "bar": {},
+            "lenses": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "lens": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "lens"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "outputsRead": {
+              "enum": [
+                "full",
+                "metadata"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "settings": {
+          "items": {
+            "$ref": "#/definitions/StationSetting"
+          },
+          "type": "array"
+        },
+        "storage": {
+          "additionalProperties": false,
+          "properties": {
+            "budgetGb": {
+              "type": "number"
+            },
+            "classes": {},
+            "minFreeGb": {
+              "type": "number"
+            },
+            "patterns": {}
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "StationSetting": {
+      "additionalProperties": false,
+      "description": "A setting a station declares; the chosen value lives at stationSettings.<station>.<name>.",
+      "properties": {
+        "default": {},
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "description": "A dotted name. One setting's name is never a prefix of another's.",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "enum",
+            "string"
+          ],
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "default",
+        "description"
+      ],
+      "type": "object"
+    },
+    "Tier": {
+      "description": "How much process a dish gets.",
+      "enum": [
+        "one-star",
+        "two-star",
+        "three-star"
+      ],
+      "type": "string"
+    },
+    "Writing": {
+      "additionalProperties": {},
+      "properties": {
+        "checks": {
+          "additionalProperties": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "preset": {
+          "type": "string"
+        },
+        "rules": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "preset",
+        "rules",
+        "checks"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "The whole resolved config: every key the built-in defaults hold, plus the station fields.",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "budgets": {
+      "additionalProperties": {},
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "finalReserve": {
+          "type": "number"
+        },
+        "softFraction": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "enabled",
+        "softFraction",
+        "finalReserve"
+      ],
+      "type": "object"
+    },
+    "busser": {
+      "$ref": "#/definitions/BusserSettings",
+      "description": "The busser: the cleanup role that sweeps finished dishes."
+    },
+    "circuitBreaker": {
+      "additionalProperties": {},
+      "properties": {
+        "maxLadderExhausts": {
+          "type": "number"
+        },
+        "maxTotalFails": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "maxLadderExhausts",
+        "maxTotalFails"
+      ],
+      "type": "object"
+    },
+    "contextSources": {
+      "items": {
+        "additionalProperties": {},
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "static-file",
+              "mcp",
+              "skill",
+              "command"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "corrections": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "bounds": {},
+          "command": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "command",
+          "bounds"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "events": {
+      "$ref": "#/definitions/Events"
+    },
+    "evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "kinds": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/KebabId"
+              },
+              "patterns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "patterns"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "gate": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "graphite": {
+      "additionalProperties": {},
+      "properties": {
+        "platform": {
+          "type": "boolean"
+        },
+        "restack": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "restack",
+        "platform"
+      ],
+      "type": "object"
+    },
+    "handoff": {
+      "additionalProperties": false,
+      "properties": {
+        "apply": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "string"
+            },
+            "effects": {
+              "enum": [
+                "none",
+                "reversible",
+                "physical"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "dryRun",
+            "command",
+            "effects"
+          ],
+          "type": "object"
+        },
+        "review": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "review"
+      ],
+      "type": "object"
+    },
+    "kb": {
+      "additionalProperties": {},
+      "properties": {
+        "cli": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "ingest_args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "search_args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "cli",
+        "search_args",
+        "ingest_args"
+      ],
+      "type": "object"
+    },
+    "kinds": {
+      "items": {
+        "$ref": "#/definitions/Kind"
+      },
+      "type": "array"
+    },
+    "knowledge": {
+      "additionalProperties": false,
+      "properties": {
+        "tag": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "mainBranch": {
+      "type": "string"
+    },
+    "maxParallel": {
+      "minimum": 1,
+      "type": "number"
+    },
+    "models": {
+      "additionalProperties": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "description": "The agent type for each role; null means the role's built-in default.",
+      "properties": {
+        "analyst": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cook": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cookHeavy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cookRetry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "design": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "designer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inspector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steward": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scout",
+        "cook",
+        "cookRetry",
+        "cookHeavy",
+        "inspector",
+        "analyst",
+        "design",
+        "steward",
+        "designer"
+      ],
+      "type": "object"
+    },
+    "overrides": {
+      "description": "Profile changes switched on by a setting's value, applied after the settings resolve.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "set": {
+            "$ref": "#/definitions/StationFields"
+          },
+          "when": {
+            "additionalProperties": false,
+            "properties": {
+              "in": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "setting": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "setting",
+              "in"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "when",
+          "set"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "packet": {
+      "additionalProperties": false,
+      "properties": {
+        "rulePrefix": {
+          "type": "string"
+        },
+        "rules": {
+          "type": "string"
+        },
+        "sizeBar": {
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "type": "number"
+            },
+            "lines": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "files",
+            "lines"
+          ],
+          "type": "object"
+        },
+        "template": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "plannerModel": {
+      "description": "The model the Planner session should be on; null takes the tier's planning row.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "policy": {
+      "$ref": "#/definitions/Policy"
+    },
+    "prTemplate": {
+      "$ref": "#/definitions/PrTemplate"
+    },
+    "prompts": {
+      "additionalProperties": {
+        "additionalProperties": {},
+        "properties": {
+          "append": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "object"
+    },
+    "remotePr": {
+      "type": "boolean"
+    },
+    "resources": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "mutex",
+              "capacity",
+              "budget"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "review": {
+      "$ref": "#/definitions/Review"
+    },
+    "settings": {
+      "items": {
+        "$ref": "#/definitions/StationSetting"
+      },
+      "type": "array"
+    },
+    "station": {
+      "description": "The active station. Ignored, and reported by doctor, in a station file.",
+      "type": "string"
+    },
+    "stationSettings": {
+      "additionalProperties": {
+        "additionalProperties": {},
+        "type": "object"
+      },
+      "description": "Values for each station's own settings: stationSettings.<station>.<dotted name>.",
+      "type": "object"
+    },
+    "storage": {
+      "additionalProperties": false,
+      "properties": {
+        "budgetGb": {
+          "type": "number"
+        },
+        "classes": {},
+        "minFreeGb": {
+          "type": "number"
+        },
+        "patterns": {}
+      },
+      "type": "object"
+    },
+    "tier": {
+      "$ref": "#/definitions/Tier"
+    },
+    "workingMemory": {
+      "type": "boolean"
+    },
+    "worktreeRoot": {
+      "description": "Where dish worktrees go; null means <repo>/.brigade/worktrees.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "writing": {
+      "$ref": "#/definitions/Writing"
+    }
+  },
+  "required": [
+    "station",
+    "tier",
+    "mainBranch",
+    "plannerModel",
+    "maxParallel",
+    "workingMemory",
+    "gate",
+    "policy",
+    "models",
+    "budgets",
+    "circuitBreaker",
+    "graphite",
+    "kb",
+    "worktreeRoot",
+    "remotePr",
+    "contextSources",
+    "review",
+    "prTemplate",
+    "prompts",
+    "writing",
+    "busser"
+  ],
+  "type": "object"
+}

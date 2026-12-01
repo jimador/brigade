@@ -15,6 +15,12 @@ node --check hooks/turn-budget.mjs
 node --check workflows/config.js
 for f in hooks/board/lib/*.mjs; do node --check "$f" || exit 1; done
 scripts/brigade-bundle --check
+scripts/brigade-schema --check
+if npx -y -p typescript@5.9.3 tsc --version >/dev/null 2>&1; then
+  npx -y -p typescript@5.9.3 tsc --noEmit -p types
+else
+  echo "types: skipped (npx could not fetch typescript; offline?)"
+fi
 scripts/board-demo --check
 python3 -c "import json; [json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','hooks/hooks.json','monitors/monitors.json']]"
 claude plugin validate .claude-plugin/plugin.json

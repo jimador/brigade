@@ -19,6 +19,7 @@
       "cookHeavy": null,
       "inspector": null,
       "analyst": null,
+      "busser": null,
       "design": null,
       "steward": null,
       "designer": null
@@ -27,6 +28,12 @@
       "enabled": true,
       "softFraction": 0.75,
       "finalReserve": 3
+    },
+    "busser": {
+      "warnScratchMb": 500,
+      "keepScratchDays": 0,
+      "diskBudgetGb": null,
+      "staleLeaseHours": 24
     },
     "circuitBreaker": {
       "maxLadderExhausts": 2,
@@ -246,12 +253,17 @@
     "models.cookHeavy": "defaults",
     "models.inspector": "defaults",
     "models.analyst": "defaults",
+    "models.busser": "defaults",
     "models.design": "defaults",
     "models.steward": "defaults",
     "models.designer": "defaults",
     "budgets.enabled": "defaults",
     "budgets.softFraction": "defaults",
     "budgets.finalReserve": "defaults",
+    "busser.warnScratchMb": "defaults",
+    "busser.keepScratchDays": "defaults",
+    "busser.diskBudgetGb": "defaults",
+    "busser.staleLeaseHours": "defaults",
     "circuitBreaker.maxLadderExhausts": "defaults",
     "circuitBreaker.maxTotalFails": "defaults",
     "graphite.restack": "defaults",

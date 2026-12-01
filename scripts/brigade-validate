@@ -57,6 +57,8 @@ const ANALYST_BUDGETS = { standard: 120, intensive: 200 }
 const TYPES = {
   plan: { keys: ['ticket', 'source', 'items'], budget: null },
   brief: { keys: ['question', 'confidence', 'sources'], budget: 150 },
+  // Written by brigade-busser; the frontmatter carries the same JSON the script prints.
+  cleanup_report: { keys: ['dish', 'mode', 'removed', 'kept', 'refused', 'bytes_freed', 'extra'], budget: null },
   report: { keys: ['status', 'attempt', 'branch', 'files_changed', 'commands'], budget: 120 },
   verdict: { keys: VERDICT.keys, budget: VERDICT.budget },
   plan_check: { keys: ['blind_sketch_first'], budget: 150 },
@@ -92,6 +94,38 @@ function topLevelKeys(fm) {
     if (m) keys.add(m[1])
   }
   return keys
+}
+
+// The busser's cleanup report. Its lists and the extra object are written as inline JSON, so
+// we parse them as JSON. extra must be an object; keys we don't know are fine, because later
+// cleanup steps add their own.
+function checkCleanupReport(fm, problems) {
+  const mode = fmValue(fm, 'mode')
+  if (mode !== null && !['dry-run', 'apply'].includes(mode)) problems.push(`invalid mode: ${mode} (allowed: dry-run|apply)`)
+  const parse = (key) => {
+    const raw = fmValue(fm, key)
+    if (raw === null || raw === '') return undefined
+    try {
+      return JSON.parse(raw)
+    } catch {
+      problems.push(`${key} is not inline JSON: ${raw.slice(0, 60)}`)
+      return undefined
+    }
+  }
+  for (const key of ['removed', 'kept', 'refused']) {
+    const v = parse(key)
+    if (v !== undefined && !Array.isArray(v)) problems.push(`${key} must be a list`)
+    else if (Array.isArray(v) && v.some((r) => !r || typeof r !== 'object' || typeof r.path !== 'string')) {
+      problems.push(`every ${key} row needs a path`)
+    }
+  }
+  const extra = parse('extra')
+  if (extra !== undefined && (extra === null || typeof extra !== 'object' || Array.isArray(extra))) {
+    problems.push('extra must be an object')
+  }
+  const bytes = fmValue(fm, 'bytes_freed')
+  if (bytes !== null && !/^\d+$/.test(bytes)) problems.push(`bytes_freed must be a whole number of bytes (got ${bytes})`)
+  if (mode === 'dry-run' && bytes !== null && bytes !== '0') problems.push('a dry run frees nothing, so bytes_freed must be 0')
 }
 
 function fmValue(fm, key) {
@@ -1704,6 +1738,10 @@ function validateFile(file, ticketPath = null) {
       if (confidence && !['high', 'medium', 'low'].includes(confidence)) {
         problems.push(`invalid confidence: ${confidence}`)
       }
+      break
+    }
+    case 'cleanup_report': {
+      checkCleanupReport(fm, problems)
       break
     }
     case 'design_swag': {

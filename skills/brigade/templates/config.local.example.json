@@ -6,6 +6,11 @@
   "plannerModel": null,
   "maxParallel": 2,
 
+  "models": {
+    "_comment": "The busser only runs a cleanup script, so the shipped haiku agent is enough. Point it at your own agent here if you want.",
+    "busser": null
+  },
+
   "circuitBreaker": {
     "_comment": "This repo's tests are flaky, so give items more rope before the breaker trips.",
     "maxTotalFails": 6

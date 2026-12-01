@@ -886,6 +886,8 @@ PY
     status=0
     # shellcheck disable=SC2086 # args is a word list on purpose
     config_run "$pdir" --station acme $args >/dev/null 2>&1 || status=$?
+    # doctor reports the null entry as a schema problem (exit 1); it must still not crash.
+    if [ "$args" = doctor ] && [ "$status" -eq 1 ]; then continue; fi
     [ "$status" -eq 0 ] || fail "R1: $args exited $status on a null contextSources entry"
   done
   parity_check "R1 null id-list entry"

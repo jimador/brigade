@@ -46,6 +46,7 @@ Present one table before touching anything:
 | git repo | create / skip | `git init` and one empty commit |
 | station | set / skip | the station id |
 | store block | create / repair / skip | `storage.patterns` into `.gitignore` |
+| busser | ships / skip | the cleanup agent and its `busser` settings come with the plugin; nothing is written |
 | config.md | create / repair / skip | |
 | git exclusion | create / skip | |
 | onboard.json | create / skip | |
@@ -129,6 +130,7 @@ Hard rule: this skill creates no git state except the consented git init and its
 
 - `${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config doctor` — every config layer resolves clean.
 - `${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config get station` prints the station just written.
+- `${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser --all` — the busser runs; it is a dry run and changes nothing.
 - One cheap board read, per the configured source's adapter (`skills/brigade/sources/
   <source>.md`) — its "list my tickets" op, run once, proves the credentials and
   transport actually work.

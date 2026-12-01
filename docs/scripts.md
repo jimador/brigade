@@ -46,6 +46,7 @@ What they have in common:
 | [`brigade-roadmap-view`](#brigade-roadmap-view) | What does this roadmap look like as a page? |
 | [`brigade-eval`](#brigade-eval) | Do the skills and agents still answer their eval cases? |
 | [`brigade-bundle`](#brigade-bundle) | Are the generated workflow files up to date? |
+| [`brigade-busser`](#brigade-busser) | What can be cleared from finished dishes, and how much space is that? |
 
 ## brigade-status
 
@@ -81,7 +82,9 @@ brigade-config station show [<id>]
 brigade-config station guidance [<id>]
 ```
 
-Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick.
+Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick, and `--set <dotted.key>=<value>` (repeatable; the value is JSON when it parses, else a string), which wins over everything. After the files come `BRIGADE_<PATH>` environment variables, bound by the schema: `BRIGADE_MAXPARALLEL=2` sets `maxParallel`, `BRIGADE_MODELS_COOKHEAVY=opus` sets `models.cookHeavy`. Lists and maps do not bind (use `--set`), names the tools use for their own work (such as `BRIGADE_STATION`, `BRIGADE_USER_STATION`, `BRIGADE_HOME`, `BRIGADE_EVAL_*`) never bind, and a name that matches no key is ignored; doctor notes one that nearly matches. Provenance and `origins` name these sources `env BRIGADE_...` and `--set <key>`.
+
+Every file and the resolved config are checked against `schemas/brigade-config.schema.json`, generated from `types/config.d.ts`, so a wrong type, an unknown key or a missing required key fails doctor with the source, the key path and the file. Station asset paths (`packet.template`, `packet.rules`, a kind's `prompt` and `rubric` path) resolve against the folder of the file that set them. `events.sink` is `{ "file": "<path>" }` or `{ "command": ["program", "arg"] }` (no shell); it never blocks the fleet, a failure gives one warning, and doctor refuses a command sink from the committed team files or a shipped station file.
 
 - `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given. `--origins` adds the file behind each source. `--json` prints `config`, `provenance`, `layers`, `origins` (source name to file), `station` (id, how it was picked, its files and guidance files), `valid` and `problems`; that shape is kept stable (see `types/config.d.ts`).
 - `get <dotted.key>`: one value and the layer that set it.
@@ -427,6 +430,81 @@ Exit codes: 0 written or up to date, 1 something is stale or missing, or the bun
 ```bash
 scripts/brigade-bundle --check
 ```
+
+## brigade-busser
+
+Clears a finished dish's leftovers: merged item worktrees and branches, scratch folders and its own stale lease. Dry run by default; it writes nothing. Output is always JSON: one object for `--dish`, an array for `--all`. With `--json`, both print the same envelope, `{ "schema": 1, "tool": "brigade-busser", "mode": ..., "dishes": [...] }`, which is the shape to build tools on.
+
+```text
+brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record] [--json]
+brigade-busser [--dish <slug>] --manifest <paths.json> [--apply [--from <dry-run.json>]] [--json]
+brigade-busser scratch-size
+```
+
+- `--dish <slug>`: one dish. The slug must match `^[a-z0-9][a-z0-9-]*$`.
+- `--all`: every dish under `.brigade/dishes/`.
+- `--apply`: act on the rows the dry run lists as removable. Each row is re-checked right before acting, and a row whose state changed is kept.
+- `--from <dry-run.json>`: with `--apply`, act only on the `would_remove` rows saved from an earlier dry run.
+- `--record`: write `.brigade/dishes/<slug>/reports/cleanup-<timestamp>.md` (doc `cleanup_report`), which `brigade-validate` checks.
+- `--manifest <paths.json>`: also consider paths an outside tool lists, as a JSON array of `{ "path": "out/frames", "reason": "render frames" }` entries (reason optional). The same contract applies: a dry run lists them first and `--apply` acts only on listed rows. A path may go only when it is inside the repo, ignored by git and untracked. It is refused when it is a symlink (`symlink`), outside the repo (`outside-roots`), tracked (`tracked`), untracked but not ignored (`not-ignored`), a worktree or inside one (`inside-worktree`), or `.git`, coordination files or a dish's durable record (`off-limits`). Alone, the report's `dish` is null and `--record` is refused.
+- `--json`: print the stable envelope above instead of the bare report or array. `--from` reads either form.
+- `scratch-size`: print `{"bytes":N,"warnScratchMb":500}`; `brigade-status` uses it for its hint.
+
+Only finished dishes are swept: one with `reports/acceptance-verdict.md`, an `ABANDONED` marker file (one line: date and reason), or an older dish whose plan items are all done and whose delivery branch is merged into main. An unfinished dish lists nothing.
+
+**Removes:** item worktrees and branches the dish recorded in its cook reports' `branch` field, only when `git merge-base --is-ancestor` proves them merged into main or the delivery branch and the worktree is clean; scratch folders `runs/`, `frames/`, `tmp/`, `scratch/` (a run folder that lists artifacts it produced is kept as not-stored); the finished dish's own lease once its last heartbeat is older than `busser.staleLeaseHours`, released through `brigade-coord release` with the owner token the lease file names. Another dish's lease is never touched.
+
+**Keeps:** `protected` (main, the delivery branch, the default branch); `not-created-by-dish` (a merged branch the dish never recorded); `not-contained` (squash-merged or unmerged); `unknown` (anything unrecognised in the dish folder); `retention` (scratch younger than `keepScratchDays`). **Refuses:** `dirty` (a dirty worktree), `symlink` (never followed) and `checked-out`: a recorded branch checked out in any worktree the dish does not own, including a worktree created after the dish finished, is refused along with that worktree, at the dry run and again at apply, so live work is never removed. The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`.
+
+**Never forces:** worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
+
+**Disk budget:** `extra.budget_used_pct` is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses when that is set, otherwise the share of the disk in use from `df -k`. `budget_warning` is true at 90% or more. See [Configuration](configuration.md#busser) for the keys.
+
+Exit codes: 0 ok, 2 usage or IO error (for example a `--dish` that does not match the slug pattern).
+
+```bash
+scripts/brigade-busser --dish acme-login
+```
+
+```json
+{
+  "dish": "acme-login",
+  "mode": "dry-run",
+  "finished": true,
+  "removed": [],
+  "kept": [
+    { "path": "refs/heads/wip/acme-login/docs", "reason": "not-contained" },
+    { "path": "refs/heads/wip/acme-login/ui", "reason": "checked-out" },
+    { "path": "/path/to/repo/.brigade/dishes/acme-login/scratch", "reason": "retention" }
+  ],
+  "refused": [
+    { "path": "/path/to/repo/.brigade/worktrees/acme-login--ui", "reason": "dirty" }
+  ],
+  "bytes_freed": 0,
+  "would_remove": [
+    { "kind": "worktree", "path": "/path/to/repo/.brigade/worktrees/acme-login--api", "branch": "wip/acme-login/api", "bytes": 48213504 },
+    { "kind": "branch", "path": "refs/heads/wip/acme-login/api", "branch": "wip/acme-login/api", "bytes": 0 },
+    { "kind": "scratch", "path": "/path/to/repo/.brigade/dishes/acme-login/runs", "bytes": 9437184 }
+  ],
+  "extra": {
+    "finished_because": "acceptance-verdict",
+    "budget_basis": "disk",
+    "budget_used_pct": 61,
+    "budget_warning": false
+  }
+}
+```
+
+## brigade-schema
+
+Rebuilds `schemas/brigade-config.schema.json` from `types/config.d.ts` with ts-json-schema-generator, fetched through npx at a pinned version. It is a contributor tool: nothing at run time needs it.
+
+```text
+brigade-schema            regenerate the committed schema
+brigade-schema --check    exit 1 when the committed schema no longer matches the types
+```
+
+With no network and no npm cache it prints a notice and exits 0.
 
 ## Other scripts
 

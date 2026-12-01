@@ -92,6 +92,10 @@ Each plugin version that changes what open work should contain gets an entry in 
 
 The pass edits artifacts only. It never claims a ticket, changes a status or assignee, dispatches a cook, lands, or hands off.
 
+### The busser sweep
+
+The upgrade ends with its own step, separate from the ledger rows and asked on its own. For a repo already running Brigade it runs `brigade-busser --all` as a dry run over past finished dishes and shows every row, kept and refused ones included. You approve per dish; only approved dishes are swept with `--apply --record`. This is the one exception to "finished work is never touched", and it has its own approval. Fresh installs skip it: the plugin ships the `brigade-busser` agent, the legacy `install.sh` copies `brigade-busser` too, and `/brigade:onboard` lists the busser among what it sets up.
+
 ## Next
 
 - [Concepts](concepts.md): the nouns Brigade uses.

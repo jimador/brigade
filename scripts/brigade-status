@@ -315,6 +315,21 @@ if [ -n "$stale" ]; then
   }'
 fi
 
+# --- busser hint -------------------------------------------------------------
+# Suggests /brigade:busser once finished dishes hold more scratch than busser.warnScratchMb.
+# brigade-busser does the measuring; this only prints. Any failure prints nothing.
+busser_hint="$(BRIGADE_PROJECT_DIR="$ROOT" node "$(dirname "${BASH_SOURCE[0]}")/brigade-busser" scratch-size 2>/dev/null |
+  python3 -c 'import json,sys
+d = json.load(sys.stdin)
+b, mb = d.get("bytes", 0), d.get("warnScratchMb", 500)
+if isinstance(b, int) and isinstance(mb, (int, float)) and b > mb * 1024 * 1024:
+    print("  finished dishes hold %.1f MB of scratch (over busser.warnScratchMb %s); run /brigade:busser to review a cleanup" % (b / 1048576.0, mb))' 2>/dev/null || true)"
+if [ -n "$busser_hint" ]; then
+  echo "## busser"
+  printf '%s
+' "$busser_hint"
+fi
+
 if [ -f "$B/LEARNINGS.md" ]; then
   echo "## learnings (most recent headers)"
   grep -E '^## ' "$B/LEARNINGS.md" | tail -3 | sed 's/^/  /' || true

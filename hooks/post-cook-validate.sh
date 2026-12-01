@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# SubagentStop hook for the artifact-writing fleet agents (cooks, the inspector, and
-# scouts). Scouts write briefs/, which brigade-validate checks as type `brief`.
+# SubagentStop hook for the artifact-writing fleet agents (cooks, the inspector, scouts and
+# the busser). Scouts write briefs/, which brigade-validate checks as type `brief`. The
+# busser's script writes reports/cleanup-<ts>.md, checked as type `cleanup_report` by the
+# reports/ sweep below.
 #
 # Two checks, both while the agent is still cheap to correct:
 #   1. A MISSING artifact. If the hook input carries agent_transcript_path, the hook reads

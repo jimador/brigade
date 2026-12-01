@@ -25,7 +25,8 @@ evidence requirements. If you need those gone, fork the agent files instead.
 | local | `.brigade/overrides/agents/<role>.md` | `.brigade/overrides/prompts/<role>.md` | no |
 
 Team and local paths are relative to the repo root. `<role>` is one of `scout`, `cook`,
-`cookHeavy`, `inspector`, `analyst`, `design`, `designer`, `steward` or `planner`.
+`cookHeavy`, `inspector`, `analyst`, `design`, `designer`, `steward`, `busser` or `planner`. The
+busser stack is `agents/busser.md` and `prompts/busser.md`, like the other roles.
 
 The `cook` stack applies to every cheap rung of the ladder, the retry included. `cookHeavy`
 applies to the heavy cook.

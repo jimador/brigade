@@ -71,6 +71,12 @@ node --check hooks/turn-budget.mjs
 node --check workflows/config.js
 for f in hooks/board/lib/*.mjs; do node --check "$f" || exit 1; done
 scripts/brigade-bundle --check
+scripts/brigade-schema --check
+if npx -y -p typescript@5.9.3 tsc --version >/dev/null 2>&1; then
+  npx -y -p typescript@5.9.3 tsc --noEmit -p types
+else
+  echo "types: skipped (npx could not fetch typescript; offline?)"
+fi
 scripts/board-demo --check
 python3 -c "import json; [json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','hooks/hooks.json','monitors/monitors.json']]"
 claude plugin validate .claude-plugin/plugin.json
@@ -80,6 +86,11 @@ node --test test/scripts/*.test.mjs
 claude plugin test .
 ./test/regression.sh
 ```
+
+The config contract lives in `types/config.d.ts`. `scripts/brigade-schema` turns it into the
+committed `schemas/brigade-config.schema.json` (run it after editing the types), `--check`
+fails when the two drift, and `tsc` checks the types and the fixtures in
+`types/config.fixtures.ts`. Both fetch their tool through npx and skip with a notice when offline.
 
 The `node --check` loop covers every script under `scripts/` and every station check or
 correction whose first line names `node`, so a new script is checked without editing this list;

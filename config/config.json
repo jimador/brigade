@@ -19,6 +19,7 @@
     "cookHeavy": null,
     "inspector": null,
     "analyst": null,
+    "busser": null,
     "design": null,
     "steward": null,
     "designer": null
@@ -27,6 +28,12 @@
     "enabled": true,
     "softFraction": 0.75,
     "finalReserve": 3
+  },
+  "busser": {
+    "warnScratchMb": 500,
+    "keepScratchDays": 0,
+    "diskBudgetGb": null,
+    "staleLeaseHours": 24
   },
   "circuitBreaker": {
     "maxLadderExhausts": 2,

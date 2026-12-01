@@ -215,7 +215,8 @@ expensive.
     "analyst": null,
     "design": null,
     "designer": null,
-    "steward": null
+    "steward": null,
+    "busser": null
   }
 }
 ```
@@ -233,6 +234,12 @@ The tier still sets the escalation ladder; these keys only decide which agent fi
 | `cookRetry` | retry after an inspector FAIL at two-star and one-star | the same agent as `cook` |
 | `cookHeavy` | the heavy rung everywhere, and every three-star attempt | `brigade:brigade-cook-heavy` |
 
+The `models.busser` key picks the agent for the cleanup role; `null` keeps `brigade:brigade-busser`. The busser is not in any tier ladder.
+
+| Key | Role | Default |
+| --- | --- | --- |
+| `busser` | `models.busser`: cleanup of finished dishes (see [Busser](#busser)) | `brigade:brigade-busser` |
+
 Point `cookRetry` at a stronger agent to make the retry rung a real escalation instead of a
 second roll of the same dice. The three-star ladder is heavy attempts only and ignores `cook`
 and `cookRetry`.
@@ -245,6 +252,25 @@ a general-purpose agent with no model of its own, so Brigade pins it to `sonnet`
 the pin it would inherit the session's model, and a dish planned on the top-tier model would
 run its `git worktree add` calls there too. Point `steward` at your own agent and the pin
 drops away.
+
+## Busser
+
+```json
+{
+  "busser": { "warnScratchMb": 500, "staleLeaseHours": 24 }
+}
+```
+
+The busser clears finished dishes (see [Architecture](architecture.md#the-busser)). It reads everything through `brigade-config`'s resolved config.
+
+| Key | Scope | Default | Meaning |
+| --- | --- | --- | --- |
+| `busser.warnScratchMb` | global | `500` | `brigade-status` hints at `/brigade:busser` when finished dishes hold more scratch than this |
+| `busser.staleLeaseHours` | global | `24` | a finished dish's own lease is freed once its last heartbeat is older than this |
+| `busser.keepScratchDays` | per station | `0` | scratch younger than this many days is kept (reason: retention) |
+| `busser.diskBudgetGb` | per station | `null` | the budget the used-percentage is measured against; `null` uses the share of the disk in use |
+
+A station can set the last two (`busser.keepScratchDays` and `busser.diskBudgetGb`). `doctor` checks all four are non-negative numbers and that `diskBudgetGb` is `null` or above 0.
 
 ## Circuit breaker
 

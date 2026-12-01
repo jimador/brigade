@@ -33,6 +33,8 @@ ticket -> scouts (briefs) -> planner (PLAN.md: DAG of work items)
 
 **Inspector and verdict.** The inspector is an adversarial reviewer that checks one item's diff against its packet and rules PASS or FAIL in a verdict file. Nothing lands without a PASS from a fresh reviewer. See [Architecture](architecture.md).
 
+**Busser.** The busser is the cleanup role. After a dish is finished it clears the leftovers: merged item worktrees and branches, scratch folders and a stale lease. It runs a dry run first and removes only what it can prove is safe. See [Architecture](architecture.md#the-busser).
+
 ## The plan
 
 **Work item and the plan DAG.** The planner splits a ticket into work items: small, disjoint pieces of one behavior each. `PLAN.md` holds them as a dependency graph (a DAG), so items without dependencies cook in parallel and items in the same wave never share a file. See [Run a dish](usage.md).

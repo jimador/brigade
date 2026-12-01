@@ -38,6 +38,7 @@ const DEFAULT_AGENTS = {
   cookHeavy: 'brigade:brigade-cook-heavy',
   inspector: 'brigade:brigade-inspector',
   analyst: 'brigade:brigade-analyst',
+  busser: 'brigade:brigade-busser',
   design: 'brigade:brigade-design',
   steward: STEWARD.agentType,
 }

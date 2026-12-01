@@ -49,6 +49,13 @@ off.
    `.brigade/upgrade.json` with the installed version, so `work_drift` clears. Report a
    table: artifact, change, done / deferred / failed. Never record after a failed row; fix it
    or report it and stop.
+7. **Busser sweep (last, its own approval).** Run
+   `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser" --all`, a dry run over finished dishes.
+   This step is the one exception to step 3: it may clean up after handed-off dishes, but only
+   rows the busser proves merged and clean, and only for dishes the operator approves. Show
+   every would-remove, kept and refused row per dish, ask per dish, and apply each approved
+   dish with `--apply --from <its saved dry run> --record`. Skip it when the dry run lists
+   nothing; declining changes nothing and does not block the record in step 6.
 
 Every `find` is a content check, never a version check, so a second pass over the same work
 finds nothing and changes nothing.
@@ -113,6 +120,13 @@ only versioned headings, so it is never applied before then.
   `resolve --origins` are new, and `resolve --json` adds `origins`, `station`, `valid` and
   `problems`. A plan item may name its own `station`, which must be defined somewhere, and any
   layer may set `events.sink`.
+- what (typed config): `types/config.d.ts` is the config contract and
+  `schemas/brigade-config.schema.json` is generated from it. `brigade-config doctor` checks every
+  file and the whole resolved config against it, naming the source, key path and file, so a
+  config with a wrong type or an unknown key that passed before now fails doctor.
+  `BRIGADE_<PATH>` variables and `--set key=value` override single keys. Station asset paths
+  resolve against the file that set them. Kinds may carry `enabled` and a `ladder`, and
+  `events.sink` is a file or an argv command (personal sources only).
 - what (plans and station checks): a plan may name its station with a top-level `station:` and
   each item may name a work-item `kind:`, both lowercase kebab-case and both optional, so
   existing plans validate unchanged. `brigade-config doctor` checks the resolved station profile
@@ -123,6 +137,18 @@ only versioned headings, so it is never applied before then.
   station's evidence kinds too, and rehearsal flags a station kind whose Verify cannot run.
   Contributors: regression pins now live in `test/regression.d/*.sh`, and the gate syntax-checks
   every node script under `scripts/` by glob.
+
+Busser (cleanup role):
+
+- what: a new `brigade-busser` script, `brigade:brigade-busser` agent and `/brigade:busser`
+  command clean up after finished dishes: merged and clean item worktrees and branches the dish
+  recorded, the dish folder's scratch, and the dish's own stale coordination lease. It is a dry
+  run unless told to apply, never forces anything, and writes a `cleanup_report` the validator
+  checks. New config keys: `models.busser` and `busser` (`warnScratchMb`, `keepScratchDays`,
+  `diskBudgetGb`, `staleLeaseHours`). `brigade-status` hints at a sweep once finished dishes
+  hold more scratch than `busser.warnScratchMb`. A dish can be marked abandoned with an
+  `ABANDONED` file. The upgrade pass ends with a first busser sweep, a dry run the operator
+  approves per dish (step 7 of the pass).
 
 ### 0.54.0
 
