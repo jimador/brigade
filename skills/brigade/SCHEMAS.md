@@ -317,7 +317,7 @@ mode: dry-run                     # dry-run|apply
 finished: true                    # false = the dish is not finished, so nothing is listed
 removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest", "path": "...", "bytes": 0}]
 kept: [{"path": "refs/heads/main", "reason": "protected"}]
-refused: [{"path": "/path/to/repo/.brigade/worktrees/x--y", "reason": "dirty"}]
+refused: [{"path": "/path/to/worktree-root/x--y", "reason": "dirty"}]
 would_remove: []                  # dry run: the rows --apply may act on
 bytes_freed: 0                    # always 0 for a dry run
 extra: {"finished_because": "acceptance-verdict", "budget_used_pct": 41.2, "budget_warning": false}

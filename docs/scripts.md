@@ -478,11 +478,11 @@ scripts/brigade-busser --dish acme-login
     { "path": "/path/to/repo/.brigade/dishes/acme-login/scratch", "reason": "retention" }
   ],
   "refused": [
-    { "path": "/path/to/repo/.brigade/worktrees/acme-login--ui", "reason": "dirty" }
+    { "path": "/path/to/worktree-root/acme-login--ui", "reason": "dirty" }
   ],
   "bytes_freed": 0,
   "would_remove": [
-    { "kind": "worktree", "path": "/path/to/repo/.brigade/worktrees/acme-login--api", "branch": "wip/acme-login/api", "bytes": 48213504 },
+    { "kind": "worktree", "path": "/path/to/worktree-root/acme-login--api", "branch": "wip/acme-login/api", "bytes": 48213504 },
     { "kind": "branch", "path": "refs/heads/wip/acme-login/api", "branch": "wip/acme-login/api", "bytes": 0 },
     { "kind": "scratch", "path": "/path/to/repo/.brigade/dishes/acme-login/runs", "bytes": 9437184 }
   ],
