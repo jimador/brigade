@@ -14,6 +14,62 @@ HOME_BRIGADE="${HOME}/.brigade"
 CFG_GLOBAL="${HOME_BRIGADE}/config.json"
 CFG_LOCAL="${ROOT}/.brigade/config.local.json"
 
+# The upgrade check runs first, before anything else this hook prints, so a newly installed
+# version's notice is the first thing the session reads. It auto-applies pending mechanical
+# steps and points at /brigade:upgrade for open work. Its notice sits outside the
+# <brigade-state> block on purpose, and the state printed below already reflects the apply.
+# With nothing to upgrade it prints nothing, so the output is the same as before.
+ONBOARD_BOARD_PENDING=0
+if command -v node >/dev/null 2>&1 && [ -x "$SELF_DIR/../scripts/brigade-onboard" ]; then
+  ONBOARD_STATUS="$(CLAUDE_PROJECT_DIR="$ROOT" "$SELF_DIR/../scripts/brigade-onboard" status --json 2>/dev/null || true)"
+  ONBOARD_DRIFT=0
+  ONBOARD_WORK_PENDING="-"
+  if [ -n "$ONBOARD_STATUS" ]; then
+    ONBOARD_PARSED="$(node -e '
+      let s = "";
+      process.stdin.on("data", (d) => { s += d; });
+      process.stdin.on("end", () => {
+        try {
+          const doc = JSON.parse(s);
+          const steps = Array.isArray(doc.steps) ? doc.steps : [];
+          const boardPending = steps.some((st) => st.id === "board-config" && st.state === "pending");
+          const workPending = Array.isArray(doc.work_upgrades_pending) ? doc.work_upgrades_pending.join(",") : "";
+          console.log((doc.drift ? "1" : "0") + " " + (boardPending ? "1" : "0") + " " + (doc.work_drift ? workPending : "-"));
+        } catch {
+          console.log("0 0 -");
+        }
+      });
+    ' <<<"$ONBOARD_STATUS" 2>/dev/null || true)"
+    ONBOARD_DRIFT="$(printf '%s' "$ONBOARD_PARSED" | cut -d' ' -f1)"
+    ONBOARD_BOARD_PENDING="$(printf '%s' "$ONBOARD_PARSED" | cut -d' ' -f2)"
+    ONBOARD_WORK_PENDING="$(printf '%s' "$ONBOARD_PARSED" | cut -d' ' -f3)"
+  fi
+
+  ONBOARD_NOTICE=""
+  if [ "$ONBOARD_DRIFT" = "1" ]; then
+    ONBOARD_APPLY_OUT="$(CLAUDE_PROJECT_DIR="$ROOT" "$SELF_DIR/../scripts/brigade-onboard" apply 2>&1 || true)"
+    if printf '%s' "$ONBOARD_APPLY_OUT" | grep -q '^applied '; then
+      ONBOARD_NOTICE="## onboarding upgrade applied
+$(printf '%s\n' "$ONBOARD_APPLY_OUT" | sed 's/^/  /')"
+    fi
+  fi
+
+  if [ -n "$ONBOARD_WORK_PENDING" ] && [ "$ONBOARD_WORK_PENDING" != "-" ]; then
+    WORK_LINE="Open work predates brigade $ONBOARD_WORK_PENDING: run /brigade:upgrade (or say \"upgrade my open work\") to bring open tickets and dishes up to the new rules."
+    if [ -n "$ONBOARD_NOTICE" ]; then
+      ONBOARD_NOTICE="$ONBOARD_NOTICE
+
+$WORK_LINE"
+    else
+      ONBOARD_NOTICE="$WORK_LINE"
+    fi
+  fi
+
+  if [ -n "$ONBOARD_NOTICE" ]; then
+    printf '%s\n\n' "$ONBOARD_NOTICE"
+  fi
+fi
+
 echo "<brigade-state>"
 echo "This repo has an active brigade setup. Current mechanical state:"
 echo
@@ -82,51 +138,9 @@ if command -v node >/dev/null 2>&1 && [ -x "$SELF_DIR/../scripts/brigade-config"
   fi
 fi
 
-# Onboarding drift: auto-apply pending mechanical steps; point at /brigade:onboard for the rest.
-if command -v node >/dev/null 2>&1 && [ -x "$SELF_DIR/../scripts/brigade-onboard" ]; then
-  ONBOARD_STATUS="$(CLAUDE_PROJECT_DIR="$ROOT" "$SELF_DIR/../scripts/brigade-onboard" status --json 2>/dev/null || true)"
-  ONBOARD_DRIFT=0
-  ONBOARD_BOARD_PENDING=0
-  ONBOARD_WORK_PENDING="-"
-  if [ -n "$ONBOARD_STATUS" ]; then
-    ONBOARD_PARSED="$(node -e '
-      let s = "";
-      process.stdin.on("data", (d) => { s += d; });
-      process.stdin.on("end", () => {
-        try {
-          const doc = JSON.parse(s);
-          const steps = Array.isArray(doc.steps) ? doc.steps : [];
-          const boardPending = steps.some((st) => st.id === "board-config" && st.state === "pending");
-          const workPending = Array.isArray(doc.work_upgrades_pending) ? doc.work_upgrades_pending.join(",") : "";
-          console.log((doc.drift ? "1" : "0") + " " + (boardPending ? "1" : "0") + " " + (doc.work_drift ? workPending : "-"));
-        } catch {
-          console.log("0 0 -");
-        }
-      });
-    ' <<<"$ONBOARD_STATUS" 2>/dev/null || true)"
-    ONBOARD_DRIFT="$(printf '%s' "$ONBOARD_PARSED" | cut -d' ' -f1)"
-    ONBOARD_BOARD_PENDING="$(printf '%s' "$ONBOARD_PARSED" | cut -d' ' -f2)"
-    ONBOARD_WORK_PENDING="$(printf '%s' "$ONBOARD_PARSED" | cut -d' ' -f3)"
-  fi
-
-  if [ "$ONBOARD_DRIFT" = "1" ]; then
-    ONBOARD_APPLY_OUT="$(CLAUDE_PROJECT_DIR="$ROOT" "$SELF_DIR/../scripts/brigade-onboard" apply 2>&1 || true)"
-    if printf '%s' "$ONBOARD_APPLY_OUT" | grep -q '^applied '; then
-      echo
-      echo "## onboarding upgrade applied"
-      printf '%s\n' "$ONBOARD_APPLY_OUT" | sed 's/^/  /'
-    fi
-  fi
-
-  if [ "$ONBOARD_BOARD_PENDING" = "1" ]; then
-    echo
-    echo "Setup incomplete — run /brigade:onboard to finish board wiring."
-  fi
-
-  if [ -n "$ONBOARD_WORK_PENDING" ] && [ "$ONBOARD_WORK_PENDING" != "-" ]; then
-    echo
-    echo "Open work predates brigade $ONBOARD_WORK_PENDING: run /brigade:upgrade (or say \"upgrade my open work\") to bring open tickets and dishes up to the new rules."
-  fi
+if [ "$ONBOARD_BOARD_PENDING" = "1" ]; then
+  echo
+  echo "Setup incomplete — run /brigade:onboard to finish board wiring."
 fi
 
 # Optional KB heuristics from ~/.brigade/config.json (or repo overlay).

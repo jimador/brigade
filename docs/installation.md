@@ -44,7 +44,13 @@ In each repo you want Brigade to work, start Claude Code and run:
 
 Saying `set up brigade` does the same. Onboarding scans the repo, shows a plan of what it will create, asks one approval, then asks only for values it could not detect: the board source, your identity on it, and the verification gate commands. It writes `.brigade/config.md`, adds `.brigade/` to `.git/info/exclude`, records the installed plugin version in `.brigade/onboard.json`, and offers to add a short `## Brigade` section to `AGENTS.md`.
 
-Onboarding is safe to run again. On a repo that is already wired it changes nothing; on a repo with a missing or broken piece it repairs only that piece, and it never replaces a `.brigade/config.md` you edited by hand. It creates no commits and no branches.
+### The station question
+
+Before the board questions, onboarding asks which station the project works as. A station is the kind of work the fleet does there; `code`, the built-in default, is today's fleet for software work, and the choices are the stations `brigade-config stations` lists. The answer goes into `.brigade/config.md` as `- station: <id>`.
+
+When the folder is not inside a git work tree yet, the same round offers to run `git init` with one empty commit on your main branch, so the fleet can use worktrees. It runs only after you approve the plan, never from the session-start hook, and never edits your git config. When the station you pick lists `storage.patterns`, onboarding also offers to write them into a `# brigade store` block in `.gitignore`, so large outputs never enter git.
+
+Onboarding is safe to run again. On a repo that is already wired it changes nothing; on a repo with a missing or broken piece it repairs only that piece, and it never replaces a `.brigade/config.md` you edited by hand. It creates no commits and no branches, apart from the empty first commit when you agree to a new repo.
 
 The [Quickstart](quickstart.md) walks through a first setup with a local board, and [Sources](sources.md) covers Notion, ClickUp and Obsidian.
 
@@ -56,7 +62,7 @@ claude plugin update brigade@brigade
 
 Then restart Claude Code. A running session keeps the copy it loaded, so an update does nothing until the next session starts.
 
-On the first session after an update, the SessionStart hook compares the installed version with the one recorded in the repo. It fixes the mechanical pieces itself (the git exclusion and the version record) and tells you when something needs you:
+On the first session after an update, the upgrade check runs first at session start, before anything else the hook prints, so its notice is the first thing the session reads. It compares the installed version with the one recorded in the repo. It fixes the mechanical pieces itself (the git exclusion and the version record) and tells you when something needs you:
 
 - `Setup incomplete`: run `/brigade:onboard` to finish the board config.
 - `Open work predates brigade ...`: run `/brigade:upgrade`, described next.
@@ -71,7 +77,7 @@ Open work means board tickets that are not `done`, dishes under `.brigade/dishes
 
 Each plugin version that changes what open work should contain gets an entry in the ledger, [`skills/onboard/UPGRADES.md`](../skills/onboard/UPGRADES.md), newest first. An entry has:
 
-- **touches:** what it changes. `none` means the version changed procedure only, so open work picks it up at its next phase and nothing is edited. Otherwise it names any mix of `tickets`, `dishes` and `roadmaps`.
+- **touches:** what it changes. `none` means the version changed procedure only, so open work picks it up at its next phase and nothing is edited. Otherwise it names any mix of `tickets`, `dishes`, `roadmaps` and `stations`. `stations` means the station files you keep: `~/.brigade/config-<id>.json` for yourself, `brigade.config-<id>.json` at the repo root for a team, and `.brigade/config.local-<id>.json` for one repo, each with its optional guidance file. The pass lists them with `brigade-config stations`.
 - **find:** a content check that spots the artifacts needing the change, for example a plan missing a section. It looks at what the file says, never at a version number, so running the pass twice changes nothing the second time.
 - **change:** the edit to make on each match.
 

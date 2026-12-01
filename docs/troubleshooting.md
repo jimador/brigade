@@ -45,14 +45,6 @@ loaded at startup. If you edited the plugin source yourself, bump `version` in
 When SessionStart then reports open work that predates the new version, run
 `/brigade:upgrade` to bring open tickets and dishes up to the new rules.
 
-## A warning says subagentStatusLine is deprecated
-
-Claude Code prints this because the plugin's `settings.json` uses the `subagentStatusLine`
-key to draw Brigade's rows in the agent panel (`scripts/brigade-subagent-line`). It is
-harmless: the fleet does not depend on it. If a future Claude Code release stops running it,
-Brigade's agent rows fall back to the default rendering. There is nothing to change on your
-side.
-
 ## A config change had no effect
 
 ```bash

@@ -18,6 +18,8 @@
 //   brigade-onboard detect      [--json]
 //   brigade-onboard work-record [--json]
 //   brigade-onboard stale-pages [--json]
+//   brigade-onboard git-init    [--json] [--branch <name>]
+//   brigade-onboard store-block [--json] [--station <id>]
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -151,8 +153,27 @@ function roadmapFolders(root) {
     .filter((dir) => fs.existsSync(path.join(dir, 'ROADMAP.md')))
 }
 
-// Whether the repo has any work an upgrade pass could touch: a board config, a dish or a
-// roadmap.
+// Whether the repo has station files of its own: a team one, brigade.config-<id>.json at the
+// repo root, or a local one, .brigade/config.local-<id>.json. It only checks that one exists
+// and reads none, because status runs at every session start and must not spawn
+// brigade-config; station values come from brigade-config everywhere else. Personal station
+// files in ~/.brigade/ alone never count: they follow the person from repo to repo and are not
+// this repo's open work.
+const TEAM_STATION_FILE = /^brigade\.config-[A-Za-z0-9][A-Za-z0-9_-]*\.json$/
+const LOCAL_STATION_FILE = /^config\.local-[A-Za-z0-9][A-Za-z0-9_-]*\.json$/
+function hasRepoStations(root) {
+  const found = (dir, re) => {
+    try {
+      return fs.readdirSync(dir).some((name) => re.test(name))
+    } catch {
+      return false
+    }
+  }
+  return found(root, TEAM_STATION_FILE) || found(path.join(root, '.brigade'), LOCAL_STATION_FILE)
+}
+
+// Whether the repo has any work an upgrade pass could touch: a board config, a dish, a
+// roadmap or a station file of the repo's own.
 function hasWork(root) {
   if (fs.existsSync(path.join(root, '.brigade', 'config.md'))) return true
   try {
@@ -160,11 +181,12 @@ function hasWork(root) {
   } catch {
     // no dishes folder
   }
-  return roadmapFolders(root).length > 0
+  if (roadmapFolders(root).length > 0) return true
+  return hasRepoStations(root)
 }
 
 // The ledger versions above the recorded work version, up to the installed one, whose
-// entry touches tickets, dishes or roadmaps. Oldest first, the order the upgrade pass applies them.
+// entry touches tickets, dishes, roadmaps or stations. Oldest first, the order the upgrade pass applies them.
 function pendingWorkUpgrades(root, pluginRootDir, installed) {
   if (!hasWork(root)) return []
   const from = readWorkVersion(root)
@@ -252,6 +274,12 @@ function runStalePages(json) {
   return 0
 }
 
+// Whether the folder is inside a git work tree, by git's own answer. A subfolder of a repo
+// counts, so onboarding never offers to make a nested repo there.
+function insideGitWorkTree(root) {
+  return gitOut(root, ['rev-parse', '--show-toplevel']) !== null
+}
+
 function hasGitDir(root) {
   return fs.existsSync(path.join(root, '.git'))
 }
@@ -276,6 +304,16 @@ function gitExcludeHasEntry(root) {
 // item — for now every step only knows how to check itself.
 function buildSteps(root) {
   return [
+    {
+      // Interactive: it needs the operator's yes, so apply and the session-start hook never
+      // run it. Only `brigade-onboard git-init` does, after the onboarding plan is approved.
+      id: 'git-init',
+      kind: 'interactive',
+      check() {
+        return insideGitWorkTree(root) ? 'ok' : 'pending'
+      },
+      apply: null,
+    },
     {
       id: 'git-exclude',
       kind: 'auto',
@@ -328,6 +366,8 @@ function buildSteps(root) {
 
 function stepDetail(step, state) {
   switch (step.id) {
+    case 'git-init':
+      return state === 'ok' ? 'inside a git work tree' : 'not inside a git work tree'
     case 'git-exclude':
       return state === 'na' ? 'no .git directory' : state === 'ok' ? '.brigade/ excluded' : '.brigade/ not excluded'
     case 'version-record':
@@ -592,6 +632,8 @@ function runDetect(json) {
   const remotePr = detectRemotePr(root)
   const agentsFile = detectAgentsFile(root)
   const gateCandidates = detectGateCandidates(root)
+  const isGitRepo = insideGitWorkTree(root)
+  const stations = detectStations(root)
 
   if (json) {
     console.log(JSON.stringify({
@@ -599,6 +641,8 @@ function runDetect(json) {
       remote_pr: remotePr,
       agents_file: agentsFile,
       gate_candidates: gateCandidates,
+      is_git_repo: isGitRepo,
+      stations,
     }))
   } else {
     console.log(`main_branch: ${mainBranch}`)
@@ -607,6 +651,189 @@ function runDetect(json) {
     for (const c of gateCandidates) {
       console.log(`gate_candidate: ${c.cmd}  (${c.source})`)
     }
+    console.log(`is_git_repo: ${isGitRepo}`)
+    for (const s of stations) {
+      console.log(`station: ${s.id}  (${s.source ?? 'unknown'})`)
+    }
+  }
+  return 0
+}
+
+// The `- main_branch:` value from the `## Repo` section of .brigade/config.md, or null.
+function configMainBranch(root) {
+  let text
+  try {
+    text = fs.readFileSync(path.join(root, '.brigade', 'config.md'), 'utf8')
+  } catch {
+    return null
+  }
+  let inRepo = false
+  for (const line of text.split('\n')) {
+    if (/^## /.test(line)) {
+      inRepo = /^## Repo\s*$/.test(line)
+      continue
+    }
+    const m = inRepo && /^- main_branch:(.*)$/.exec(line)
+    if (!m) continue
+    const value = m[1].replace(/(^|\s)#.*$/, '').trim()
+    if (value && !value.startsWith('<')) return value
+  }
+  return null
+}
+
+// Makes the folder a git repo with one empty commit, so station work can use worktrees.
+// The onboarding skill runs this only after the operator approves the plan; apply and the
+// session-start hook never do. It refuses the home folder and a filesystem root, does
+// nothing inside an existing work tree, and never edits git config: when the commit fails
+// (no identity, a signing setup that cannot sign) it says why and leaves the new repo as it is.
+function runGitInit(json, branchArg) {
+  const root = repoRoot()
+  const say = (doc, text, code) => {
+    if (json) console.log(JSON.stringify(doc))
+    else if (code === 0) console.log(text)
+    else console.error(text)
+    return code
+  }
+  let real
+  try {
+    real = fs.realpathSync(root)
+  } catch {
+    return say({ ok: false, error: `no such folder: ${root}` }, `error: no such folder: ${root}`, 1)
+  }
+  let home = null
+  try {
+    home = process.env.HOME ? fs.realpathSync(process.env.HOME) : null
+  } catch {
+    home = null
+  }
+  if (real === path.parse(real).root || (home && real === home)) {
+    const why = real === home ? 'the home folder' : 'a filesystem root'
+    return say({ ok: false, error: `refusing to run git init in ${why}` }, `error: refusing to run git init in ${why}`, 1)
+  }
+  if (insideGitWorkTree(root)) {
+    return say({ ok: true, initialized: false, committed: false, detail: 'already inside a git work tree' }, 'ok  git-init  already inside a git work tree', 0)
+  }
+  const branch = branchArg || configMainBranch(root) || 'main'
+  if (!gitOk(root, ['check-ref-format', '--branch', branch])) {
+    return say({ ok: false, error: `not a valid branch name: ${branch}` }, `error: not a valid branch name: ${branch}`, 1)
+  }
+  const run = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  try {
+    run(['init', '-b', branch])
+  } catch (err) {
+    const msg = String(err.stderr || err.message).trim()
+    return say({ ok: false, initialized: false, committed: false, error: msg }, `error: git init failed: ${msg}`, 1)
+  }
+  try {
+    run(['commit', '--allow-empty', '-m', 'Initial commit'])
+  } catch (err) {
+    const msg = String(err.stderr || err.message).trim()
+    return say(
+      { ok: false, initialized: true, committed: false, branch, error: msg },
+      `error: initialised a repo on ${branch}, but the empty commit failed. Fix the cause and commit by hand; git config was not changed.\n${msg}`,
+      1,
+    )
+  }
+  return say({ ok: true, initialized: true, committed: true, branch }, `initialised a repo on ${branch} with one empty commit`, 0)
+}
+
+// --- stations and the store block ----------------------------------------------
+
+const STORE_BEGIN = '# brigade store'
+const STORE_END = '# brigade store end'
+
+// Every station this repo can pick, as `brigade-config stations --json` lists them. Station
+// values only ever come from brigade-config, so where stations are stored is its business
+// alone. While that command is missing (an older brigade-config) this falls back to the one
+// station the resolved config picked.
+function detectStations(root) {
+  const out = runConfig(root, ['stations', '--json'])
+  if (out !== null) {
+    try {
+      const doc = JSON.parse(out)
+      if (Array.isArray(doc)) return doc
+      if (doc && Array.isArray(doc.stations)) return doc.stations
+    } catch {
+      // fall through to the resolved pick
+    }
+  }
+  try {
+    const config = JSON.parse(runConfig(root, ['resolve', '--json'])).config || {}
+    return typeof config.station === 'string' ? [{ id: config.station, source: null }] : []
+  } catch {
+    return []
+  }
+}
+
+// Runs brigade-config from the same scripts folder and returns its stdout, or null on
+// any failure.
+function runConfig(root, args) {
+  try {
+    return execFileSync(process.execPath, [path.join(__dirname, 'brigade-config'), ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+  } catch {
+    return null
+  }
+}
+
+// The text of .gitignore with the brigade store block set to these patterns: an existing
+// block is replaced in place, otherwise one is appended. With no patterns the block goes.
+function withStoreBlock(text, patterns) {
+  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n')
+  const begin = lines.indexOf(STORE_BEGIN)
+  const end = begin >= 0 ? lines.indexOf(STORE_END, begin) : -1
+  const block = patterns.length ? [STORE_BEGIN, ...patterns, STORE_END] : []
+  let next
+  if (begin >= 0 && end > begin) next = [...lines.slice(0, begin), ...block, ...lines.slice(end + 1)]
+  else next = [...lines, ...(block.length && lines.length && lines[lines.length - 1] !== '' ? [''] : []), ...block]
+  return next.length ? `${next.join('\n')}\n` : ''
+}
+
+// Writes the picked station's `storage.patterns` into a `# brigade store` block in the
+// repo's .gitignore, so large outputs never enter git. The onboarding skill runs it only
+// with the operator's consent from the plan. Running it again changes nothing.
+function runStoreBlock(json, stationArg) {
+  const root = repoRoot()
+  const args = ['resolve', '--json', ...(stationArg ? ['--station', stationArg] : [])]
+  const out = runConfig(root, args)
+  let config = null
+  try {
+    const doc = JSON.parse(out)
+    config = doc && typeof doc.config === 'object' ? doc.config : doc
+  } catch {
+    config = null
+  }
+  if (!config) {
+    const msg = 'could not resolve the config; run brigade-config doctor'
+    if (json) console.log(JSON.stringify({ ok: false, error: msg }))
+    else console.error(`error: ${msg}`)
+    return 1
+  }
+  // The picked station's settings are already merged into the resolved config.
+  const storage = config.storage && typeof config.storage === 'object' ? config.storage : {}
+  const patterns = Array.isArray(storage.patterns)
+    ? storage.patterns.filter((p) => typeof p === 'string' && p.trim() && !p.includes('\n')).map((p) => p.trim())
+    : []
+  const file = path.join(root, '.gitignore')
+  let before = ''
+  try {
+    before = fs.readFileSync(file, 'utf8')
+  } catch {
+    before = ''
+  }
+  const after = withStoreBlock(before, patterns)
+  const changed = after !== before
+  if (changed) fs.writeFileSync(file, after)
+  if (json) {
+    console.log(JSON.stringify({ ok: true, station: config.station ?? null, patterns, changed }))
+  } else if (!patterns.length) {
+    console.log(changed ? 'removed the brigade store block: the station has no storage patterns' : 'no storage patterns: nothing to write')
+  } else {
+    console.log(changed ? `wrote ${patterns.length} store pattern(s) to .gitignore` : '.gitignore store block already up to date')
   }
   return 0
 }
@@ -614,6 +841,16 @@ function runDetect(json) {
 function main() {
   const args = process.argv.slice(2)
   const json = args.includes('--json')
+  // --branch and --station take a value, so pull each out with its value first.
+  const valueOf = (flag) => {
+    const i = args.indexOf(flag)
+    if (i < 0) return null
+    const value = args[i + 1]
+    args.splice(i, 2)
+    return value ?? ''
+  }
+  const branch = valueOf('--branch')
+  const station = valueOf('--station')
   const command = args.find((a) => a !== '--json')
 
   switch (command) {
@@ -627,8 +864,12 @@ function main() {
       return runWorkRecord(json)
     case 'stale-pages':
       return runStalePages(json)
+    case 'git-init':
+      return runGitInit(json, branch)
+    case 'store-block':
+      return runStoreBlock(json, station)
     default:
-      console.error('usage: brigade-onboard <status|apply|detect|work-record|stale-pages> [--json]')
+      console.error('usage: brigade-onboard <status|apply|detect|work-record|stale-pages|git-init|store-block> [--json]')
       return 2
   }
 }

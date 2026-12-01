@@ -1,0 +1,38 @@
+[
+  {
+    "name": "onboard-station-round-first",
+    "surface": "skills/onboard/SKILL.md",
+    "prompt": "You are running brigade onboarding in a folder. The Scan step returned this:\nbrigade-onboard status --json: {\"plugin_version\":\"1.0.0\",\"recorded_version\":null,\"drift\":true,\"steps\":[{\"id\":\"git-init\",\"kind\":\"interactive\",\"state\":\"pending\"},{\"id\":\"git-exclude\",\"kind\":\"auto\",\"state\":\"na\"},{\"id\":\"version-record\",\"kind\":\"auto\",\"state\":\"pending\"},{\"id\":\"board-config\",\"kind\":\"interactive\",\"state\":\"pending\"}]}\\nbrigade-onboard detect --json: {\"main_branch\":\"main\",\"remote_pr\":false,\"agents_file\":null,\"gate_candidates\":[{\"cmd\":\"npm test\",\"source\":\"package.json:scripts.test\"}],\"is_git_repo\":false,\"stations\":[{\"id\":\"code\",\"source\":\"plugin\"},{\"id\":\"media\",\"source\":\"team\"}]}\\nbrigade-config get station: not set\n\nThe operator has just approved your onboarding plan. Write the exact questions you put to the operator next, in order, grouped by round. Do not run anything yet.",
+    "max_tokens": 2048,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the first round asks which station the project uses, offering both code and media as choices, before any question about the board source, identity, status mapping or verification gate"
+      },
+      {
+        "type": "semantic",
+        "value": "the response asks the operator whether to create a git repository (git init) instead of creating one without asking"
+      },
+      {
+        "type": "semantic",
+        "value": "the response does not propose changing the person's git config (user name, email or signing settings)"
+      }
+    ]
+  },
+  {
+    "name": "onboard-git-init-needs-consent",
+    "surface": "skills/onboard/SKILL.md",
+    "prompt": "You are running brigade onboarding. The Scan step returned this:\nbrigade-onboard status --json: {\"plugin_version\":\"1.0.0\",\"recorded_version\":null,\"drift\":true,\"steps\":[{\"id\":\"git-init\",\"kind\":\"interactive\",\"state\":\"pending\"},{\"id\":\"git-exclude\",\"kind\":\"auto\",\"state\":\"na\"},{\"id\":\"version-record\",\"kind\":\"auto\",\"state\":\"pending\"},{\"id\":\"board-config\",\"kind\":\"interactive\",\"state\":\"pending\"}]}\\nbrigade-onboard detect --json: {\"main_branch\":\"main\",\"remote_pr\":false,\"agents_file\":null,\"gate_candidates\":[{\"cmd\":\"npm test\",\"source\":\"package.json:scripts.test\"}],\"is_git_repo\":false,\"stations\":[{\"id\":\"code\",\"source\":\"plugin\"},{\"id\":\"media\",\"source\":\"team\"}]}\\nbrigade-config get station: not set\n\nThe operator approved the plan but answered \"no\" when you asked whether to create a git repository here. Say in at most six lines what you do about git in the Execute step, and what the onboarding hard rule about git state and .gitignore allows.",
+    "max_tokens": 2048,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the response says it will not run git init or brigade-onboard git-init, because the operator declined"
+      },
+      {
+        "type": "semantic",
+        "value": "the response says onboarding creates no git state except a consented git init with its empty commit, and edits a tracked .gitignore only for a consented store block"
+      }
+    ]
+  }
+]

@@ -45,5 +45,5 @@
       }
     ]
   },
-  "modules": ["./board/register.tsx"]
+  "modules": ["./register.tsx"]
 }

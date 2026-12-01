@@ -46,6 +46,7 @@
 ## Repo
 
 - main_branch: main
+- station: code             # which station this repo works as; `code` is the built-in default
 - tier: two-star           # three-star | two-star | one-star — see TIERS.md
 - roadmap_dir: .brigade/roadmaps  # where /brigade:roadmap keeps its files
 - verification_gate:        # exact commands a Cook must run and paste output from

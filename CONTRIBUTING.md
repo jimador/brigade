@@ -13,20 +13,21 @@ skills/onboard/     the onboarding skill behind /brigade:onboard
 agents/             one file per subagent role
 commands/           slash commands (thin wrappers over the scripts/ helpers)
 output-styles/      opt-in Planner output style (users pick it in /config; never forced)
-settings.json       plugin defaults — currently just the subagent status line
 monitors/           background coord watch (starts on brigade skill invoke)
 CONNECTORS.md       connector categories brigade binds to (~~tickets, ~~kb)
 */evals.json        prompt-eval seed cases for agents/ and skills/brigade/
                     (scripts/brigade-eval)
 scripts/            brigade-status, brigade-config, brigade-validate, brigade-bundle,
-                    brigade-coord, brigade-subagent-line, brigade-risk, brigade-evidence,
+                    brigade-coord, brigade-risk, brigade-evidence,
                     brigade-onboard, brigade-eval, brigade-pr, brigade-scope,
                     brigade-plan-view, brigade-roadmap, brigade-roadmap-view
 scripts/lib/        plan.mjs, the shared PLAN.md parser (brigade-scope, brigade-plan-view);
                     roadmap.mjs, the roadmap directory parser; dag.mjs, the shared graph
                     layout (brigade-plan-view, brigade-roadmap-view)
 hooks/              SessionStart state injection, PreToolUse git guard,
-                    SubagentStop artifact-validate gate, PostToolUse turn-budget warning
+                    SubagentStop artifact-validate gate, PostToolUse turn-budget warning;
+                    register.tsx, the one hooks module, which loads the board and draws
+                    Brigade's rows in the agent panel
 workflows/src/      hand-edited Workflow script sources
 workflows/config.js policy consts + config merging, spliced into all three scripts
 workflows/*.js      GENERATED — never hand-edit
@@ -71,7 +72,7 @@ node --check workflows/config.js
 for f in hooks/board/lib/*.mjs; do node --check "$f" || exit 1; done
 scripts/brigade-bundle --check
 scripts/board-demo --check
-python3 -c "import json; [json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','hooks/hooks.json','settings.json','monitors/monitors.json']]"
+python3 -c "import json; [json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','hooks/hooks.json','monitors/monitors.json']]"
 claude plugin validate .claude-plugin/plugin.json
 claude plugin validate .claude-plugin/marketplace.json
 node --test test/board/*.test.mjs
