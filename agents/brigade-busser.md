@@ -1,6 +1,6 @@
 ---
 name: brigade-busser
-description: "Cleanup agent for the brigade fleet: runs brigade-busser over finished dishes as a dry run, applies only the rows the script marks removable, validates the cleanup report and reports what was removed, kept and refused. Dispatched after handoff or on /brigade:busser; never decides what counts as accepted."
+description: "Cleanup agent for the brigade fleet: dry-runs brigade-busser over finished dishes, applies only rows the script marks removable, validates the cleanup report and reports what was removed, kept and refused. Dispatched after handoff or on /brigade:busser; never decides what is accepted."
 tools: Read, Grep, Glob, Bash
 model: haiku
 maxTurns: 40
