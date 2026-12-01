@@ -106,13 +106,14 @@ test('E4: layers lists config.md between defaults and global', (t) => {
   const dir = fixture({ '.brigade/config.md': configMd(['- tier: three-star']) })
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const { layers } = JSON.parse(run(dir, 'layers', '--json'))
-  assert.deepEqual(layers.map((l) => l.layer), ['defaults', 'station:code', 'config.md', 'global', 'team', 'local'])
+  const all = ['defaults', 'defaults:code', 'config.md', 'global', 'global:code', 'userConfig', 'team', 'team:code', 'local', 'local:code']
+  assert.deepEqual(layers.map((l) => l.layer), all)
   const md = layers[2]
   assert.equal(md.present, true)
   assert.equal(md.file, path.join(dir, '.brigade', 'config.md'))
 
   const text = run(dir, 'layers').split('\n').filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim().split(/\s+/)[0])
-  assert.deepEqual(text, ['defaults', 'station:code', 'config.md', 'global', 'team', 'local'])
+  assert.deepEqual(text, all)
 
   const missing = fixture()
   t.after(() => fs.rmSync(missing, { recursive: true, force: true }))
@@ -139,7 +140,7 @@ test('I1: with no config.md, resolve reports the defaults and lists only the JSO
   assert.equal(out.config.tier, 'two-star')
   assert.equal(out.provenance.tier, 'defaults')
   assert.deepEqual(out.config.gate, [])
-  assert.deepEqual(out.layers.map((l) => l.layer), ['defaults', 'station:code', 'global', 'team', 'local'])
+  assert.deepEqual(out.layers.map((l) => l.layer), ['defaults', 'defaults:code', 'global', 'global:code', 'team', 'team:code', 'local', 'local:code'])
 })
 
 test('E1: a main_branch bullet sets mainBranch, and a JSON layer still wins', (t) => {
