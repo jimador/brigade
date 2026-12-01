@@ -180,12 +180,13 @@ Exit codes:
 Classifies what a verification command proves, so a green exit never reads as more than it is. Each command gets a kind (`lint`, `typecheck`, `build`, `format`, `check`, `test`) and a scope: `full`, or `targeted` when it names files or uses a narrowing flag such as `--filter`, `--workspace` or `-k`. It inspects the command text only and runs nothing.
 
 ```text
-brigade-evidence classify [--json] <command>...
-brigade-evidence cover [--json] --claim <kind>[,<kind>...] -- <command>...
+brigade-evidence classify [--json] [--station <id>] <command>...
+brigade-evidence cover [--json] [--station <id>] --claim <kind>[,<kind>...] -- <command>...
 ```
 
 - `classify`: kind, scope, targets and narrowing flags for each command.
 - `cover`: whether each claimed kind has at least one full-scope command. With no `--claim`, it checks every kind the commands cover.
+- `--station <id>`: also classifies by the kinds that station declares as `evidence.kinds` (for example `metric` or `render-check`), read from `brigade-config resolve --station <id> --json`. Each kind has an `id` and a list of `patterns`; a pattern is a case-insensitive regular expression matched against the whole command, so a plain phrase like `job status` works as a substring. Station kinds are tried before the shipped ones. Without the flag, or for a station with no evidence kinds, classification is unchanged.
 
 Exit codes: 0 clean, 1 a claimed kind is missing or only covered by a targeted run, or bad usage.
 
