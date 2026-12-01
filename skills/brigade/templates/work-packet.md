@@ -11,6 +11,11 @@ with a Verify step whose failure stops the Cook** (report BLOCKED, never merge-h
 Cooks have no Propose/Review steps — the Planner's plan checkpoint and the Inspector gate are
 those steps, lifted out of the packet.
 
+A section whose first line is `(code)` holds for code packets only. A station other than code
+names its own template in `packet.template`, and that template replaces the `(code)` sections;
+the unmarked structure (header, Goal, Steps with a closing Verify, Acceptance criteria, Out of
+scope) stays on every station. See `../STATIONS.md`.
+
 ## Contents
 
 - <item-slug> — <one-sentence behavior, no "and">
@@ -21,7 +26,7 @@ those steps, lifted out of the packet.
 ## <item-slug> — <one-sentence behavior, no "and">
 
 - **branch:** wip/<delivery-slug>/<item-slug>
-- **worktree:** .brigade/worktrees/<delivery-slug>--<item-slug>   (absolute path at dispatch)
+- **worktree:** <worktreeRoot>/<delivery-slug>--<item-slug>   (absolute path at dispatch; worktreeRoot defaults to .brigade/worktrees)
 - **depends_on:** [<item-slug>, ...] | none
 - **heavy:** false            # true → dispatches to the heavy Cook from the start
 - **premise:** `grep -q 'export interface Widget' src/foo/types.ts`   # optional, one per fact
@@ -39,6 +44,8 @@ One short paragraph: the behavior to exist when you're done, and why (one senten
 context so the Cook makes sane micro-decisions).
 
 ### Contracts you code against
+
+(code)
 
 The exact signatures/types/schemas this change must fit — pasted, not referenced:
 
@@ -58,6 +65,8 @@ registry.add(new BarWidget())
 ```
 
 ### Preconditions & hazards
+
+(code)
 
 Only when they apply — omit the section if neither does:
 
@@ -183,6 +192,8 @@ If the plan declares `writing: <preset>`, write the steps and hazards to the S r
 - [ ] Verify commands pass; output pasted in the report
 
 ### Conventions
+
+(code)
 
 <the 2–4 repo conventions that apply to THESE files — from config "Local conventions" +
 anything a scout brief flagged. e.g. "imports at top; exhaustive switch with never default;

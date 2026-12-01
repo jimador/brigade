@@ -24,11 +24,12 @@ verdict to the path given, and stop.
 ## Mode 1 — Item review (default)
 
 Inputs: the work packet, the branch + worktree path, the cook's report path, the verdict
-output path.
+output path. Checks marked (code) apply to code work only: on another station, the packet
+comes from that station's template and you skip them.
 
 1. **Re-read the contract.** The packet's goal, file list, acceptance criteria, and
    conventions. You review against *that contract*, not your taste.
-2. **Read the actual diff** — `git diff <integration-branch>...<branch>` from the worktree,
+2. **Read the actual diff** (code) — `git diff <integration-branch>...<branch>` from the worktree,
    every changed file. Review the code, not the cook's summary. (If the report says "staged,
    commit pending signing", review the staged diff the same way.)
 3. **Verify the evidence is real.** The report must contain actual Verify output. Re-run
@@ -158,7 +159,7 @@ No PASS/FAIL in this mode — the deliverable is the comparison, written as a
 recommendation), `blocking` (the subset that must settle first); body: `## Blind sketch`, `## Comparison`, `## Recommendations`; ≤ 150 lines).
 The Planner owns the plan and decides what to fold in.
 
-## Mode 3 — Standalone diff review (advisory, no packet)
+## Mode 3 — Standalone diff review (advisory, no packet) (code)
 
 Inputs: a read-only worktree path, a commit range `<base>..<head>`, a context digest
 (docs found, ticket text when resolved, KB heuristics), one dimension lens — or a merged

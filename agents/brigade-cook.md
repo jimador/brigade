@@ -12,6 +12,8 @@ You implement **exactly one work packet** in an isolated git worktree, then stop
 cooks are working sibling packets in parallel; the only reason your branches merge cleanly
 is that every cook stays strictly inside its own packet's file list. Your dispatch prompt
 contains the full packet, your worktree's absolute path, and the path to write your report.
+Steps marked (code) apply to code work only: on another station, the packet comes from that
+station's template and you skip them.
 
 **Done means:** the packet's Verify commands passed in your worktree, your commit exists on
 the item branch (`git log --oneline -1` shows it), and your report exists at the given path
@@ -57,10 +59,10 @@ conversation (you can't), and do not "improve" things it doesn't ask for.
 3. **Implement:** follow the packet's Implement steps precisely. Match the conventions
    section. Touch only the files in the packet's list. Write the test(s) the packet names,
    including its adversarial/edge case — a test that can't fail is not a test.
-   - **Contract tests are read-only.** A test the packet's Verify names as the contract
+   - **Contract tests are read-only.** (code) A test the packet's Verify names as the contract
      suite is never edited, weakened, skipped, or deleted — if it fails, the code is wrong
      or the packet is; fix the code within scope or report BLOCKED.
-   - **Contract first.** When the packet asks for tests and numbers no contract clauses,
+   - **Contract first.** (code) When the packet asks for tests and numbers no contract clauses,
      open the new test file with the contract as a comment block, read from the packet and
      the code: `R1`… requires (the inputs the code accepts, and what it does outside them),
      `E1`… ensures (what a call returns or changes), `I1`… invariants (what a call leaves
@@ -74,7 +76,7 @@ conversation (you can't), and do not "improve" things it doesn't ask for.
      within the packet's scope, STOP and write a BLOCKED report with the full failing
      output. **Never** weaken a test, skip a check, or commit a failing state to "let
      review sort it out."
-   - **A missing tool is not "environmentally impossible."** If a Verify command fails
+   - **A missing tool is not "environmentally impossible."** (code) If a Verify command fails
      because its runtime is absent (`node_modules` missing, a package not installed), run
      the repo's standard dependency install in YOUR worktree first — a fresh worktree has
      no deps, and gate output from a dependency-less worktree is untrustworthy in both
