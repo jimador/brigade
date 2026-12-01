@@ -193,8 +193,6 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   prompts: Record<string, { append?: string[]; [key: string]: unknown }>
   writing: Writing
   events?: Events
-  /** Where item worktrees go. null means <repo>/.brigade/worktrees; `brigade-config get worktreeRoot` prints it resolved. */
-  worktreeRoot?: string | null
   /** Values for each station's own settings: stationSettings.<station>.<dotted name>. */
   stationSettings?: Record<string, Record<string, unknown>>
 }
