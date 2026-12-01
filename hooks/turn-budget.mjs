@@ -5,6 +5,8 @@
 // comes late. Fires once at the soft point and once at the final point by returning
 // additionalContext, which reaches the subagent. Silent for the main session and for any
 // agent that is not a brigade agent. Any error exits 0 with no output: it never blocks a tool.
+// Every brigade: agent whose file sets maxTurns is covered, the busser (brigade:brigade-busser)
+// included, with no list to keep in step.
 //
 // Claude Code only. Codex hook parity is unverified.
 import fs from 'node:fs'

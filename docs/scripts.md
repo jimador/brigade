@@ -413,10 +413,10 @@ scripts/brigade-bundle --check
 
 ## brigade-busser
 
-Clears a finished dish's leftovers: merged item worktrees and branches, scratch folders and its own stale lease. Dry run by default; it writes nothing. Output is always JSON: one object for `--dish`, an array for `--all`.
+Clears a finished dish's leftovers: merged item worktrees and branches, scratch folders and its own stale lease. Dry run by default; it writes nothing. Output is always JSON: one object for `--dish`, an array for `--all`. With `--json`, both print the same envelope, `{ "schema": 1, "tool": "brigade-busser", "mode": ..., "dishes": [...] }`, which is the shape to build tools on.
 
 ```text
-brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record]
+brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record] [--json]
 brigade-busser scratch-size
 ```
 
@@ -425,6 +425,7 @@ brigade-busser scratch-size
 - `--apply`: act on the rows the dry run lists as removable. Each row is re-checked right before acting, and a row whose state changed is kept.
 - `--from <dry-run.json>`: with `--apply`, act only on the `would_remove` rows saved from an earlier dry run.
 - `--record`: write `.brigade/dishes/<slug>/reports/cleanup-<timestamp>.md` (doc `cleanup_report`), which `brigade-validate` checks.
+- `--json`: print the stable envelope above instead of the bare report or array. `--from` reads either form.
 - `scratch-size`: print `{"bytes":N,"warnScratchMb":500}`; `brigade-status` uses it for its hint.
 
 Only finished dishes are swept: one with `reports/acceptance-verdict.md`, an `ABANDONED` marker file (one line: date and reason), or an older dish whose plan items are all done and whose delivery branch is merged into main. An unfinished dish lists nothing.
@@ -450,7 +451,8 @@ scripts/brigade-busser --dish acme-login
   "finished": true,
   "removed": [],
   "kept": [
-    { "path": "wip/acme-login/docs", "reason": "not-contained" },
+    { "path": "refs/heads/wip/acme-login/docs", "reason": "not-contained" },
+    { "path": "refs/heads/wip/acme-login/ui", "reason": "checked-out" },
     { "path": "/path/to/repo/.brigade/dishes/acme-login/scratch", "reason": "retention" }
   ],
   "refused": [
@@ -459,11 +461,11 @@ scripts/brigade-busser --dish acme-login
   "bytes_freed": 0,
   "would_remove": [
     { "kind": "worktree", "path": "/path/to/repo/.brigade/worktrees/acme-login--api", "branch": "wip/acme-login/api", "bytes": 48213504 },
-    { "kind": "branch", "path": "wip/acme-login/api", "bytes": 0 },
+    { "kind": "branch", "path": "refs/heads/wip/acme-login/api", "branch": "wip/acme-login/api", "bytes": 0 },
     { "kind": "scratch", "path": "/path/to/repo/.brigade/dishes/acme-login/runs", "bytes": 9437184 }
   ],
   "extra": {
-    "finished_because": "reports/acceptance-verdict.md",
+    "finished_because": "acceptance-verdict",
     "budget_basis": "disk",
     "budget_used_pct": 61,
     "budget_warning": false

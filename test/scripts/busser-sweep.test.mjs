@@ -311,6 +311,40 @@ test('removePath refuses ., /, home, the repo root, paths outside the roots and 
   assert.ok(!fs.existsSync(path.join(dish, 'tmp')))
 })
 
+test('isContained answers contained, not-contained, dirty and missing-branch', async () => {
+  const { isContained } = await import(pathToFileURL(BUSSER).href)
+  const fx = makeRepo()
+  makeDish(fx, 'acme')
+  const merged = makeItem(fx, 'acme', 'merged')
+  const open = makeItem(fx, 'acme', 'open', 'none')
+  const opts = { root: fx.repo, targets: ['main'] }
+  assert.deepEqual(isContained(merged.wt, merged.branch, opts), { contained: true, reason: 'contained' })
+  assert.deepEqual(isContained(open.wt, open.branch, opts), { contained: false, reason: 'not-contained' })
+  fs.writeFileSync(path.join(merged.wt, 'wip.txt'), 'x\n')
+  assert.deepEqual(isContained(merged.wt, merged.branch, opts), { contained: false, reason: 'dirty' })
+  assert.deepEqual(isContained(null, 'wip/acme/nope', opts), { contained: false, reason: 'missing-branch' })
+})
+
+test('--json prints the same envelope for one dish and for all, and --from reads it back', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme')
+  const item = makeItem(fx, 'acme', 'a')
+  const one = run(fx, ['--dish', 'acme', '--json'])
+  const all = run(fx, ['--all', '--json'])
+  for (const r of [one, all]) {
+    assert.deepEqual(Object.keys(r.json).sort(), ['dishes', 'mode', 'schema', 'tool'])
+    assert.equal(r.json.schema, 1)
+    assert.equal(r.json.tool, 'brigade-busser')
+    assert.equal(r.json.mode, 'dry-run')
+    assert.equal(r.json.dishes[0].dish, 'acme')
+  }
+  const saved = path.join(fx.base, 'env.json')
+  fs.writeFileSync(saved, one.out)
+  const a = run(fx, ['--dish', 'acme', '--apply', '--from', saved, '--json'])
+  assert.equal(a.json.mode, 'apply')
+  assert.ok(!fs.existsSync(item.wt))
+})
+
 test('compaction removes recognised scratch only and the dish stays finished', () => {
   const fx = makeRepo()
   const dir = makeDish(fx, 'acme')

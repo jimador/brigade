@@ -18,6 +18,8 @@
 //   --apply        remove the rows the dry run lists as removable
 //   --from <file>  with --apply: act only on the would_remove rows saved from an earlier dry run
 //   --record       also write reports/cleanup-<timestamp>.md in each dish folder
+//   --json         print the stable envelope instead: { schema: 1, tool: "brigade-busser",
+//                  mode, dishes: [<one report per dish>] }, the same for --dish and --all
 //
 // Exit codes: 0 ok, 2 usage or I/O error.
 import { execFileSync } from 'node:child_process'
@@ -215,6 +217,21 @@ function contained(root, branch, targets) {
     gitOk(root, ['merge-base', '--is-ancestor', 'refs/heads/' + branch, 'refs/heads/' + t]))
 }
 
+// The one containment check. Given a worktree path (or null) and a branch, it answers whether
+// that work is safely merged and clean: the branch is an ancestor of main or the delivery
+// branch (git merge-base --is-ancestor), and the worktree, when there is one, is not a symlink
+// and has nothing uncommitted. Reasons: contained, missing-branch, not-contained, symlink,
+// dirty. Everything that removes work goes through this, so another tool can replace it later.
+export function isContained(wtPath, branch, { root, targets }) {
+  if (!branch || !gitOk(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + branch])) return { contained: false, reason: 'missing-branch' }
+  if (!contained(root, branch, targets)) return { contained: false, reason: 'not-contained' }
+  if (wtPath) {
+    if (isSymlink(wtPath)) return { contained: false, reason: 'symlink' }
+    if (!isClean(wtPath)) return { contained: false, reason: 'dirty' }
+  }
+  return { contained: true, reason: 'contained' }
+}
+
 function isClean(wt) {
   try {
     return git(wt, ['status', '--porcelain']) === ''
@@ -260,7 +277,7 @@ function dishState(ctx, slug) {
   if (fs.existsSync(path.join(dir, 'reports', 'acceptance-verdict.md'))) finished = 'acceptance-verdict'
   else if (fs.existsSync(path.join(dir, 'ABANDONED'))) finished = 'abandoned'
   else if (plan.items.length > 0 && plan.items.every((i) => i.status === 'done') && delivery &&
-    ctx.branches.has(delivery) && contained(ctx.root, delivery, [ctx.main])) finished = 'all-items-done-and-merged'
+    isContained(null, delivery, { root: ctx.root, targets: [ctx.main] }).contained) finished = 'all-items-done-and-merged'
   return { dir, delivery, finished }
 }
 
@@ -326,25 +343,19 @@ function survey(ctx, slug) {
       report.kept.push({ path: ref, reason: 'protected' })
       continue
     }
-    if (!contained(ctx.root, branch, targets)) {
+    const wt = ownWorktrees.get(branch) || null
+    const check = isContained(wt, branch, { root: ctx.root, targets })
+    if (check.reason === 'not-contained') {
       report.kept.push({ path: ref, reason: 'not-contained' })
-      if (ownWorktrees.has(branch)) report.kept.push({ path: ownWorktrees.get(branch), reason: 'not-contained' })
+      if (wt) report.kept.push({ path: wt, reason: 'not-contained' })
       continue
     }
-    const wt = ownWorktrees.get(branch)
-    if (wt) {
-      if (isSymlink(wt)) {
-        report.refused.push({ path: wt, reason: 'symlink' })
-        report.kept.push({ path: ref, reason: 'checked-out' })
-        continue
-      }
-      if (!isClean(wt)) {
-        report.refused.push({ path: wt, reason: 'dirty' })
-        report.kept.push({ path: ref, reason: 'checked-out' })
-        continue
-      }
-      report.would_remove.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
+    if (!check.contained) {
+      report.refused.push({ path: wt || ref, reason: check.reason })
+      if (wt) report.kept.push({ path: ref, reason: 'checked-out' })
+      continue
     }
+    if (wt) report.would_remove.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
     report.would_remove.push({ kind: 'branch', path: ref, branch, bytes: 0 })
   }
 
@@ -494,8 +505,8 @@ function recheck(ctx, slug, row, state) {
     if (!localBranches(ctx.root).has(row.branch)) return 'gone'
     if ([ctx.main, ctx.defaultBranch, state.delivery].includes(row.branch)) return 'protected'
     if (worktrees(ctx.root).some((w) => w.branch === row.branch)) return 'checked-out'
-    if (!contained(ctx.root, row.branch, [ctx.main, state.delivery])) return 'not-contained'
-    return null
+    const check = isContained(null, row.branch, { root: ctx.root, targets: [ctx.main, state.delivery] })
+    return check.contained ? null : check.reason
   }
   if (isSymlink(row.path)) return 'symlink'
   if (!fs.existsSync(row.path)) return 'gone'
@@ -505,9 +516,8 @@ function recheck(ctx, slug, row, state) {
     if (!recordedBranches(state.dir).has(row.branch)) return 'not-created-by-dish'
     const wt = worktrees(ctx.root).find((w) => realOrNull(w.path) === real)
     if (!wt || wt.branch !== row.branch) return 'changed'
-    if (!isClean(row.path)) return 'dirty'
-    if (!contained(ctx.root, row.branch, [ctx.main, state.delivery])) return 'not-contained'
-    return null
+    const check = isContained(row.path, row.branch, { root: ctx.root, targets: [ctx.main, state.delivery] })
+    return check.contained ? null : check.reason
   }
   if (row.kind === 'scratch') {
     const real = realOrNull(row.path)
@@ -651,6 +661,7 @@ function main(argv) {
   let doApply = false
   let doRecord = false
   let from = null
+  let envelope = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--dish') dish = argv[++i]
@@ -659,7 +670,8 @@ function main(argv) {
     else if (a === '--apply') doApply = true
     else if (a === '--record') doRecord = true
     else if (a === '--from') from = argv[++i]
-    else if (a === '--json') { /* output is always JSON */ } else die('unknown argument: ' + a)
+    else if (a === '--json') envelope = true
+    else die('unknown argument: ' + a)
   }
   if (all === (dish !== null)) die('pass exactly one of --dish <slug> or --all')
   if (dish !== null && (typeof dish !== 'string' || !SLUG.test(dish))) die('--dish must match ' + SLUG + ' (got ' + JSON.stringify(dish) + ')')
@@ -674,7 +686,8 @@ function main(argv) {
       die('cannot read ' + from + ': ' + err.message)
     }
     fromRows = new Map()
-    for (const r of Array.isArray(saved) ? saved : [saved]) {
+    const list = Array.isArray(saved) ? saved : Array.isArray(saved && saved.dishes) ? saved.dishes : [saved]
+    for (const r of list) {
       if (r && typeof r.dish === 'string' && Array.isArray(r.would_remove)) fromRows.set(r.dish, r.would_remove)
     }
   }
@@ -691,7 +704,10 @@ function main(argv) {
     if (doRecord && fs.existsSync(path.join(ctx.dishesRoot, slug))) record(ctx, report)
     reports.push(report)
   }
-  process.stdout.write(JSON.stringify(all ? reports : reports[0], null, 2) + '\n')
+  const out = envelope
+    ? { schema: 1, tool: 'brigade-busser', mode: doApply ? 'apply' : 'dry-run', dishes: reports }
+    : all ? reports : reports[0]
+  process.stdout.write(JSON.stringify(out, null, 2) + '\n')
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
