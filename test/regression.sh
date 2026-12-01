@@ -554,6 +554,10 @@ def want(cond, msg):
     if not cond:
         raise SystemExit(f"{case}: {msg}")
 
+# Paths match once symlinks are resolved on both sides: under a symlinked folder such as
+# macOS's /var, the script reports its own root as the resolved /private/var path.
+real = lambda ps: [os.path.realpath(p) for p in ps]
+
 def station_entries(layers):
     names = [l["layer"] for l in layers]
     # S14: exactly one station entry, always second.
@@ -578,8 +582,8 @@ elif case == "S3 S5 S7 S8 team picks media":
     layer = station_entries(doc["layers"])
     want(set(layer) == {"layer", "file", "present", "files", "searched"}, f"station entry keys {sorted(layer)}")
     want(layer["layer"] == "station:media" and layer["present"] is True, "station entry not present")
-    want(layer["searched"] == paths("media"), f"searched {layer['searched']}")
-    want(layer["files"] == paths("media")[1:] and layer["file"] == paths("media")[2], f"files {layer['files']}, file {layer['file']}")
+    want(real(layer["searched"]) == real(paths("media")), f"searched {layer['searched']}")
+    want(real(layer["files"]) == real(paths("media")[1:]) and real([layer["file"]]) == real([paths("media")[2]]), f"files {layer['files']}, file {layer['file']}")
     for other in doc["layers"][:1] + doc["layers"][2:]:
         want(set(other) == {"layer", "file", "present"}, f"{other['layer']} entry changed shape: {sorted(other)}")
 elif case == "S4 global beats station":
@@ -591,7 +595,7 @@ elif case == "S3 env picks other":
     want(station_entries(doc["layers"])["layer"] == "station:other", "wrong station layer")
 elif case == "S3 S10 flag beats env":
     want(config["station"] == "code" and prov["station"] == "--station", f"station {config['station']!r} from {prov['station']!r}")
-    want(station_entries(doc["layers"])["file"] == paths("code")[0], "the shipped code profile was not loaded")
+    want(real([station_entries(doc["layers"])["file"]]) == real([paths("code")[0]]), "the shipped code profile was not loaded")
 elif case == "S2 S3 config.md picks media":
     want(config["station"] == "media" and prov["station"] == "config.md", f"station {config['station']!r} from {prov['station']!r}")
 elif case == "S2 placeholder ignored":
@@ -602,13 +606,13 @@ elif case.startswith("S6 "):
     want(config["maxParallel"] == 4 and prov["maxParallel"] == "defaults", f"a planted file was read: maxParallel {config['maxParallel']}")
 elif case == "S8 S14 layers json":
     layer = station_entries(doc["layers"])
-    want(layer["layer"] == "station:media" and layer["files"] == paths("media")[1:] and layer["searched"] == paths("media"), f"entry {layer}")
+    want(layer["layer"] == "station:media" and real(layer["files"]) == real(paths("media")[1:]) and real(layer["searched"]) == real(paths("media")), f"entry {layer}")
     want(layer["overrideDir"] is None, "station layer has an override dir")
     for other in doc["layers"][:1] + doc["layers"][2:]:
         want("files" not in other and "searched" not in other, f"{other['layer']} gained station fields")
 elif case == "S13 S14 unknown station resolves":
     layer = station_entries(doc["layers"])
-    want(layer == {"layer": "station:nope", "file": None, "present": False, "files": [], "searched": paths("nope")}, f"entry {layer}")
+    want(dict(layer, searched=real(layer["searched"])) == {"layer": "station:nope", "file": None, "present": False, "files": [], "searched": real(paths("nope"))}, f"entry {layer}")
     want(config["station"] == "nope" and config["tier"] == "two-star", "unknown station changed the config")
 else:
     raise SystemExit(f"unknown case {case}")
@@ -649,7 +653,16 @@ PY
   text="$(config_run "$fixture" layers --station nope)"
   [ "$(printf '%s\n' "$text" | sed -n 3p)" = "  station:nope absent   (no station.json)" ] ||
     fail "S8: layers text does not show an absent station: $text"
-  [ "$(printf '%s\n' "$text" | sed -n 4p)" = "            searched: $ROOT/stations/nope/station.json, $here/home/stations/nope/station.json, $here/.brigade-stations/nope/station.json" ] ||
+  # Each searched path is compared with symlinks resolved on both sides, as in station_check.
+  python3 - "$(printf '%s\n' "$text" | sed -n 4p)" "$ROOT/stations/nope/station.json, $here/home/stations/nope/station.json, $here/.brigade-stations/nope/station.json" <<'PY' ||
+import os, sys
+
+line, expected = sys.argv[1], sys.argv[2]
+real = lambda s: [os.path.realpath(p) for p in s.split(", ")]
+prefix = "            searched: "
+if not line.startswith(prefix) or real(line[len(prefix):]) != real(expected):
+    raise SystemExit(1)
+PY
     fail "S8: layers text does not list the searched paths: $text"
   if printf '%s\n' "$text" | grep -E '^  station:' | grep -q 'built in'; then
     fail "S8: an absent station is shown as built in"
@@ -705,10 +718,19 @@ expected = {
     "invalid": {"layer": "station:../x", "file": None, "problem": 'invalid station id "../x": use letters, digits, - and _'},
 }
 problems = doc["problems"]
+
+# The searched paths in a problem match once symlinks are resolved on both sides: under a
+# symlinked folder such as macOS's /var, the script reports its own root resolved.
+def real_problem(p):
+    head, sep, tail = p["problem"].partition(": no station.json at ")
+    if sep:
+        tail = ", ".join(os.path.realpath(x) for x in tail.split(", "))
+    return dict(p, problem=head + sep + tail)
+
 if doc["ok"] is not False:
     raise SystemExit(f"{case}: ok is not false")
 if case in expected:
-    if problems != [expected[case]]:
+    if [real_problem(p) for p in problems] != [real_problem(expected[case])]:
         raise SystemExit(f"{case}: problems are {problems}")
 elif case == "unreadable":
     if len(problems) != 1 or problems[0]["layer"] != "station:broken" or not problems[0]["problem"].startswith(bad + ": unreadable JSON: "):
@@ -728,6 +750,71 @@ PY
   station_doctor "not an object" --station broken
   rm -rf "$fixture/.brigade-stations"
   config_run "$fixture" doctor >/dev/null || fail "S9: doctor failed once the fixture was clean again"
+}
+
+# H1-H3: the merge never writes through a prototype key, a station folder counts only when
+# it is spelled exactly like the id, and a non-string station shows up as JSON.
+test_config_merge_hardening() {
+  # H1: `get` exits 1 for a key that is not set, so a value it finds here was inherited
+  # from a polluted Object.prototype.
+  no_pollution() { # $1 = case, $2 = fixture
+    for key in polluted policy.polluted policy.constructor.polluted; do
+      status=0
+      config_run "$2" get "$key" >/dev/null 2>&1 || status=$?
+      [ "$status" -eq 1 ] || fail "H1 $1: get $key exited $status, expected 1"
+    done
+  }
+  team="$TMP_ROOT/config-hardening-team"
+  mkdir -p "$team/home"
+  echo '{"__proto__": {"polluted": true}, "policy": {"constructor": {"polluted": true}}}' >"$team/brigade.config.json"
+  no_pollution "team layer" "$team"
+  profile="$TMP_ROOT/config-hardening-profile"
+  mkdir -p "$profile/home" "$profile/.brigade-stations/media"
+  echo '{"station": "media"}' >"$profile/brigade.config.json"
+  echo '{"__proto__": {"polluted": true}}' >"$profile/.brigade-stations/media/station.json"
+  no_pollution "station profile" "$profile"
+
+  # H2: a folder named `media` is not the profile for `Media`, even where the disk
+  # ignores case; `media` itself still loads, so the check does not reject everything.
+  cased="$TMP_ROOT/config-hardening-case"
+  mkdir -p "$cased/home" "$cased/.brigade-stations/media"
+  echo '{"maxParallel": 2}' >"$cased/.brigade-stations/media/station.json"
+  for id in Media media; do
+    json="$(config_run "$cased" --station "$id" resolve --json)"
+    python3 - "$json" "$id" <<'PY' || fail "H2: --station $id loaded the wrong profile"
+import json, sys
+
+doc, sid = json.loads(sys.argv[1]), sys.argv[2]
+layer, value = doc["layers"][1], doc["config"]["maxParallel"]
+want = (False, 4) if sid == "Media" else (True, 2)
+if (layer["present"], value) != want or layer["layer"] != f"station:{sid}":
+    raise SystemExit(f"{sid}: layer {layer}, maxParallel {value}")
+if sid == "Media" and layer["files"] != []:
+    raise SystemExit(f"{sid}: files {layer['files']}")
+PY
+  done
+  status=0
+  config_run "$cased" --station Media doctor >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 1 ] || fail "H2: doctor --station Media exited $status, expected 1"
+
+  # H3: a station that is not a string is labelled as JSON, not "[object Object]".
+  shaped="$TMP_ROOT/config-hardening-shape"
+  mkdir -p "$shaped/home"
+  echo '{"station": {"a": 1}}' >"$shaped/brigade.config.json"
+  layers="$(config_run "$shaped" layers --json)"
+  status=0
+  doctor="$(config_run "$shaped" doctor --json)" || status=$?
+  [ "$status" -eq 1 ] || fail "H3: doctor exited $status, expected 1"
+  python3 - "$layers" "$doctor" <<'PY' || fail "H3: a non-string station is not labelled as JSON"
+import json, sys
+
+layer = json.loads(sys.argv[1])["layers"][1]["layer"]
+if layer != 'station:{"a":1}':
+    raise SystemExit(f"layer is {layer!r}")
+texts = [p["problem"] for p in json.loads(sys.argv[2])["problems"]]
+if not any('invalid station id {"a":1}' in t for t in texts):
+    raise SystemExit(f"problems are {texts}")
+PY
 }
 
 test_config_context_sources_merge_by_id() {
@@ -6557,4 +6644,5 @@ test_validate_plan_matches_pre_c1
 test_config_resolve_matches_golden
 test_config_station_layer
 test_config_station_doctor
+test_config_merge_hardening
 echo "PASS: brigade operational regressions"

@@ -348,6 +348,11 @@ function readLayer(layer) {
 const STATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const isStationId = (id) => typeof id === 'string' && STATION_ID.test(id)
 
+// H3: how a station value reads in a layer name or a problem. A string is shown as it is;
+// anything else (an object, a number) as JSON, so it never reads "[object Object]".
+const stationLabel = (id) => (typeof id === 'string' ? id : JSON.stringify(id))
+const quotedStation = (id) => (typeof id === 'string' ? `"${id}"` : JSON.stringify(id))
+
 // S5: where a station's profile can live, least specific first: shipped with the plugin,
 // then personal, then this repo's. An invalid id has no candidates at all.
 function stationFiles(id) {
@@ -365,6 +370,7 @@ function stationFiles(id) {
 // writing rules append. A writing `terms` map replaces whole, as it does between layers.
 function mergeProfile(target, source, prefix = '') {
   for (const [key, value] of Object.entries(source)) {
+    if (UNSAFE_KEYS.has(key)) continue
     const dotted = prefix ? `${prefix}.${key}` : key
     const current = target[key]
     if ((dotted === 'contextSources' || ID_LISTS.has(dotted)) && Array.isArray(current) && Array.isArray(value)) {
@@ -389,6 +395,9 @@ function readStationLayer(id) {
   let error = null
   for (const file of searched) {
     if (!fs.existsSync(file)) continue
+    // H2: a disk that ignores case finds `media/station.json` for `Media` too. The file
+    // counts only when its folder is spelled exactly like the id.
+    if (!fs.readdirSync(path.dirname(path.dirname(file))).includes(id)) continue
     files.push(file)
     let parsed
     try {
@@ -405,7 +414,7 @@ function readStationLayer(id) {
     mergeProfile(data, settings)
   }
   return {
-    name: `station:${id}`,
+    name: `station:${stationLabel(id)}`,
     file: files.length ? files[files.length - 1] : null,
     files,
     searched,
@@ -437,10 +446,15 @@ function readAllLayers() {
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
+// H1: keys a merge never copies. JSON.parse keeps `__proto__` as an ordinary key, and
+// merging it would write straight into Object.prototype, so every config would inherit it.
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 // Merge one layer into the accumulator, recording which layer set each leaf so
 // `resolve` and `get` can always answer "where did this come from".
 function mergeLayer(target, provenance, source, layerName, prefix = '') {
   for (const [key, value] of Object.entries(source)) {
+    if (UNSAFE_KEYS.has(key)) continue
     const dotted = prefix ? `${prefix}.${key}` : key
     if (key === 'contextSources') {
       target[key] = mergeContextSources(target[key] || [], value, provenance, layerName)
@@ -648,12 +662,12 @@ function validate() {
   // S9: a station that cannot load fails doctor, and only doctor.
   const stationLayer = layers[1]
   if (!isStationId(station.id)) {
-    problems.push({ layer: stationLayer.name, file: null, problem: `invalid station id "${station.id}": use letters, digits, - and _` })
+    problems.push({ layer: stationLayer.name, file: null, problem: `invalid station id ${quotedStation(station.id)}: use letters, digits, - and _` })
   } else if (!stationLayer.present) {
     problems.push({
       layer: stationLayer.name,
       file: null,
-      problem: `unknown station "${station.id}": no station.json at ${stationLayer.searched.join(', ')}`,
+      problem: `unknown station ${quotedStation(station.id)}: no station.json at ${stationLayer.searched.join(', ')}`,
     })
   }
 
