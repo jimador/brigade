@@ -33,6 +33,7 @@
 //                                          print advisory notes (never a failure)
 //   brigade-config writing [--json] [--preset <name>]
 //                                          the writing rules and checks for each artifact
+//   brigade-config profile-fields          every field a station profile accepts, one per line
 //
 // Every command also takes `--station <id>` (or `--station=<id>`), before or after it.
 //
@@ -224,7 +225,399 @@ const DEFAULTS = {
   },
 }
 
-const KNOWN_TOP_LEVEL = new Set(Object.keys(DEFAULTS))
+
+// --- station profile fields --------------------------------------------------
+
+// The fields a station profile can carry, as a small table that drives both doctor's checks
+// and the 'profile-fields' listing. Every check here reads the resolved config, after all
+// layers have merged, so a station is judged as a whole: a team layer that patches one kind
+// cannot leave that kind without an agent. Where the profile is stored does not matter here.
+const req = (spec) => ({ ...spec, required: true })
+const T = {
+  any: { type: 'any' },
+  string: { type: 'string' },
+  boolean: { type: 'boolean' },
+  number: { type: 'number' },
+  positive: { type: 'positive' },
+  atLeastZero: { type: 'atLeastZero' },
+  wholePositive: { type: 'wholePositive' },
+  strings: { type: 'strings' },
+  regexes: { type: 'regexes' },
+  object: { type: 'object' },
+  stationId: { type: 'stationId' },
+  settingName: { type: 'settingName' },
+  oneOf: (...values) => ({ type: 'oneOf', values }),
+  fields: (fields, extra = {}) => ({ type: 'fields', fields, ...extra }),
+  list: (of, key) => ({ type: 'list', of, key }),
+}
+// A kind's champion-versus-challenger mode: the bare word, or an object that names exactly
+// one judge, an agent or a command.
+const COMPARE_OBJECT = T.fields({
+  mode: req(T.oneOf('champion')),
+  agent: T.string,
+  command: T.string,
+  requireLabels: T.strings,
+  fallback: T.fields({ agent: T.string, command: T.string }),
+})
+const KIND_FIELDS = T.fields({
+  id: req(T.stationId),
+  agent: req(T.string),
+  heavyAgent: T.string,
+  heavy: T.boolean,
+  triggers: T.strings,
+  gate: { type: 'gate' },
+  evidence: T.strings,
+  verify: T.fields({ runner: req(T.string), probe: T.string }),
+  rubric: { type: 'rubric' },
+  prompt: T.string,
+  metrics: T.list(T.fields({ name: req(T.string), command: req(T.string), threshold: req(T.any), required: T.boolean }), 'name'),
+  forbid: T.strings,
+  compare: { type: 'compare', object: COMPARE_OBJECT },
+})
+const STATION_FIELDS = {
+  kinds: T.list(KIND_FIELDS, 'id'),
+  evidence: T.fields({ kinds: T.list(T.fields({ id: req(T.stationId), patterns: req(T.regexes) }), 'id') }),
+  packet: T.fields({
+    template: T.string,
+    rules: T.string,
+    rulePrefix: T.string,
+    sizeBar: T.fields({ files: req(T.wholePositive), lines: req(T.wholePositive) }),
+  }),
+  handoff: T.fields({
+    review: req(T.strings),
+    apply: T.fields({ dryRun: req(T.string), command: req(T.string), effects: req(T.oneOf('none', 'reversible', 'physical')) }),
+  }),
+  resources: T.list(T.fields({
+    name: req(T.string),
+    kind: req(T.oneOf('mutex', 'capacity', 'budget')),
+    limit: T.positive,
+    unit: T.string,
+  }), 'name'),
+  storage: T.fields({ classes: T.any, budgetGb: T.positive, minFreeGb: T.atLeastZero, patterns: T.any }),
+  // review is shared with the core review settings (dimensions, redTeam), so other keys pass.
+  review: T.fields({
+    lenses: T.list(T.fields({ id: req(T.string), title: req(T.string), lens: req(T.string) }), 'id'),
+    bar: T.any,
+    outputsRead: T.oneOf('full', 'metadata'),
+  }, { open: true }),
+  knowledge: T.fields({ tag: T.string }),
+  corrections: T.list(T.fields({ name: req(T.string), command: req(T.string), bounds: req(T.any) }), 'name'),
+  settings: T.list(T.fields({
+    name: req(T.settingName),
+    type: T.oneOf('enum', 'string'),
+    values: T.strings,
+    default: req(T.any),
+    description: req(T.string),
+  }), 'name'),
+  overrides: T.list(T.fields({
+    when: req(T.fields({ setting: req(T.string), in: req(T.strings) })),
+    set: req(T.object),
+  })),
+}
+// Keys that hold a station's settings values, per station id: stationSettings.<id>.<name>.
+const STATION_SETTINGS_KEY = 'stationSettings'
+
+// Station lists whose entries merge by a key across layers and override fragments.
+const STATION_KEYED_LISTS = { kinds: 'id', resources: 'name' }
+
+const STATION_ID_SHAPE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
+const SETTING_NAME = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$/
+
+// Every accepted field name, dotted, one per line. Docs pin against this list.
+function profileFieldNames() {
+  const out = []
+  const walk = (spec, prefix) => {
+    if (spec.type === 'fields') {
+      for (const [name, child] of Object.entries(spec.fields)) {
+        const dotted = prefix ? prefix + '.' + name : name
+        out.push(dotted)
+        walk(child, dotted)
+      }
+    } else if (spec.type === 'list') walk(spec.of, prefix)
+    else if (spec.type === 'compare') walk(spec.object, prefix)
+  }
+  for (const [name, spec] of Object.entries(STATION_FIELDS)) {
+    out.push(name)
+    walk(spec, name)
+  }
+  out.push(STATION_SETTINGS_KEY)
+  return out
+}
+
+// Check one value against its spec, adding a problem (with the dotted field name) for each
+// way it is wrong.
+function checkField(spec, value, where, problems) {
+  const bad = (msg) => problems.push(where + ' ' + msg)
+  switch (spec.type) {
+    case 'any':
+      return
+    case 'string':
+      if (typeof value !== 'string' || value.trim() === '') bad('must be a non-empty string')
+      return
+    case 'boolean':
+      if (typeof value !== 'boolean') bad('must be true or false')
+      return
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) bad('must be a number')
+      return
+    case 'positive':
+      if (typeof value !== 'number' || !(value > 0)) bad('must be a number above 0')
+      return
+    case 'atLeastZero':
+      if (typeof value !== 'number' || !(value >= 0)) bad('must be a number, 0 or more')
+      return
+    case 'wholePositive':
+      if (!Number.isInteger(value) || value < 1) bad('must be a whole number, 1 or more')
+      return
+    case 'strings':
+      if (!Array.isArray(value) || !value.every(isSentence)) bad('must be a list of non-empty strings')
+      return
+    case 'regexes':
+      if (!Array.isArray(value) || value.length === 0 || !value.every(isSentence)) {
+        bad('must be a non-empty list of patterns')
+        return
+      }
+      for (const pattern of value) {
+        try {
+          new RegExp(pattern, 'i')
+        } catch (err) {
+          bad('has a pattern that is not a valid regular expression: ' + JSON.stringify(pattern))
+        }
+      }
+      return
+    case 'object':
+      if (!isPlainObject(value)) bad('must be an object')
+      return
+    case 'stationId':
+      if (typeof value !== 'string' || !STATION_ID_SHAPE.test(value)) bad('must be lowercase kebab-case, like render-check (got ' + JSON.stringify(value) + ')')
+      return
+    case 'settingName':
+      if (typeof value !== 'string' || !SETTING_NAME.test(value)) bad('must be a dotted name, like video.hostedModel (got ' + JSON.stringify(value) + ')')
+      return
+    case 'oneOf':
+      if (!spec.values.includes(value)) bad('must be one of ' + spec.values.join(', ') + ' (got ' + JSON.stringify(value) + ')')
+      return
+    case 'gate':
+      // An empty gate would let a kind skip verification entirely, so it is refused.
+      if (!Array.isArray(value) || value.length === 0 || !value.every(isSentence)) bad('must be a non-empty list of commands; a kind cannot drop its gate')
+      return
+    case 'rubric':
+      if (typeof value !== 'boolean' && !isSentence(value)) bad('must be true, false or a path to a rubric')
+      return
+    case 'compare':
+      if (value === 'none' || value === 'champion') return
+      if (!isPlainObject(value)) {
+        bad('must be none, champion, or an object with mode: champion')
+        return
+      }
+      checkField(spec.object, value, where, problems)
+      for (const [label, judge] of [['', value], ['.fallback', value.fallback]]) {
+        if (label && judge === undefined) continue
+        if (!isPlainObject(judge)) continue
+        const has = ['agent', 'command'].filter((k) => judge[k] !== undefined)
+        if (has.length !== 1) problems.push(where + label + ' must name exactly one of agent or command')
+      }
+      return
+    case 'fields': {
+      if (!isPlainObject(value)) {
+        bad('must be an object')
+        return
+      }
+      for (const [name, child] of Object.entries(spec.fields)) {
+        if (value[name] === undefined) {
+          if (child.required) problems.push(where + '.' + name + ' is required')
+          continue
+        }
+        checkField(child, value[name], where + '.' + name, problems)
+      }
+      if (!spec.open) {
+        for (const name of Object.keys(value)) {
+          if (!(name in spec.fields)) problems.push(where + '.' + name + ' is not a known field (known: ' + Object.keys(spec.fields).join(', ') + ')')
+        }
+      }
+      return
+    }
+    case 'list': {
+      if (!Array.isArray(value)) {
+        bad('must be a list')
+        return
+      }
+      const seen = new Set()
+      value.forEach((entry, i) => {
+        const label = spec.key && isPlainObject(entry) && typeof entry[spec.key] === 'string' ? '[' + entry[spec.key] + ']' : '[' + i + ']'
+        checkField(spec.of, entry, where + label, problems)
+        if (spec.key && isPlainObject(entry) && typeof entry[spec.key] === 'string') {
+          if (seen.has(entry[spec.key])) problems.push(where + label + ' appears twice')
+          seen.add(entry[spec.key])
+        }
+      })
+      return
+    }
+  }
+}
+
+// The haiku rule for reviewers reaches station kinds too: a kind whose agent is a reviewer
+// role must not run on a haiku-class model, whether the name says so, the shipped agent file
+// does, or the models settings map it there.
+function kindReviewerProblems(config, agentModelOf) {
+  const problems = []
+  const kinds = Array.isArray(config.kinds) ? config.kinds : []
+  for (const kind of kinds) {
+    if (!isPlainObject(kind)) continue
+    for (const key of ['agent', 'heavyAgent']) {
+      const agent = kind[key]
+      if (typeof agent !== 'string') continue
+      const bare = agent.startsWith('brigade:') ? agent.slice('brigade:'.length) : agent
+      if (!/^(inspector|reviewer)/i.test(bare)) continue
+      const mapped = isPlainObject(config.models) ? config.models[bare] : null
+      const fileModel = agentModelOf(bare)
+      const model = [agent, mapped, fileModel].find((m) => typeof m === 'string' && /haiku/i.test(m))
+      if (model) problems.push('kinds[' + kind.id + '].' + key + ' is a reviewer ("' + agent + '") on a haiku-class model (' + model + '); reviewers must be sonnet or stronger')
+    }
+  }
+  return problems
+}
+
+// Settings: names must not nest inside each other, enum settings need values, and defaults
+// must be allowed values.
+function settingsProblems(settings) {
+  const problems = []
+  if (!Array.isArray(settings)) return problems
+  const names = settings.filter((s) => isPlainObject(s) && typeof s.name === 'string').map((s) => s.name)
+  for (const a of names) {
+    for (const b of names) {
+      if (a !== b && b.startsWith(a + '.')) problems.push('settings[' + a + '] is a prefix of settings[' + b + ']; one setting cannot hold another')
+    }
+  }
+  for (const s of settings) {
+    if (!isPlainObject(s) || typeof s.name !== 'string') continue
+    if (s.type === 'enum' && !Array.isArray(s.values)) problems.push('settings[' + s.name + '] is an enum and needs values')
+    if (Array.isArray(s.values) && s.default !== undefined && !s.values.includes(s.default)) {
+      problems.push('settings[' + s.name + '].default ' + JSON.stringify(s.default) + ' is not one of its values (' + s.values.join(', ') + ')')
+    }
+  }
+  return problems
+}
+
+const settingPath = (name) => name.split('.')
+function readPath(obj, parts) {
+  let cursor = obj
+  for (const part of parts) {
+    if (!isPlainObject(cursor) || !Object.prototype.hasOwnProperty.call(cursor, part)) return undefined
+    cursor = cursor[part]
+  }
+  return cursor
+}
+// Every leaf under an object, as dotted names. Used to find values nobody declared.
+function leafNames(obj, prefix = '') {
+  if (!isPlainObject(obj)) return prefix ? [prefix] : []
+  return Object.entries(obj).flatMap(([k, v]) => leafNames(v, prefix ? prefix + '.' + k : k))
+}
+
+// The values the operator chose for this station's settings, each with its declared default
+// filled in. Returns { values: name -> value, problems }.
+function stationSettingValues(config, stationId) {
+  const problems = []
+  const settings = Array.isArray(config.settings) ? config.settings.filter((s) => isPlainObject(s) && typeof s.name === 'string') : []
+  const chosen = isPlainObject(config[STATION_SETTINGS_KEY]) ? config[STATION_SETTINGS_KEY][stationId] : undefined
+  const declared = new Map(settings.map((s) => [s.name, s]))
+  if (chosen !== undefined && !isPlainObject(chosen)) problems.push(STATION_SETTINGS_KEY + '.' + stationId + ' must be an object')
+  for (const leaf of leafNames(isPlainObject(chosen) ? chosen : {})) {
+    if (!declared.has(leaf)) problems.push(STATION_SETTINGS_KEY + '.' + stationId + '.' + leaf + ' is not a setting the ' + stationId + ' station declares')
+  }
+  const values = {}
+  for (const [name, s] of declared) {
+    const picked = isPlainObject(chosen) ? readPath(chosen, settingPath(name)) : undefined
+    const value = picked === undefined ? s.default : picked
+    if (picked !== undefined && Array.isArray(s.values) && !s.values.includes(picked)) {
+      problems.push(STATION_SETTINGS_KEY + '.' + stationId + '.' + name + ' is ' + JSON.stringify(picked) + ', not one of ' + s.values.join(', '))
+    }
+    values[name] = value
+  }
+  return { values, problems, declared }
+}
+
+// Merge a profile fragment into the resolved config. Kinds merge by id and resources by name,
+// just as they do across layers; everything else merges the ordinary way.
+function mergeStationFragment(config, provenance, fragment, layerName) {
+  mergeLayer(config, provenance, fragment, layerName)
+}
+
+// Apply the station's overrides once its settings are known: each override whose setting
+// value is in its 'in' list patches the profile with its 'set' fragment, in the order the
+// overrides are listed. Also fills stationSettings.<id> with declared defaults so 'get'
+// can answer for any declared setting.
+function applyStationSettings(config, provenance, stationId) {
+  if (!Array.isArray(config.settings) && !Array.isArray(config.overrides)) return
+  const { values, declared } = stationSettingValues(config, stationId)
+  if (declared.size) {
+    if (!isPlainObject(config[STATION_SETTINGS_KEY])) config[STATION_SETTINGS_KEY] = {}
+    if (!isPlainObject(config[STATION_SETTINGS_KEY][stationId])) config[STATION_SETTINGS_KEY][stationId] = {}
+    for (const [name, value] of Object.entries(values)) {
+      const parts = settingPath(name)
+      let cursor = config[STATION_SETTINGS_KEY][stationId]
+      for (const part of parts.slice(0, -1)) {
+        if (!isPlainObject(cursor[part])) cursor[part] = {}
+        cursor = cursor[part]
+      }
+      const last = parts[parts.length - 1]
+      if (cursor[last] === undefined) {
+        cursor[last] = value
+        provenance[STATION_SETTINGS_KEY + '.' + stationId + '.' + name] = 'station default'
+      }
+    }
+  }
+  const overrides = Array.isArray(config.overrides) ? config.overrides : []
+  overrides.forEach((o, i) => {
+    if (!isPlainObject(o) || !isPlainObject(o.when) || !isPlainObject(o.set) || !Array.isArray(o.when.in)) return
+    if (!declared.has(o.when.setting)) return
+    if (!o.when.in.includes(values[o.when.setting])) return
+    const fragment = Object.fromEntries(Object.entries(o.set).filter(([k]) => k in STATION_FIELDS && k !== 'overrides' && k !== 'settings'))
+    mergeStationFragment(config, provenance, fragment, 'override:' + o.when.setting)
+  })
+}
+
+// Everything wrong with the resolved station block. 'config' is the merged config (every
+// layer plus the station's profile); 'stationId' is the active station.
+function stationBlockProblems(config, stationId, agentModelOf = () => null) {
+  const problems = []
+  for (const [name, spec] of Object.entries(STATION_FIELDS)) {
+    if (config[name] === undefined) continue
+    checkField(spec, config[name], name, problems)
+  }
+  problems.push(...kindReviewerProblems(config, agentModelOf))
+  problems.push(...settingsProblems(config.settings))
+  const { problems: valueProblems, declared } = stationSettingValues(config, stationId)
+  problems.push(...valueProblems)
+  // Each override must name a declared setting, and the profile it would produce must
+  // still pass every check above.
+  const overrides = Array.isArray(config.overrides) ? config.overrides : []
+  overrides.forEach((o, i) => {
+    if (!isPlainObject(o) || !isPlainObject(o.when)) return
+    if (!declared.has(o.when.setting)) {
+      problems.push('overrides[' + i + '].when.setting names an unknown setting ' + JSON.stringify(o.when.setting))
+      return
+    }
+    if (!isPlainObject(o.set)) return
+    for (const key of Object.keys(o.set)) {
+      if (!(key in STATION_FIELDS) || key === 'overrides' || key === 'settings') problems.push('overrides[' + i + '].set.' + key + ' is not a station field an override can set')
+    }
+    const patched = JSON.parse(JSON.stringify(config))
+    mergeStationFragment(patched, {}, o.set, 'override')
+    const inner = []
+    for (const [name, spec] of Object.entries(STATION_FIELDS)) {
+      if (patched[name] === undefined || name === 'overrides' || name === 'settings') continue
+      checkField(spec, patched[name], name, inner)
+    }
+    inner.push(...kindReviewerProblems(patched, agentModelOf))
+    for (const p of inner) if (!problems.includes(p)) problems.push('overrides[' + i + '] would leave the profile broken: ' + p)
+  })
+  return problems
+}
+
+// Station profile fields can appear at the top level once a station is resolved, and
+// stationSettings holds the values chosen for each station's own settings.
+const KNOWN_TOP_LEVEL = new Set([...Object.keys(DEFAULTS), ...Object.keys(STATION_FIELDS), STATION_SETTINGS_KEY])
 
 // --- layer discovery ---------------------------------------------------------
 
@@ -463,6 +856,10 @@ function mergeLayer(target, provenance, source, layerName, prefix = '') {
       target[key] = mergeArrayById(target[key] || [], value, provenance, layerName, dotted)
       continue
     }
+    if (!prefix && Object.prototype.hasOwnProperty.call(STATION_KEYED_LISTS, key)) {
+      target[key] = mergeArrayById(target[key] || [], value, provenance, layerName, dotted, STATION_KEYED_LISTS[key], true)
+      continue
+    }
     if (dotted === 'writing') {
       target[key] = mergeWriting(target[key], value, provenance, layerName)
       continue
@@ -482,14 +879,19 @@ function mergeLayer(target, provenance, source, layerName, prefix = '') {
 // disable, or retune one entry by id without restating the whole list. Each
 // touched entry gets its own provenance key (`<keyPrefix>.<id>`) so `resolve`
 // and `get` can say which layer set it.
-function mergeArrayById(current, incoming, provenance, layerName, keyPrefix) {
+function mergeArrayById(current, incoming, provenance, layerName, keyPrefix, keyField = 'id', keepUnkeyed = false) {
   if (!Array.isArray(incoming)) return current
-  const byId = new Map(current.map((item) => [item.id, item]))
+  const byId = new Map(current.map((item, i) => [isPlainObject(item) && item[keyField] ? item[keyField] : Symbol(i), item]))
   for (const item of incoming) {
-    if (!isPlainObject(item) || !item.id) continue
-    const existing = byId.get(item.id)
-    byId.set(item.id, existing ? { ...existing, ...item } : item)
-    provenance[`${keyPrefix}.${item.id}`] = layerName
+    if (!isPlainObject(item) || !item[keyField]) {
+      // Station lists keep an entry with no key, so doctor can still see it and say what
+      // is missing instead of the merge quietly dropping it.
+      if (keepUnkeyed) byId.set(Symbol('unkeyed'), item)
+      continue
+    }
+    const existing = byId.get(item[keyField])
+    byId.set(item[keyField], existing ? { ...existing, ...item } : item)
+    provenance[`${keyPrefix}.${item[keyField]}`] = layerName
   }
   return [...byId.values()]
 }
@@ -597,6 +999,9 @@ function resolveConfig({ preset = null } = {}) {
   // S4: the pick is reported as picked, whatever a profile file says about `station`.
   merged.station = station.id
   provenance.station = station.from
+  // The station's own settings resolve last, and the overrides they switch on patch the
+  // merged profile.
+  applyStationSettings(merged, provenance, station.id)
   merged.writing = finishWriting(merged.writing, provenance, preset)
   return { config: merged, provenance, layers }
 }
@@ -750,6 +1155,10 @@ function validate() {
         }
       }
     }
+  }
+  // The resolved station profile is checked as one whole, after every layer has merged.
+  for (const problem of stationBlockProblems(config, station.id, shippedAgentModel)) {
+    problems.push({ layer: `station:${stationLabel(station.id)}`, file: null, problem })
   }
   const redTeamReviewers = config.review && config.review.redTeam && config.review.redTeam.reviewers
   if (isPlainObject(redTeamReviewers)) {
@@ -1283,6 +1692,9 @@ switch (command) {
   case 'doctor':
     process.exit(printDoctor(json))
     break
+  case 'profile-fields':
+    console.log(profileFieldNames().join('\n'))
+    break
   case 'writing':
     if (presetFlag === '') {
       console.error('usage: brigade-config writing [--json] [--preset <name>]')
@@ -1294,6 +1706,6 @@ switch (command) {
     break
   default:
     console.error(`brigade-config: unknown command "${command}"`)
-    console.error('commands: resolve | get <key> | layers | prompts | prompt <name> | doctor | writing')
+    console.error('commands: resolve | get <key> | layers | prompts | prompt <name> | doctor | writing | profile-fields')
     process.exit(2)
 }
