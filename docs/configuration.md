@@ -60,6 +60,26 @@ For example, a repo that wants at most two agents at a time for media work can k
 brigade-config get maxParallel --station media   # 2, unless a later layer sets it
 ```
 
+A profile that is missing or broken never stops your work, but it can surprise you. These are
+the details people trip over:
+
+- An id that has no profile, or that breaks the id rule, does not stop `resolve`, `get` or
+  `layers`. They carry on without a profile and exit 0. Only `brigade-config doctor` fails: for
+  an id with no profile it names every path it searched, and for an id that breaks the rule it
+  names the rule and searches nothing.
+- `doctor` also fails when a profile file is not valid JSON, or when its top level is not an
+  object, and it names the file.
+- A `station` key inside a profile does not change which station is picked, because the pick
+  happens in the first pass, before any profile is read.
+- Profile files merge with each other the same way layers do. Nested objects merge key by key,
+  id lists such as `contextSources` merge by id, writing rules append, a writing `terms` map
+  replaces whole, and any other value replaces.
+- The id must match the folder name exactly, case included, on every filesystem. `--station
+  Media` does not load `media/station.json`, even on a disk that ignores case.
+- `--station` with no value exits 2 and prints a usage line.
+- In `brigade-config layers`, the station row says `found` and lists the profile files it
+  merged, or says `absent` and lists the paths it searched.
+
 To see what happened, `brigade-config layers` shows the station layer and the profile files it
 found, and `brigade-config resolve` and `brigade-config get station` show whether a layer, the
 `--station` flag or `BRIGADE_STATION` picked the station. `brigade-config doctor` fails when an
