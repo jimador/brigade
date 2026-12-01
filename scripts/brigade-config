@@ -191,6 +191,12 @@ const STATION_FIELDS = {
     set: req(T.object),
   })),
 }
+// Keys any layer or station may set that are not part of a station profile. events.sink is a
+// file path or a command that gets one JSON line per transition.
+const EXTRA_FIELDS = {
+  events: T.fields({ sink: T.string }),
+}
+
 // Keys that hold a station's settings values, per station id: stationSettings.<id>.<name>.
 const STATION_SETTINGS_KEY = 'stationSettings'
 
@@ -218,6 +224,10 @@ function profileFieldNames() {
     walk(spec, name)
   }
   out.push(STATION_SETTINGS_KEY)
+  for (const [name, spec] of Object.entries(EXTRA_FIELDS)) {
+    out.push(name)
+    walk(spec, name)
+  }
   return out
 }
 
@@ -479,7 +489,7 @@ function sourceOfProblem(problem, provenance, layers) {
 // layer plus the station's profile); 'stationId' is the active station.
 function stationBlockProblems(config, stationId, agentModelOf = () => null) {
   const problems = []
-  for (const [name, spec] of Object.entries(STATION_FIELDS)) {
+  for (const [name, spec] of Object.entries({ ...STATION_FIELDS, ...EXTRA_FIELDS })) {
     if (config[name] === undefined) continue
     checkField(spec, config[name], name, problems)
   }
@@ -515,7 +525,7 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
 
 // Station profile fields can appear at the top level once a station is resolved, and
 // stationSettings holds the values chosen for each station's own settings.
-const KNOWN_TOP_LEVEL = new Set([...Object.keys(DEFAULTS), ...Object.keys(STATION_FIELDS), STATION_SETTINGS_KEY])
+const KNOWN_TOP_LEVEL = new Set([...Object.keys(DEFAULTS), ...Object.keys(STATION_FIELDS), ...Object.keys(EXTRA_FIELDS), STATION_SETTINGS_KEY])
 
 // --- layer discovery ---------------------------------------------------------
 

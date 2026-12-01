@@ -56,6 +56,16 @@ test_stations_settings_fields_listed() {
   done
 }
 
+test_stations_events_sink() {
+  stations_reject_patch events-sink-type 'p.events = { sink: 3 }' 'events.sink must be a non-empty string'
+  stations_reject_patch events-unknown 'p.events = { sink: "out.jsonl", format: "x" }' 'events.format is not a known field'
+  base="$(stations_setup events)"
+  printf '%s\n' '{ "events": { "sink": "/path/to/events.jsonl" } }' >"$base/repo/brigade.config.json"
+  stations_cfg "$base" doctor >/dev/null 2>&1 || fail "doctor rejected a valid events.sink"
+  node "$ROOT/scripts/brigade-config" profile-fields | grep -qx events.sink || fail "profile-fields did not list events.sink"
+}
+
+run_test test_stations_events_sink
 run_test test_stations_settings_rejections
 run_test test_stations_setting_values
 run_test test_stations_settings_fields_listed
