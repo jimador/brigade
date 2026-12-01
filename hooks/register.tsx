@@ -3,10 +3,30 @@ import type { Register } from 'claude-code'
 import { agentRowBody } from './board/lib/agent-row.mjs'
 import { register as board } from './board/register'
 
-// The plugin's one hooks module. It loads the board, then draws the agent-panel rows for
-// Brigade's own subagents. Rows for anyone else's agents pass through untouched.
+// The plugin's one hooks module. It loads the board, hands the person's station choice from
+// /config to the scripts, and draws the agent-panel rows for Brigade's own subagents. Rows for
+// anyone else's agents pass through untouched.
 export const register: Register = (on, options) => {
   board(on, options)
+
+  // The station picked in /config (the manifest's userConfig.station) reaches every shell and
+  // script through BRIGADE_USER_STATION, which brigade-config reads as the lowest personal
+  // layer. Until the manifest declares the option it is never set, so nothing changes. A new
+  // option is one more line here, with its variable name spelled out, because the engine only
+  // lets a module set the names its source spells.
+  // The board already has the module's plain session.start hook, so this one carries a matcher
+  // that takes every session.
+  on('session.start', { cwd: /^/ }, async ($, e, next) => {
+    const station = (options as Record<string, unknown> | undefined)?.station
+    if (typeof station === 'string' && station !== '') {
+      try {
+        await $.env.set('BRIGADE_USER_STATION', station)
+      } catch {
+        // A refused variable leaves the scripts on their own layers; the session goes on.
+      }
+    }
+    return next(e)
+  })
 
   on('ui.render', { component: 'AgentRow' }, ($, e, next) => {
     try {
