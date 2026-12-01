@@ -817,6 +817,116 @@ if not any('invalid station id {"a":1}' in t for t in texts):
 PY
 }
 
+# R1-R5: station profile files are merged and checked the way config layers are. The
+# parity cases build two fixture repos with the same pair of values: one has them in the
+# home and repo profiles of station acme, the other in the global and team layers. The
+# resolved config of the two must match; a bad value in one profile never costs the
+# good value in another, and never crashes the script.
+test_config_profile_merge_safety() {
+  # $1 = case, $2 = home value, $3 = repo value. Sets pdir (profiles) and ldir (layers).
+  profile_pair() {
+    pdir="$TMP_ROOT/config-profile-$1-profiles"
+    ldir="$TMP_ROOT/config-profile-$1-layers"
+    mkdir -p "$pdir/home/stations/acme" "$pdir/.brigade-stations/acme" "$ldir/home"
+    printf '%s\n' "$2" >"$pdir/home/stations/acme/station.json"
+    printf '%s\n' "$3" >"$pdir/.brigade-stations/acme/station.json"
+    printf '%s\n' "$2" >"$ldir/home/config.json"
+    printf '%s\n' "$3" >"$ldir/brigade.config.json"
+  }
+  # $1 = case. Resolves both fixtures and checks the configs match, plus the case's own check.
+  parity_check() {
+    profiles="$(config_run "$pdir" --station acme resolve --json)" || fail "$1: resolve on the profiles fixture failed"
+    layered="$(config_run "$ldir" --station acme resolve --json)" || fail "$1: resolve on the layers fixture failed"
+    python3 - "$profiles" "$layered" "$1" <<'PY' || fail "$1: profiles and layers resolve differently"
+import json, sys
+
+profiles, layered, case = json.loads(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3]
+if profiles["config"] != layered["config"]:
+    diff = {k: (profiles["config"].get(k), layered["config"].get(k)) for k in set(profiles["config"]) | set(layered["config"]) if profiles["config"].get(k) != layered["config"].get(k)}
+    raise SystemExit(f"{case}: config differs (profiles, layers): {diff}")
+writing, prov = profiles["config"]["writing"], profiles["provenance"]
+# Each case also checks the fixture really exercises it, so a pass is not an accident.
+if case == "R2 later bad preset" and (writing["preset"] != "ste-80" or prov["writing.preset"] != "station:acme"):
+    raise SystemExit(f"{case}: preset {writing['preset']!r} from {prov.get('writing.preset')!r}")
+if case == "R2 rules only" and (writing["preset"] != "none" or prov["writing.preset"] != "defaults"):
+    raise SystemExit(f"{case}: preset {writing['preset']!r} from {prov.get('writing.preset')!r}")
+if case == "R2 preset then rules" and (writing["preset"] != "ste-80" or writing["rules"]["report"] != ["Name the file."]):
+    raise SystemExit(f"{case}: writing {writing}")
+PY
+  }
+
+  # R1: a null entry in one profile's id list, then an empty list in the next, used to
+  # crash every command that reads the station layer.
+  profile_pair p1 '{"contextSources": [null]}' '{"contextSources": []}'
+  for args in "resolve --json" "layers --json" "get contextSources" "doctor"; do
+    status=0
+    # shellcheck disable=SC2086 # args is a word list on purpose
+    config_run "$pdir" --station acme $args >/dev/null 2>&1 || status=$?
+    [ "$status" -eq 0 ] || fail "R1: $args exited $status on a null contextSources entry"
+  done
+  parity_check "R1 null id-list entry"
+
+  # R2: a valid preset in an earlier profile survives a bad one in a later profile, and a
+  # profile that sets no preset does not claim one.
+  profile_pair p2bad '{"writing": {"preset": "ste-80"}}' '{"writing": {"preset": "typo"}}'
+  parity_check "R2 later bad preset"
+  profile_pair p2rules '{"writing": {"rules": {"report": ["Name the file."]}}}' '{}'
+  parity_check "R2 rules only"
+  profile_pair p2both '{"writing": {"preset": "ste-80"}}' '{"writing": {"rules": {"report": ["Name the file."]}}}'
+  parity_check "R2 preset then rules"
+
+  # R3: doctor checks each profile file on its own, before the merge drops a duplicate.
+  profile_pair p3 '{"contextSources": [{"id": "a"}, {"id": "a"}]}' '{"contextSources": []}'
+  status=0
+  doctor="$(config_run "$pdir" --station acme doctor --json)" || status=$?
+  [ "$status" -eq 1 ] || fail "R3: doctor exited $status, expected 1"
+  python3 - "$doctor" "$pdir/home/stations/acme/station.json" <<'PY' || fail "R3: doctor missed a duplicate id inside the home profile"
+import json, os, sys
+
+problems, home = json.loads(sys.argv[1])["problems"], os.path.realpath(sys.argv[2])
+hits = [p for p in problems if p["problem"] == 'duplicate contextSources id "a"' and p["file"] and os.path.realpath(p["file"]) == home]
+if len(hits) != 1:
+    raise SystemExit(f"problems are {problems}")
+PY
+
+  # R4: a stations folder that can be walked through but not listed. The folder gets its
+  # mode back before anything can fail, so cleanup can still delete it.
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "NOTE: test_config_profile_merge_safety skips R4 as root, who can list any folder"
+  else
+    locked="$TMP_ROOT/config-profile-p4"
+    mkdir -p "$locked/home/stations/acme"
+    echo '{"maxParallel": 2}' >"$locked/home/stations/acme/station.json"
+    chmod 111 "$locked/home/stations"
+    get_status=0
+    config_run "$locked" --station acme get tier >/dev/null 2>&1 || get_status=$?
+    doctor_status=0
+    doctor="$(config_run "$locked" --station acme doctor --json 2>/dev/null)" || doctor_status=$?
+    chmod 755 "$locked/home/stations"
+    [ "$get_status" -eq 0 ] || fail "R4: get tier exited $get_status with an unlistable stations folder"
+    [ "$doctor_status" -eq 1 ] || fail "R4: doctor exited $doctor_status, expected 1"
+    python3 - "$doctor" "$locked/home/stations/acme/station.json" <<'PY' || fail "R4: doctor did not name the profile behind an unlistable folder"
+import json, os, sys
+
+problems, file = json.loads(sys.argv[1])["problems"], sys.argv[2]
+names = {os.path.normpath(file), os.path.realpath(file)}
+if not any(any(n + ": unreadable folder: " in p["problem"] for n in names) for p in problems):
+    raise SystemExit(f"problems are {problems}")
+PY
+  fi
+
+  # R5: an empty --station value is a usage error in the spaced form too.
+  empty="$TMP_ROOT/config-profile-p5"
+  mkdir -p "$empty/home"
+  status=0
+  err="$(config_run "$empty" resolve --station "" 2>&1 >/dev/null)" || status=$?
+  [ "$status" -eq 2 ] || fail "R5: --station \"\" exited $status, expected 2"
+  case "$err" in
+    *"usage: brigade-config"*) ;;
+    *) fail "R5: --station \"\" printed no usage line: $err" ;;
+  esac
+}
+
 test_config_context_sources_merge_by_id() {
   fixture="$TMP_ROOT/config-sources"
   mkdir -p "$fixture/home" "$fixture/.brigade"
@@ -5195,7 +5305,7 @@ PY
     cd "$nested"
     CODEX_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-status" --json |
       python3 -c 'import json,sys; assert json.load(sys.stdin)["brigade"] is True'
-    CODEX_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-config" resolve --json >/dev/null
+    BRIGADE_STATION= CODEX_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-config" resolve --json >/dev/null
     CODEX_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-validate" >/dev/null
     CODEX_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-coord" status shared >/dev/null
   ) || fail "helpers resolved different CODEX_PROJECT_DIR roots"
@@ -6233,7 +6343,7 @@ test_planner_model_config() {
   mkdir -p "$fixture/.brigade"
   printf '{"plannerModel": "fable"}\n' >"$fixture/.brigade/config.local.json"
 
-  json="$(CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-config" resolve --json)" ||
+  json="$(BRIGADE_STATION= CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-config" resolve --json)" ||
     fail "brigade-config resolve failed with plannerModel set"
   printf '%s' "$json" | python3 -c '
 import json, sys
@@ -6243,13 +6353,13 @@ if cfg.get("plannerModel") != "fable":
     raise SystemExit("plannerModel did not survive resolution: " + repr(cfg.get("plannerModel")))
 ' || fail "plannerModel did not resolve"
 
-  CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-config" doctor >/dev/null 2>&1 ||
+  BRIGADE_STATION= CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-config" doctor >/dev/null 2>&1 ||
     fail "brigade-config doctor rejected a config setting plannerModel"
 
   # Default stays null so an unset plannerModel keeps the tier's planning row.
   empty="$TMP_ROOT/planner-model-default"
   mkdir -p "$empty/.brigade"
-  json="$(CLAUDE_PROJECT_DIR="$empty" "$ROOT/scripts/brigade-config" resolve --json)" ||
+  json="$(BRIGADE_STATION= CLAUDE_PROJECT_DIR="$empty" "$ROOT/scripts/brigade-config" resolve --json)" ||
     fail "brigade-config resolve failed with no plannerModel"
   printf '%s' "$json" | python3 -c '
 import json, sys
@@ -6645,4 +6755,5 @@ test_config_resolve_matches_golden
 test_config_station_layer
 test_config_station_doctor
 test_config_merge_hardening
+test_config_profile_merge_safety
 echo "PASS: brigade operational regressions"

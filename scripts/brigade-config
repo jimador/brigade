@@ -365,39 +365,33 @@ function stationFiles(id) {
   ]
 }
 
-// Merge one profile file into the ones before it. Plain objects merge key by key and
-// anything else replaces, except where the config merge stacks: id lists merge by id and
-// writing rules append. A writing `terms` map replaces whole, as it does between layers.
-function mergeProfile(target, source, prefix = '') {
-  for (const [key, value] of Object.entries(source)) {
-    if (UNSAFE_KEYS.has(key)) continue
-    const dotted = prefix ? `${prefix}.${key}` : key
-    const current = target[key]
-    if ((dotted === 'contextSources' || ID_LISTS.has(dotted)) && Array.isArray(current) && Array.isArray(value)) {
-      target[key] = mergeArrayById(current, value, {}, null, dotted)
-    } else if (dotted.startsWith('writing.rules.') && Array.isArray(current) && Array.isArray(value)) {
-      target[key] = [...current, ...value]
-    } else if (isPlainObject(current) && isPlainObject(value) && !/^writing\.checks\.[^.]+\.terms$/.test(dotted)) {
-      mergeProfile(current, value, dotted)
-    } else {
-      target[key] = value
-    }
-  }
-  return target
-}
-
 // S7: the station layer. Every profile file found is merged, in order, into one layer's
-// data; each file's own `id` is only a label and never reaches the config.
+// data with the same merge every config layer gets, so two profiles combine exactly as
+// the global and team layers would. Each file's own `id` is only a label and never
+// reaches the config. `profiles` keeps each file's settings as written, so doctor can
+// check every file on its own before the merge hides a duplicate.
 function readStationLayer(id) {
+  const name = `station:${stationLabel(id)}`
   const searched = stationFiles(id)
   const files = []
+  const profiles = []
   const data = {}
+  // Which profile set each key. Only the preset is read from it, below.
+  const provenance = {}
   let error = null
   for (const file of searched) {
     if (!fs.existsSync(file)) continue
     // H2: a disk that ignores case finds `media/station.json` for `Media` too. The file
-    // counts only when its folder is spelled exactly like the id.
-    if (!fs.readdirSync(path.dirname(path.dirname(file))).includes(id)) continue
+    // counts only when its folder is spelled exactly like the id. A folder that can be
+    // walked through but not listed leaves that unprovable, so the file is skipped.
+    let listing
+    try {
+      listing = fs.readdirSync(path.dirname(path.dirname(file)))
+    } catch (err) {
+      if (!error) error = `${file}: unreadable folder: ${err.message}`
+      continue
+    }
+    if (!listing.includes(id)) continue
     files.push(file)
     let parsed
     try {
@@ -411,16 +405,21 @@ function readStationLayer(id) {
       continue
     }
     const { id: _label, ...settings } = parsed
-    mergeProfile(data, settings)
+    profiles.push({ file, data: settings })
+    mergeLayer(data, provenance, settings, name)
   }
+  // The writing merge always fills in a preset. Keep it only when a profile set a valid
+  // one, so a profile with just rules or checks does not claim the preset as well.
+  if (isPlainObject(data.writing) && !provenance['writing.preset']) delete data.writing.preset
   return {
-    name: `station:${stationLabel(id)}`,
+    name,
     file: files.length ? files[files.length - 1] : null,
     files,
     searched,
     overrideDir: null,
     present: files.length > 0,
     data,
+    profiles,
     error,
   }
 }
@@ -651,6 +650,13 @@ function resolvedPrompt(name) {
 
 // --- validation --------------------------------------------------------------
 
+// The layers as files, for checks that read each file as written. The station layer is
+// several profile files merged into one, so each of its files stands on its own here;
+// otherwise the merge would already have hidden a duplicate id or a bad value.
+function eachLayerFile(layers) {
+  return layers.flatMap((l) => (l.profiles ? l.profiles.map((p) => ({ ...l, file: p.file, data: p.data })) : [l]))
+}
+
 function validate() {
   const problems = []
   const { layers, station } = readAllLayers()
@@ -764,7 +770,7 @@ function validate() {
 
   // Duplicate ids have to be caught per layer: the merge keys by id, so by the time a
   // layer's list reaches the merged config the second entry has already silently won.
-  for (const layer of layers) {
+  for (const layer of eachLayerFile(layers)) {
     const sources = layer.data && layer.data.contextSources
     if (!Array.isArray(sources)) continue
     const seenInLayer = new Set()
@@ -792,7 +798,7 @@ function validate() {
 
   // Same reasoning as contextSources above: duplicate ids within one layer are
   // already invisible by the time the merge is done, so this has to run per layer.
-  for (const layer of layers) {
+  for (const layer of eachLayerFile(layers)) {
     const dims = layer.data && layer.data.review && layer.data.review.dimensions
     if (!Array.isArray(dims)) continue
     const seenInLayer = new Set()
@@ -823,7 +829,7 @@ function validate() {
 
   // The red-team and PR lists merge by id, so a duplicate or id-less entry is only
   // visible in the layer that wrote it.
-  for (const layer of layers) {
+  for (const layer of eachLayerFile(layers)) {
     if (!layer.file || !isPlainObject(layer.data)) continue
     for (const dotted of ['review.redTeam.severities', 'review.redTeam.lenses', 'prTemplate.sections', 'prTemplate.validation']) {
       const list = getByPath(layer.data, dotted)
@@ -849,7 +855,7 @@ function validate() {
 
   // Writing settings are checked per layer, because the merge quietly skips a bad
   // value and the person fixing it needs to know which file holds it.
-  for (const layer of layers) {
+  for (const layer of eachLayerFile(layers)) {
     if (!layer.file || !isPlainObject(layer.data) || !('writing' in layer.data)) continue
     for (const problem of writingProblems(layer.data.writing)) {
       problems.push({ layer: layer.name, file: layer.file, problem })
@@ -1192,7 +1198,7 @@ function printWriting(json, preset) {
     return 1
   }
   const { config, layers } = resolveConfig({ preset })
-  for (const layer of layers) {
+  for (const layer of eachLayerFile(layers)) {
     if (!layer.file || !isPlainObject(layer.data) || !('writing' in layer.data)) continue
     const problems = writingProblems(layer.data.writing)
     if (problems.length) console.error(`brigade-config: [${layer.name}] ${problems.join('; ')} (${layer.file})`)
@@ -1232,7 +1238,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--station') {
     // S10, S11: the next token is the id; a missing one or another flag is a usage error.
     const value = argv[i + 1]
-    if (value === undefined || value.startsWith('--')) stationUsage()
+    if (value === undefined || value === '' || value.startsWith('--')) stationUsage()
     stationFlag = value
     i++
   } else if (argv[i].startsWith('--station=')) {
