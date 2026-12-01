@@ -73,6 +73,13 @@ only versioned headings, so it is never applied before then.
   `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
   `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
   `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+- what (routing and cleanup): `brigade-execute` sends each plan item with a `kind` to its
+  station kind's agent and gate, and refuses a kind the station does not define before any
+  dispatch. The `worktreeRoot` setting now works: `brigade-config get worktreeRoot` prints it as
+  an absolute path, `doctor` refuses a root inside `.git` or at the repo root, and execute, the
+  git guard, `brigade-status`, the board and the board demo all use it. With `busser: true`,
+  execute runs the busser once at handoff to remove landed item worktrees and branches only.
+  Unset, every path and prompt is the same as before.
 
 ### 0.54.0
 

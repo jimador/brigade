@@ -47,17 +47,26 @@ Invoking `brigade-execute` is the Planner's opt-in to multi-agent orchestration 
 cook/inspect/land loop. Invoke the Workflow tool by name, `name: "brigade:brigade-execute"`,
 the same as research — never by `scriptPath`, which the tool rejects for plugin-cache
 files — with args (may arrive as a JSON string): `{ dishDir, repoRoot, now, tier, deliverySlug, deliveryBranch, gate: [],
-maxParallel, overrides, promptOverrides, writing, validator, items: [{slug, status, dependsOn: [], heavy,
-packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
+maxParallel, overrides, promptOverrides, writing, validator, busser: true, items: [{slug, status, dependsOn: [], heavy,
+kind, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
 the session-start state names; pass it every time, since workflow agents often have no
 `CLAUDE_PLUGIN_ROOT`. `packet` is the item's full, standalone work-packet text; `gate` is the repo's
 verification gate commands (resolved `gate` wins over `.brigade/config.md`); `overrides` is
-the `config` object from `brigade-config resolve --json` (passing the whole resolve output
-also works — the scripts unwrap `.config`); `promptOverrides` comes from
+the `config` object from `brigade-config resolve --json --station <plan station>` (no `station:`
+in the plan means no `--station`; passing the whole resolve output also works — the scripts
+unwrap `.config`). Set `overrides.worktreeRoot` to the output of `brigade-config get worktreeRoot`,
+an absolute path, so worktrees land where the operator configured them; `promptOverrides` comes from
 `brigade-config prompts --json`, as in Phase 1; `writing` is the output of
 `brigade-config writing --json`, which hands each cook and inspector its writing rules. When
 building `items` from PLAN.md, map frontmatter `depends_on` → `dependsOn` (the script also
-accepts `depends_on` as an alias).
+accepts `depends_on` as an alias), and copy each item's `kind` when it has one.
+
+An item with a `kind` is cooked by that kind's agent and checked against that kind's gate, which
+the inspector is shown too; a kind with no gate of its own runs the repo gate. An item with no
+`kind` runs exactly as before. A `kind` the resolved station does not define stops the run before
+anything is dispatched, with an error naming the item and the kind: fix the plan, not the
+workflow. Pass `busser: true` so the busser tidies landed item worktrees once the last item
+lands (see HANDOFF.md, Busser at handoff); a busser failure is logged and never fails the dish.
 
 The script runs the whole DAG: per-item worktree creation, the tier's escalation ladder
 (haiku retry → heavy cook, in order), adversarial review, linear rebase + fast-forward
