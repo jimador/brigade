@@ -82,7 +82,9 @@ brigade-config station show [<id>]
 brigade-config station guidance [<id>]
 ```
 
-Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick.
+Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick, and `--set <dotted.key>=<value>` (repeatable; the value is JSON when it parses, else a string), which wins over everything. After the files come `BRIGADE_<PATH>` environment variables, bound by the schema: `BRIGADE_MAXPARALLEL=2` sets `maxParallel`, `BRIGADE_MODELS_COOKHEAVY=opus` sets `models.cookHeavy`. Lists and maps do not bind (use `--set`), names the tools use for their own work (such as `BRIGADE_STATION`, `BRIGADE_USER_STATION`, `BRIGADE_HOME`, `BRIGADE_EVAL_*`) never bind, and a name that matches no key is ignored; doctor notes one that nearly matches. Provenance and `origins` name these sources `env BRIGADE_...` and `--set <key>`.
+
+Every file and the resolved config are checked against `schemas/brigade-config.schema.json`, generated from `types/config.d.ts`, so a wrong type, an unknown key or a missing required key fails doctor with the source, the key path and the file. Station asset paths (`packet.template`, `packet.rules`, a kind's `prompt` and `rubric` path) resolve against the folder of the file that set them. `events.sink` is `{ "file": "<path>" }` or `{ "command": ["program", "arg"] }` (no shell); it never blocks the fleet, a failure gives one warning, and doctor refuses a command sink from the committed team files or a shipped station file.
 
 - `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given. `--origins` adds the file behind each source. `--json` prints `config`, `provenance`, `layers`, `origins` (source name to file), `station` (id, how it was picked, its files and guidance files), `valid` and `problems`; that shape is kept stable (see `types/config.d.ts`).
 - `get <dotted.key>`: one value and the layer that set it.
@@ -488,6 +490,17 @@ scripts/brigade-busser --dish acme-login
   }
 }
 ```
+
+## brigade-schema
+
+Rebuilds `schemas/brigade-config.schema.json` from `types/config.d.ts` with ts-json-schema-generator, fetched through npx at a pinned version. It is a contributor tool: nothing at run time needs it.
+
+```text
+brigade-schema            regenerate the committed schema
+brigade-schema --check    exit 1 when the committed schema no longer matches the types
+```
+
+With no network and no npm cache it prints a notice and exits 0.
 
 ## Other scripts
 

@@ -27,6 +27,8 @@ export interface Kind {
   enabled?: boolean
   /** Start this kind on the heavy rung. */
   heavy?: boolean
+  /** The cook ladder for this kind, as agent types tried in order, in place of the tier's ladder. */
+  ladder?: AgentRef[]
   /** Words in a packet that make an item of this kind heavy. */
   triggers?: string[]
   /** Gate commands. Never empty: a kind cannot drop verification. */
@@ -99,9 +101,17 @@ export interface BusserSettings {
   [key: string]: unknown
 }
 
-/** Where fleet transitions go: a file path or a command, one JSON line per transition. */
+/**
+ * Where fleet transitions go, one JSON line each: appended to a file, or written to the stdin
+ * of a command given as argv (no shell). Sending never blocks the fleet; a failure produces one
+ * warning. A command sink may only come from a personal source (global, local, the
+ * environment or --set), never from the committed team files or a shipped station file, so a
+ * cloned repo cannot make anyone run a command.
+ */
+export type EventSink = { file: string } | { command: string[] }
+
 export interface Events {
-  sink?: string
+  sink?: EventSink
 }
 
 /** How much process a dish gets. */
@@ -171,7 +181,18 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   gate: string[]
   policy: Policy
   /** The agent type for each role; null means the role's built-in default. */
-  models: Record<string, string | null>
+  models: {
+    scout: string | null
+    cook: string | null
+    cookRetry: string | null
+    cookHeavy: string | null
+    inspector: string | null
+    analyst: string | null
+    design: string | null
+    steward: string | null
+    designer: string | null
+    [role: string]: string | null
+  }
   budgets: { enabled: boolean; softFraction: number; finalReserve: number; [key: string]: unknown }
   circuitBreaker: { maxLadderExhausts: number; maxTotalFails: number; [key: string]: unknown }
   graphite: { restack: boolean; platform: boolean; [key: string]: unknown }
