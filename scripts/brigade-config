@@ -1,15 +1,23 @@
 #!/usr/bin/env node
 // brigade-config — resolve the layered brigade configuration, at zero model tokens.
 //
-// Brigade reads its settings from five layers. Later layers win, key by key, so a
+// Brigade reads its settings from six layers. Later layers win, key by key, so a
 // person can change one thing without restating everything above it:
 //
 //   1. defaults   built into this file (what brigade does with no config at all)
-//   2. config.md  <repo>/.brigade/config.md              only `tier`, `verification_gate` and
-//                                                        `main_branch` from its `## Repo` section
-//   3. global     ~/.brigade/config.json                 personal, every repo
-//   4. team       <repo>/brigade.config.json             committed, shared
-//   5. local      <repo>/.brigade/config.local.json      personal, this repo, never committed
+//   2. station    the picked station's profile: <plugin>/stations/<id>/station.json, then
+//                 ~/.brigade/stations/<id>/station.json, then
+//                 <repo>/.brigade-stations/<id>/station.json, merged in that order
+//   3. config.md  <repo>/.brigade/config.md              only `tier`, `verification_gate`,
+//                                                        `main_branch` and `station` from its
+//                                                        `## Repo` section
+//   4. global     ~/.brigade/config.json                 personal, every repo
+//   5. team       <repo>/brigade.config.json             committed, shared
+//   6. local      <repo>/.brigade/config.local.json      personal, this repo, never committed
+//
+// A station is a kind of work (`code` by default) that can carry its own settings. The
+// pick is `--station <id>`, else the BRIGADE_STATION environment variable, else the
+// `station` key from the other layers. Every repo and personal layer still beats it.
 //
 // Prompt and agent overrides use the JSON layers, but they STACK instead of
 // replacing: every layer that has a file for a name contributes text, appended in
@@ -26,6 +34,8 @@
 //   brigade-config writing [--json] [--preset <name>]
 //                                          the writing rules and checks for each artifact
 //
+// Every command also takes `--station <id>` (or `--station=<id>`), before or after it.
+//
 // Exit codes: 0 ok, 1 validation failed (doctor), key not found (get) or unknown
 // preset (writing), 2 usage/IO error.
 import fs from 'node:fs'
@@ -41,6 +51,9 @@ const SOURCE_TYPES = ['static-file', 'mcp', 'skill', 'command']
 // The plugin checkout this script lives in. Preset rule text ships with the plugin,
 // so it is found next to the script, not in the repo being worked on.
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+// The station named by `--station`, if any. Set once from argv before any command runs.
+let stationFlag = null
 
 // Writing settings: extra sentences for each kind of artifact brigade writes, plus
 // checks a script can run on them. A preset is a named bundle of rule text and
@@ -77,6 +90,8 @@ const PRESET_CHECKS = {
 const DEFAULTS = {
   tier: 'two-star',
   mainBranch: 'main',
+  // S1: the station whose profile loads just above these defaults.
+  station: 'code',
   // The model the session-model handshake expects the Planner to be on for this repo.
   // The Planner is the session, not a subagent, so this is a model alias or full model id
   // (fable | opus | sonnet | haiku | claude-...), NOT an agent type like the models.* keys.
@@ -247,9 +262,9 @@ function layerFiles() {
   ]
 }
 
-// Pull the three settings brigade-config honours out of the onboarding file
-// `.brigade/config.md`: `tier`, `main_branch` (as `mainBranch`) and `verification_gate`
-// (as `gate`), and only from its
+// Pull the four settings brigade-config honours out of the onboarding file
+// `.brigade/config.md`: `tier`, `main_branch` (as `mainBranch`), `station` and
+// `verification_gate` (as `gate`), and only from its
 // `## Repo` section, so a look-alike bullet elsewhere in the file changes nothing.
 // A key with no usable value is left out, so the layers below it still show through.
 function readConfigMarkdown(text) {
@@ -280,6 +295,13 @@ function readConfigMarkdown(text) {
       // A `<...>` value is the template's unfilled placeholder.
       const value = bulletValue(mainBranch[1])
       if (value && !value.startsWith('<')) data.mainBranch = value
+      continue
+    }
+    // S2: same rules as main_branch.
+    const station = section[i].match(/^- station:(.*)$/)
+    if (station) {
+      const value = bulletValue(station[1])
+      if (value && !value.startsWith('<')) data.station = value
       continue
     }
     if (/^- verification_gate:/.test(section[i])) {
@@ -317,6 +339,98 @@ function readLayer(layer) {
   } catch (err) {
     return { ...layer, present: true, data: {}, error: `unreadable JSON: ${err.message}` }
   }
+}
+
+// --- stations ----------------------------------------------------------------
+
+// S6: a station id becomes a folder name, so anything else (`..`, a slash, an empty
+// string, a non-string) is rejected before a path is ever built from it.
+const STATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+const isStationId = (id) => typeof id === 'string' && STATION_ID.test(id)
+
+// S5: where a station's profile can live, least specific first: shipped with the plugin,
+// then personal, then this repo's. An invalid id has no candidates at all.
+function stationFiles(id) {
+  if (!isStationId(id)) return []
+  const home = process.env.BRIGADE_HOME || path.join(os.homedir(), '.brigade')
+  return [
+    path.join(PLUGIN_ROOT, 'stations', id, 'station.json'),
+    path.join(home, 'stations', id, 'station.json'),
+    path.join(repoRoot(), '.brigade-stations', id, 'station.json'),
+  ]
+}
+
+// Merge one profile file into the ones before it. Plain objects merge key by key and
+// anything else replaces, except where the config merge stacks: id lists merge by id and
+// writing rules append. A writing `terms` map replaces whole, as it does between layers.
+function mergeProfile(target, source, prefix = '') {
+  for (const [key, value] of Object.entries(source)) {
+    const dotted = prefix ? `${prefix}.${key}` : key
+    const current = target[key]
+    if ((dotted === 'contextSources' || ID_LISTS.has(dotted)) && Array.isArray(current) && Array.isArray(value)) {
+      target[key] = mergeArrayById(current, value, {}, null, dotted)
+    } else if (dotted.startsWith('writing.rules.') && Array.isArray(current) && Array.isArray(value)) {
+      target[key] = [...current, ...value]
+    } else if (isPlainObject(current) && isPlainObject(value) && !/^writing\.checks\.[^.]+\.terms$/.test(dotted)) {
+      mergeProfile(current, value, dotted)
+    } else {
+      target[key] = value
+    }
+  }
+  return target
+}
+
+// S7: the station layer. Every profile file found is merged, in order, into one layer's
+// data; each file's own `id` is only a label and never reaches the config.
+function readStationLayer(id) {
+  const searched = stationFiles(id)
+  const files = []
+  const data = {}
+  let error = null
+  for (const file of searched) {
+    if (!fs.existsSync(file)) continue
+    files.push(file)
+    let parsed
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch (err) {
+      if (!error) error = `${file}: unreadable JSON: ${err.message}`
+      continue
+    }
+    if (!isPlainObject(parsed)) {
+      if (!error) error = `${file}: top level must be a JSON object`
+      continue
+    }
+    const { id: _label, ...settings } = parsed
+    mergeProfile(data, settings)
+  }
+  return {
+    name: `station:${id}`,
+    file: files.length ? files[files.length - 1] : null,
+    files,
+    searched,
+    overrideDir: null,
+    present: files.length > 0,
+    data,
+    error,
+  }
+}
+
+// Every layer in merge order, plus the station that was picked and why.
+// S3: pass 1 merges the usual layers only to learn which station is wanted.
+// S4: the station's layer then goes in right after the defaults, so every repo and
+// personal layer still wins over it.
+function readAllLayers() {
+  const base = layerFiles().map(readLayer)
+  const provenance = {}
+  const merged = {}
+  for (const layer of base) mergeLayer(merged, provenance, layer.name === 'defaults' ? DEFAULTS : layer.data, layer.name)
+  const fromEnv = process.env.BRIGADE_STATION
+  let station
+  if (stationFlag !== null) station = { id: stationFlag, from: '--station' }
+  else if (fromEnv) station = { id: fromEnv, from: 'BRIGADE_STATION' }
+  else station = { id: merged.station, from: provenance.station || 'defaults' }
+  return { layers: [base[0], readStationLayer(station.id), ...base.slice(1)], station }
 }
 
 // --- merge -------------------------------------------------------------------
@@ -460,13 +574,16 @@ function finishWriting(merged, provenance, presetOverride) {
 }
 
 function resolveConfig({ preset = null } = {}) {
-  const layers = layerFiles().map(readLayer)
+  const { layers, station } = readAllLayers()
   const provenance = {}
   const merged = {}
   for (const layer of layers) {
     const data = layer.name === 'defaults' ? DEFAULTS : layer.data
     mergeLayer(merged, provenance, data, layer.name)
   }
+  // S4: the pick is reported as picked, whatever a profile file says about `station`.
+  merged.station = station.id
+  provenance.station = station.from
   merged.writing = finishWriting(merged.writing, provenance, preset)
   return { config: merged, provenance, layers }
 }
@@ -522,10 +639,22 @@ function resolvedPrompt(name) {
 
 function validate() {
   const problems = []
-  const layers = layerFiles().map(readLayer)
+  const { layers, station } = readAllLayers()
 
   for (const layer of layers) {
     if (layer.error) problems.push({ layer: layer.name, file: layer.file, problem: layer.error })
+  }
+
+  // S9: a station that cannot load fails doctor, and only doctor.
+  const stationLayer = layers[1]
+  if (!isStationId(station.id)) {
+    problems.push({ layer: stationLayer.name, file: null, problem: `invalid station id "${station.id}": use letters, digits, - and _` })
+  } else if (!stationLayer.present) {
+    problems.push({
+      layer: stationLayer.name,
+      file: null,
+      problem: `unknown station "${station.id}": no station.json at ${stationLayer.searched.join(', ')}`,
+    })
   }
 
   const { config, provenance } = resolveConfig()
@@ -897,8 +1026,13 @@ function printResolve(json) {
   const { config, provenance, layers } = resolveConfig()
   if (json) {
     // A repo with no config.md gets exactly the listing it had before that layer existed.
+    // S8: the station layer is always listed, second, with the files it found and searched.
     const listed = layers.filter((l) => !(l.markdown && !l.present))
-    console.log(JSON.stringify({ config, provenance, layers: listed.map((l) => ({ layer: l.name, file: l.file, present: l.present })) }, null, 2))
+    const entry = (l) =>
+      l.searched
+        ? { layer: l.name, file: l.file, present: l.present, files: l.files, searched: l.searched }
+        : { layer: l.name, file: l.file, present: l.present }
+    console.log(JSON.stringify({ config, provenance, layers: listed.map(entry) }, null, 2))
     return
   }
   console.log('## brigade config (merged; "from" is the winning layer)')
@@ -917,13 +1051,15 @@ function printResolve(json) {
 }
 
 function printLayers(json) {
-  const layers = layerFiles().map(readLayer).map((l) => ({
+  const layers = readAllLayers().layers.map((l) => ({
     layer: l.name,
     file: l.file,
     present: l.present,
     overrideDir: l.overrideDir,
     overrideDirPresent: l.overrideDir ? fs.existsSync(l.overrideDir) : false,
     error: l.error,
+    // S8: only the station layer has more than one file to report.
+    ...(l.searched ? { files: l.files, searched: l.searched } : {}),
   }))
   if (json) {
     console.log(JSON.stringify({ layers }, null, 2))
@@ -931,6 +1067,16 @@ function printLayers(json) {
   }
   console.log('## config layers (later wins)')
   for (const l of layers) {
+    if (l.searched) {
+      // S8: a station is found (and shows its files) or absent (and shows where it looked).
+      if (l.present) console.log(`  ${l.layer.padEnd(9)} ${'found'.padEnd(8)} ${l.files.join(', ')}`)
+      else {
+        console.log(`  ${l.layer.padEnd(9)} ${'absent'.padEnd(8)} (no station.json)`)
+        console.log(`  ${''.padEnd(9)} searched: ${l.searched.length ? l.searched.join(', ') : '(none: invalid station id)'}`)
+      }
+      if (l.error) console.log(`  ${''.padEnd(9)} ERROR    ${l.error}`)
+      continue
+    }
     const mark = l.file === null ? 'built in' : l.present ? 'found' : 'absent'
     console.log(`  ${l.layer.padEnd(9)} ${mark.padEnd(8)} ${l.file || '(defaults in brigade-config)'}`)
     if (l.overrideDir) {
@@ -1060,11 +1206,25 @@ function printWriting(json, preset) {
 
 const argv = process.argv.slice(2)
 const json = argv.includes('--json')
-// `--preset` takes a value, so pull it (and its value) out before reading positionals.
+// `--preset` and `--station` take a value, so pull them (and their values) out before
+// reading positionals.
 let presetFlag = null
 const rest = []
+const stationUsage = () => {
+  console.error('usage: brigade-config <command> [--station <id>]')
+  process.exit(2)
+}
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === '--preset') {
+  if (argv[i] === '--station') {
+    // S10, S11: the next token is the id; a missing one or another flag is a usage error.
+    const value = argv[i + 1]
+    if (value === undefined || value.startsWith('--')) stationUsage()
+    stationFlag = value
+    i++
+  } else if (argv[i].startsWith('--station=')) {
+    stationFlag = argv[i].slice('--station='.length)
+    if (stationFlag === '') stationUsage()
+  } else if (argv[i] === '--preset') {
     presetFlag = argv[i + 1] === undefined ? '' : argv[i + 1]
     i++
   } else if (argv[i].startsWith('--preset=')) {

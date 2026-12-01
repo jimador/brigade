@@ -106,19 +106,19 @@ test('E4: layers lists config.md between defaults and global', (t) => {
   const dir = fixture({ '.brigade/config.md': configMd(['- tier: three-star']) })
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const { layers } = JSON.parse(run(dir, 'layers', '--json'))
-  assert.deepEqual(layers.map((l) => l.layer), ['defaults', 'config.md', 'global', 'team', 'local'])
-  const md = layers[1]
+  assert.deepEqual(layers.map((l) => l.layer), ['defaults', 'station:code', 'config.md', 'global', 'team', 'local'])
+  const md = layers[2]
   assert.equal(md.present, true)
   assert.equal(md.file, path.join(dir, '.brigade', 'config.md'))
 
   const text = run(dir, 'layers').split('\n').filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim().split(/\s+/)[0])
-  assert.deepEqual(text, ['defaults', 'config.md', 'global', 'team', 'local'])
+  assert.deepEqual(text, ['defaults', 'station:code', 'config.md', 'global', 'team', 'local'])
 
   const missing = fixture()
   t.after(() => fs.rmSync(missing, { recursive: true, force: true }))
   const absent = JSON.parse(run(missing, 'layers', '--json')).layers
-  assert.equal(absent[1].layer, 'config.md')
-  assert.equal(absent[1].present, false)
+  assert.equal(absent[2].layer, 'config.md')
+  assert.equal(absent[2].present, false)
 })
 
 test('R1: a tier bullet outside the ## Repo section is ignored', (t) => {
@@ -139,7 +139,7 @@ test('I1: with no config.md, resolve reports the defaults and lists only the JSO
   assert.equal(out.config.tier, 'two-star')
   assert.equal(out.provenance.tier, 'defaults')
   assert.deepEqual(out.config.gate, [])
-  assert.deepEqual(out.layers.map((l) => l.layer), ['defaults', 'global', 'team', 'local'])
+  assert.deepEqual(out.layers.map((l) => l.layer), ['defaults', 'station:code', 'global', 'team', 'local'])
 })
 
 test('E1: a main_branch bullet sets mainBranch, and a JSON layer still wins', (t) => {

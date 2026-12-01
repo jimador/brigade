@@ -525,6 +525,211 @@ PY
   done
 }
 
+# A station's profile loads as one layer just above the defaults. Each check names the
+# clause it pins (S1-S14). Ids go in through CONFIG_STATION, never an exported variable.
+test_config_station_layer() {
+  fixture="$TMP_ROOT/config-station"
+  mkdir -p "$fixture/home/stations/media" "$fixture/home/stations/other" "$fixture/.brigade-stations/media"
+  echo '{ "station": "media" }' >"$fixture/brigade.config.json"
+  echo '{ "maxParallel": 3, "workingMemory": false }' >"$fixture/home/stations/media/station.json"
+  echo '{ "id": "media", "maxParallel": 2 }' >"$fixture/.brigade-stations/media/station.json"
+  echo '{ "maxParallel": 5 }' >"$fixture/home/stations/other/station.json"
+  # S6: station.json files where ".." and "../x" would land if an id ever became a path.
+  mkdir -p "$fixture/home/x" "$fixture/x"
+  for planted in "$fixture/home/station.json" "$fixture/station.json" "$fixture/home/x/station.json" "$fixture/x/station.json"; do
+    echo '{ "maxParallel": 7 }' >"$planted"
+  done
+  empty="$TMP_ROOT/config-station-empty"
+  mkdir -p "$empty/home"
+
+  # One python check per run: argv is the JSON, the case, the fixture and the plugin root.
+  station_check() {
+    python3 - "$1" "$2" "$fixture" "$ROOT" <<'PY' || fail "brigade-config station layer: $2"
+import json, os, sys
+
+doc, case, fixture, root = json.loads(sys.argv[1]), sys.argv[2], os.path.normpath(sys.argv[3]), os.path.normpath(sys.argv[4])
+config, prov = doc.get("config", {}), doc.get("provenance", {})
+
+def want(cond, msg):
+    if not cond:
+        raise SystemExit(f"{case}: {msg}")
+
+def station_entries(layers):
+    names = [l["layer"] for l in layers]
+    # S14: exactly one station entry, always second.
+    want(len([n for n in names if n.startswith("station:")]) == 1 and names[1].startswith("station:"), f"layers are {names}")
+    return layers[1]
+
+paths = lambda sid: [
+    os.path.join(root, "stations", sid, "station.json"),
+    os.path.join(fixture, "home", "stations", sid, "station.json"),
+    os.path.join(fixture, ".brigade-stations", sid, "station.json"),
+]
+
+if case == "S1 default":
+    keys = list(config)
+    want(config.get("station") == "code" and prov.get("station") == "defaults", f"station {config.get('station')!r} from {prov.get('station')!r}")
+    want(keys.index("station") == keys.index("mainBranch") + 1, "station is not right after mainBranch")
+elif case == "S3 S5 S7 S8 team picks media":
+    want(config["station"] == "media" and prov["station"] == "team", f"station {config['station']!r} from {prov['station']!r}")
+    want(config["maxParallel"] == 2 and prov["maxParallel"] == "station:media", "repo profile did not win over home profile")
+    want(config["workingMemory"] is False and prov["workingMemory"] == "station:media", "home profile key was lost")
+    want("id" not in config and "id" not in prov, "a profile's id leaked into the config")
+    layer = station_entries(doc["layers"])
+    want(set(layer) == {"layer", "file", "present", "files", "searched"}, f"station entry keys {sorted(layer)}")
+    want(layer["layer"] == "station:media" and layer["present"] is True, "station entry not present")
+    want(layer["searched"] == paths("media"), f"searched {layer['searched']}")
+    want(layer["files"] == paths("media")[1:] and layer["file"] == paths("media")[2], f"files {layer['files']}, file {layer['file']}")
+    for other in doc["layers"][:1] + doc["layers"][2:]:
+        want(set(other) == {"layer", "file", "present"}, f"{other['layer']} entry changed shape: {sorted(other)}")
+elif case == "S4 global beats station":
+    want(config["maxParallel"] == 8 and prov["maxParallel"] == "global", f"maxParallel {config['maxParallel']} from {prov['maxParallel']}")
+    want(config["workingMemory"] is False and prov["workingMemory"] == "station:media", "station lost to the defaults")
+elif case == "S3 env picks other":
+    want(config["station"] == "other" and prov["station"] == "BRIGADE_STATION", f"station {config['station']!r} from {prov['station']!r}")
+    want(config["maxParallel"] == 5 and prov["maxParallel"] == "station:other", "the env station's profile was not loaded")
+    want(station_entries(doc["layers"])["layer"] == "station:other", "wrong station layer")
+elif case == "S3 S10 flag beats env":
+    want(config["station"] == "code" and prov["station"] == "--station", f"station {config['station']!r} from {prov['station']!r}")
+    want(station_entries(doc["layers"])["file"] == paths("code")[0], "the shipped code profile was not loaded")
+elif case == "S2 S3 config.md picks media":
+    want(config["station"] == "media" and prov["station"] == "config.md", f"station {config['station']!r} from {prov['station']!r}")
+elif case == "S2 placeholder ignored":
+    want(config["station"] == "code" and prov["station"] == "defaults", f"station {config['station']!r} from {prov['station']!r}")
+elif case.startswith("S6 "):
+    layer = station_entries(doc["layers"])
+    want(layer["searched"] == [] and layer["files"] == [] and layer["present"] is False and layer["file"] is None, f"entry {layer}")
+    want(config["maxParallel"] == 4 and prov["maxParallel"] == "defaults", f"a planted file was read: maxParallel {config['maxParallel']}")
+elif case == "S8 S14 layers json":
+    layer = station_entries(doc["layers"])
+    want(layer["layer"] == "station:media" and layer["files"] == paths("media")[1:] and layer["searched"] == paths("media"), f"entry {layer}")
+    want(layer["overrideDir"] is None, "station layer has an override dir")
+    for other in doc["layers"][:1] + doc["layers"][2:]:
+        want("files" not in other and "searched" not in other, f"{other['layer']} gained station fields")
+elif case == "S13 S14 unknown station resolves":
+    layer = station_entries(doc["layers"])
+    want(layer == {"layer": "station:nope", "file": None, "present": False, "files": [], "searched": paths("nope")}, f"entry {layer}")
+    want(config["station"] == "nope" and config["tier"] == "two-star", "unknown station changed the config")
+else:
+    raise SystemExit(f"unknown case {case}")
+PY
+  }
+
+  station_check "$(config_run "$empty" resolve --json)" "S1 default"
+  station_check "$(config_run "$fixture" resolve --json)" "S3 S5 S7 S8 team picks media"
+  station_check "$(config_run "$fixture" layers --json)" "S8 S14 layers json"
+  station_check "$(CONFIG_STATION=other config_run "$fixture" resolve --json)" "S3 env picks other"
+  station_check "$(CONFIG_STATION=other config_run "$fixture" resolve --json --station code)" "S3 S10 flag beats env"
+  station_check "$(CONFIG_STATION=.. config_run "$fixture" resolve --json)" "S6 dot-dot from env"
+  station_check "$(config_run "$fixture" --station ../x resolve --json)" "S6 slash from flag"
+  station_check "$(config_run "$fixture" resolve --json --station nope)" "S13 S14 unknown station resolves"
+
+  # S4: the station sits under every JSON layer.
+  echo '{ "maxParallel": 8 }' >"$fixture/home/config.json"
+  station_check "$(config_run "$fixture" resolve --json)" "S4 global beats station"
+  rm -f "$fixture/home/config.json"
+
+  # S2: a config.md bullet picks the station when no JSON layer does; a placeholder picks nothing.
+  mkdir -p "$fixture/.brigade"
+  mv "$fixture/brigade.config.json" "$fixture/brigade.config.json.off"
+  printf '# Brigade config\n\n## Repo\n\n- station: "media"   # kind of work\n' >"$fixture/.brigade/config.md"
+  station_check "$(config_run "$fixture" resolve --json)" "S2 S3 config.md picks media"
+  printf '# Brigade config\n\n## Repo\n\n- station: <your station>\n' >"$fixture/.brigade/config.md"
+  station_check "$(config_run "$fixture" resolve --json)" "S2 placeholder ignored"
+  rm -f "$fixture/.brigade/config.md"
+  mv "$fixture/brigade.config.json.off" "$fixture/brigade.config.json"
+
+  # S8: the text listing shows the station second, found with its files or absent with
+  # where it looked, and never "built in".
+  # The script prints normalized paths; TMPDIR can end in a slash, so normalize ours too.
+  here="$(python3 -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$fixture")"
+  text="$(config_run "$fixture" layers)"
+  [ "$(printf '%s\n' "$text" | sed -n 3p)" = "  station:media found    $here/home/stations/media/station.json, $here/.brigade-stations/media/station.json" ] ||
+    fail "S8: layers text does not show the found station and its files: $text"
+  text="$(config_run "$fixture" layers --station nope)"
+  [ "$(printf '%s\n' "$text" | sed -n 3p)" = "  station:nope absent   (no station.json)" ] ||
+    fail "S8: layers text does not show an absent station: $text"
+  [ "$(printf '%s\n' "$text" | sed -n 4p)" = "            searched: $ROOT/stations/nope/station.json, $here/home/stations/nope/station.json, $here/.brigade-stations/nope/station.json" ] ||
+    fail "S8: layers text does not list the searched paths: $text"
+  if printf '%s\n' "$text" | grep -E '^  station:' | grep -q 'built in'; then
+    fail "S8: an absent station is shown as built in"
+  fi
+
+  # S10: both spellings work, before or after the command. S13: an unknown or invalid
+  # station never fails get.
+  for args in "get tier --station code" "get tier --station=code" "--station code get tier" "get tier --station nope" "get tier --station=../x"; do
+    # shellcheck disable=SC2086 # split the argument list on purpose
+    value="$(config_run "$empty" $args)" || fail "S10/S13: brigade-config $args exited non-zero"
+    [ "$value" = "two-star" ] || fail "S10/S13: brigade-config $args printed '$value', expected two-star"
+  done
+  value="$(config_run "$empty" --station=media get station)"
+  [ "$value" = "media" ] || fail "S10: --station before the command was ignored (got '$value')"
+  config_run "$empty" layers --station nope >/dev/null || fail "S13: layers failed on an unknown station"
+
+  # S11: a --station with no usable value is a usage error.
+  for args in "get tier --station" "get tier --station=" "resolve --station --json"; do
+    status=0
+    # shellcheck disable=SC2086 # split the argument list on purpose
+    err="$(config_run "$empty" $args 2>&1 >/dev/null)" || status=$?
+    [ "$status" -eq 2 ] || fail "S11: brigade-config $args exited $status, expected 2"
+    [ "$err" = "usage: brigade-config <command> [--station <id>]" ] || fail "S11: brigade-config $args printed '$err'"
+  done
+}
+
+# Doctor is the one command an unknown, invalid or broken station fails (S9).
+test_config_station_doctor() {
+  fixture="$TMP_ROOT/config-station-doctor"
+  mkdir -p "$fixture/home"
+
+  config_run "$fixture" doctor >/dev/null || fail "S9: doctor failed on a clean fixture"
+  config_run "$fixture" doctor --station code >/dev/null || fail "S9: doctor failed on the shipped code station"
+
+  station_doctor() { # $1 = case, the rest = brigade-config arguments
+    case_name="$1"
+    shift
+    status=0
+    json="$(config_run "$fixture" doctor --json "$@")" || status=$?
+    [ "$status" -eq 1 ] || fail "S9 $case_name: doctor exited $status, expected 1"
+    python3 - "$json" "$case_name" "$fixture" "$ROOT" <<'PY' || fail "S9: doctor did not report $case_name"
+import json, os, sys
+
+doc, case, fixture, root = json.loads(sys.argv[1]), sys.argv[2], os.path.normpath(sys.argv[3]), os.path.normpath(sys.argv[4])
+searched = [
+    os.path.join(root, "stations", "nope", "station.json"),
+    os.path.join(fixture, "home", "stations", "nope", "station.json"),
+    os.path.join(fixture, ".brigade-stations", "nope", "station.json"),
+]
+bad = os.path.join(fixture, ".brigade-stations", "broken", "station.json")
+expected = {
+    "unknown": {"layer": "station:nope", "file": None, "problem": 'unknown station "nope": no station.json at ' + ", ".join(searched)},
+    "invalid": {"layer": "station:../x", "file": None, "problem": 'invalid station id "../x": use letters, digits, - and _'},
+}
+problems = doc["problems"]
+if doc["ok"] is not False:
+    raise SystemExit(f"{case}: ok is not false")
+if case in expected:
+    if problems != [expected[case]]:
+        raise SystemExit(f"{case}: problems are {problems}")
+elif case == "unreadable":
+    if len(problems) != 1 or problems[0]["layer"] != "station:broken" or not problems[0]["problem"].startswith(bad + ": unreadable JSON: "):
+        raise SystemExit(f"{case}: problems are {problems}")
+elif case == "not an object":
+    if problems != [{"layer": "station:broken", "file": bad, "problem": bad + ": top level must be a JSON object"}]:
+        raise SystemExit(f"{case}: problems are {problems}")
+PY
+  }
+
+  station_doctor unknown --station nope
+  station_doctor invalid --station ../x
+  mkdir -p "$fixture/.brigade-stations/broken"
+  echo '{ "maxParallel": ' >"$fixture/.brigade-stations/broken/station.json"
+  station_doctor unreadable --station broken
+  echo '[1]' >"$fixture/.brigade-stations/broken/station.json"
+  station_doctor "not an object" --station broken
+  rm -rf "$fixture/.brigade-stations"
+  config_run "$fixture" doctor >/dev/null || fail "S9: doctor failed once the fixture was clean again"
+}
+
 test_config_context_sources_merge_by_id() {
   fixture="$TMP_ROOT/config-sources"
   mkdir -p "$fixture/home" "$fixture/.brigade"
@@ -6350,4 +6555,6 @@ test_validate_plan_layouts
 test_validate_plan_yaml_scalars
 test_validate_plan_matches_pre_c1
 test_config_resolve_matches_golden
+test_config_station_layer
+test_config_station_doctor
 echo "PASS: brigade operational regressions"
