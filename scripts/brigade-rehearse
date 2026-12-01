@@ -59,7 +59,7 @@ import { parsePlan } from './lib/plan.mjs'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 function usage() {
-  console.error('usage: brigade-rehearse <PLAN.md> [--base <ref>] [--json] [--no-exec]')
+  console.error('usage: brigade-rehearse <PLAN.md> [--base <ref>] [--station <id>] [--json] [--no-exec]')
   return 2
 }
 
@@ -393,6 +393,66 @@ function checkPin(open, base, marks) {
     const more = tests.length > 3 ? ` (+${tests.length - 3} more)` : ''
     found.push({ check: 'pin', level: 'warning', item: item.slug, tests, paths,
       detail: `${tests.length} test files reference its edited files: ${tests.slice(0, 3).join(', ')}${more}` })
+  }
+  return found
+}
+
+// The work-item kinds the station declares (config.kinds), read from the resolved config
+// through the sibling brigade-config. The code station declares none.
+function stationKinds(id) {
+  const r = spawnSync(process.execPath, [path.join(HERE, 'brigade-config'), 'resolve', '--station', id, '--json'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 })
+  if (r.error || r.status !== 0) {
+    throw new RehearsalError(`could not resolve station ${id}: ${(r.stderr || r.error?.message || '').trim()}`)
+  }
+  let out
+  try {
+    out = JSON.parse(r.stdout)
+  } catch {
+    throw new RehearsalError(`brigade-config printed no JSON for station ${id}`)
+  }
+  const kinds = out?.config?.kinds
+  return new Map((Array.isArray(kinds) ? kinds : []).filter((k) => k && typeof k.id === 'string').map((k) => [k.id, k]))
+}
+
+// Whether the Verify of an item of a station kind can run. A shell Verify block is dry-run by
+// the exec check as for any item. Without one, the kind's verify.runner is probed (verify.probe
+// when given, else `<runner> --help`); with no runner, a rubric kind is judged by a reviewer and
+// anything else has nothing that could ever run. `exec` false skips running the probe.
+function checkStationVerify(open, sections, kinds, exec) {
+  const found = []
+  for (const item of open) {
+    const kind = kinds.get(item.kind)
+    if (kind === undefined) continue
+    const say = (level, line, detail) => found.push({ check: 'station-verify', level, item: item.slug,
+      detail, text: line })
+    if (verifyBlocks(sections.get(item.slug) ?? []).length > 0) {
+      say('info', `OK ${item.slug}`, 'shell Verify block')
+      continue
+    }
+    const runner = typeof kind.verify?.runner === 'string' ? kind.verify.runner.trim() : ''
+    if (runner === '') {
+      if (kind.rubric) say('info', `RUBRIC ${item.slug}`, 'judged against the rubric')
+      else {
+        const reason = `kind ${item.kind} has no shell Verify block, no verify.runner and no rubric`
+        say('finding', `UNRUNNABLE ${item.slug}: ${reason}`, reason)
+      }
+      continue
+    }
+    if (!exec) {
+      say('info', `OK ${item.slug}`, 'runner declared; probe skipped')
+      continue
+    }
+    const probe = typeof kind.verify?.probe === 'string' && kind.verify.probe.trim() !== ''
+      ? spawnSync('sh', ['-c', kind.verify.probe], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawnSync('sh', ['-c', `${runner} --help`], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] })
+    const what = typeof kind.verify?.probe === 'string' && kind.verify.probe.trim() !== ''
+      ? `probe ${kind.verify.probe}` : `${runner} --help`
+    if (probe.status === 0) say('info', `OK ${item.slug}`, what)
+    else {
+      const reason = `${what} failed (${exitText(probe)})`
+      say('finding', `UNRUNNABLE ${item.slug}: ${reason}`, reason)
+    }
   }
   return found
 }
@@ -1111,12 +1171,18 @@ async function main() {
   let json = false
   let noExec = false
   let base = null
+  let station = null
   const positional = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--json') json = true
     else if (arg === '--no-exec') noExec = true
-    else if (arg === '--base') {
+    else if (arg === '--station') {
+      const value = argv[i + 1]
+      if (value === undefined || value === '' || value.startsWith('--')) return usage()
+      station = value
+      i++
+    } else if (arg === '--base') {
       const value = argv[i + 1]
       if (value === undefined || value === '' || value.startsWith('--')) return usage()
       base = value
@@ -1175,6 +1241,9 @@ async function main() {
       ...checkPin(open, base, marks),
     ]
     if (!noExec) results.push(...await checkExec(open, packetSections(text), base, bySlug))
+    if (station !== null) {
+      results.push(...checkStationVerify(open, packetSections(text), stationKinds(station), !noExec))
+    }
   } catch (err) {
     if (!(err instanceof RehearsalError)) throw err
     console.error(`brigade-rehearse: ${err.message}`)
@@ -1183,7 +1252,7 @@ async function main() {
 
   for (const r of results) if (!r.level) r.level = 'finding'
   const findings = results.filter((r) => r.level === 'finding')
-  const warnings = results.length - findings.length
+  const warnings = results.filter((r) => r.level !== 'finding' && r.level !== 'info').length
   for (const r of results) {
     const { check, level, item, detail, text: line, ...rest } = r
     if (json) {

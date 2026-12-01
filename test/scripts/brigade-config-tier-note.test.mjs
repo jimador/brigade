@@ -36,7 +36,7 @@ function fixture(t, files = {}) {
 function doctor(dir, ...args) {
   return spawnSync(CONFIG, ['doctor', ...args], {
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home') },
+    env: { ...process.env, BRIGADE_STATION: '', CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home') },
   })
 }
 
