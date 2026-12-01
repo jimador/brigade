@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "skipLibCheck": false,
+    "types": []
+  },
+  "files": [
+    "config.d.ts",
+    "config.fixtures.ts"
+  ]
+}

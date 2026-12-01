@@ -57,15 +57,40 @@ test_stations_settings_fields_listed() {
 }
 
 test_stations_events_sink() {
-  stations_reject_patch events-sink-type 'p.events = { sink: 3 }' 'events.sink must be a non-empty string'
-  stations_reject_patch events-unknown 'p.events = { sink: "out.jsonl", format: "x" }' 'events.format is not a known field'
+  stations_reject_patch events-sink-string 'p.events = { sink: "out.jsonl" }' 'events.sink must be { "file": "<path>" } or { "command"'
+  stations_reject_patch events-sink-both 'p.events = { sink: { file: "a", command: ["b"] } }' 'events.sink must be'
+  stations_reject_patch events-unknown 'p.events = { sink: { file: "out.jsonl" }, format: "x" }' 'events.format is not a known field'
   base="$(stations_setup events)"
-  printf '%s\n' '{ "events": { "sink": "/path/to/events.jsonl" } }' >"$base/repo/brigade.config.json"
-  stations_cfg "$base" doctor >/dev/null 2>&1 || fail "doctor rejected a valid events.sink"
+  printf '%s\n' '{ "events": { "sink": { "file": "/path/to/events.jsonl" } } }' >"$base/repo/brigade.config.json"
+  stations_cfg "$base" doctor >/dev/null 2>&1 || fail "doctor rejected a file sink from the team layer"
+  printf '%s\n' '{ "events": { "sink": { "command": ["logger", "-t", "brigade"] } } }' >"$base/repo/brigade.config.json"
+  stations_doctor_rejects "$base" code 'events.sink.command cannot come from a committed or shipped file' 'command sink from team'
+  printf '%s\n' '{ "events": { "sink": { "command": ["logger", "-t", "brigade"] } } }' >"$base/repo/brigade.config-code.json"
+  rm -f "$base/repo/brigade.config.json"
+  stations_doctor_rejects "$base" code '[team:code] events.sink.command cannot come' 'command sink from a team station file'
+  rm -f "$base/repo/brigade.config-code.json"
+  printf '%s\n' '{ "events": { "sink": { "command": ["logger", "-t", "brigade"] } } }' >"$base/repo/.brigade/config.local.json"
+  out="$(stations_cfg "$base" doctor 2>&1)" || fail "doctor rejected a command sink from the local layer: $out"
   node "$ROOT/scripts/brigade-config" profile-fields | grep -qx events.sink || fail "profile-fields did not list events.sink"
 }
 
+test_stations_kinds_ladder_and_enabled() {
+  stations_reject_patch kind-ladder 'p.kinds[0].ladder = "brigade:brigade-cook"' 'kinds[render].ladder must be a list'
+  stations_reject_patch kind-enabled 'p.kinds[0].enabled = "no"' 'kinds[render].enabled must be true or false'
+  base="$(stations_setup ladder)"
+  stations_patch "$FULL_STATION_PROFILE" "$base/profile.json" 'p.kinds[0].ladder = ["brigade:brigade-cook", "brigade:brigade-cook-heavy"]; p.kinds[1].enabled = false'
+  stations_store "$base" demo "$base/profile.json"
+  out="$(stations_cfg "$base" doctor --station demo 2>&1)" || fail "doctor rejected a kind ladder and a switched-off kind: $out"
+  printf '%s\n' '{ "kinds": [{ "id": "render", "enabled": false }] }' >"$base/repo/.brigade/config.local.json"
+  json="$(stations_cfg "$base" resolve --station demo --json)"
+  printf '%s' "$json" | node -e '
+    const k = JSON.parse(require("fs").readFileSync(0, "utf8")).config.kinds.find((x) => x.id === "render")
+    if (k.enabled !== false || k.agent !== "brigade:brigade-cook" || k.ladder.length !== 2) throw new Error(JSON.stringify(k))
+  ' || fail "a later source could not switch a kind off while keeping its other fields"
+}
+
 run_test test_stations_events_sink
+run_test test_stations_kinds_ladder_and_enabled
 run_test test_stations_settings_rejections
 run_test test_stations_setting_values
 run_test test_stations_settings_fields_listed
