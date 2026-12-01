@@ -15,6 +15,7 @@ conformance of the artifacts it reviews.
   - `plan`
   - `packet`
   - `brief`
+  - `cleanup_report`
   - `research`
   - `report`
   - `verdict`
@@ -283,6 +284,47 @@ warehouse catalog, an object storage bucket, a running deployment), the output o
 command: paste the literal command and its output, with secrets, account ids and personal data
 masked. Everything pasted is verbatim from the working tree or that output; a command that
 changes anything is never evidence.
+
+### `cleanup_report`: the busser's cleanup record (`reports/cleanup-<ts>.md`)
+
+Producer: `scripts/brigade-busser --record`, driven by the busser agent or `/brigade:busser`.
+Consumers: operator, analyst, the upgrade pass. The frontmatter is the same JSON the script
+prints; lists and `extra` are written as inline JSON.
+
+---
+doc: cleanup_report
+schema: 1
+dish: <dish-slug>
+role: busser
+model: script
+created: 2026-07-04T03:10:00Z
+mode: dry-run                     # dry-run|apply
+finished: true                    # false = the dish is not finished, so nothing is listed
+removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease", "path": "...", "bytes": 0}]
+kept: [{"path": "refs/heads/main", "reason": "protected"}]
+refused: [{"path": "/path/to/repo/.brigade/worktrees/x--y", "reason": "dirty"}]
+would_remove: []                  # dry run: the rows --apply may act on
+bytes_freed: 0                    # always 0 for a dry run
+extra: {"finished_because": "acceptance-verdict", "budget_used_pct": 41.2, "budget_warning": false}
+---
+
+Kept reasons: `protected` (main, the delivery or default branch, or a branch checked out in a
+worktree the dish does not own), `not-created-by-dish`, `not-contained` (not an ancestor of main
+or the delivery branch, which includes squash merges), `checked-out`, `unknown` (a dish file the
+busser does not recognise), `not-stored` (a run folder that lists artifacts), `retention`,
+`lease-recent`, `lease-unreadable`, `changed-since-dry-run: <why>` and `remove-failed: <git>`.
+Refused reasons: `dirty`, `symlink`, `outside-roots`.
+
+`extra` is an open object; unknown keys are accepted. Keys the busser writes:
+`finished_because` (`acceptance-verdict`, `abandoned` or `all-items-done-and-merged`),
+`budget_basis` (`busser.diskBudgetGb` or `disk`), `budget_used_pct` and `budget_warning`
+(true at 90% or more). The validator rejects a missing `mode`, a `mode` other than
+`dry-run|apply`, a non-object `extra`, a list row with no `path`, and a dry run with non-zero
+`bytes_freed`. Body: one `## Summary` line. Budget: none.
+
+**Abandoned marker.** `.brigade/dishes/<slug>/ABANDONED` is a one-line text file, the date and
+the reason (`2026-07-04 superseded by acme-login-v2`). A dish with this file counts as finished,
+so the busser may sweep it. Writing it is the operator's call; nothing writes it automatically.
 
 ### `research` — deep-research deliverable (`research/<item>.md`, research dishes)
 
