@@ -65,7 +65,7 @@ function run(script, dir, args, env = {}) {
   const r = spawnSync(process.execPath, [script, ...args], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home'), ...env },
+    env: { ...process.env, BRIGADE_STATION: '', CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home'), ...env },
   })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
@@ -488,7 +488,7 @@ test('redteam run from a delivery worktree reviews that worktree\'s head, not th
   assert.notEqual(treeHead, mainHead)
   const r = spawnSync(process.execPath, [PR, 'redteam', '--json'], {
     cwd: tree, encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: '', BRIGADE_PROJECT_DIR: '', BRIGADE_HOME: path.join(dir, 'home'), PATH: stubPath(dir, ['claude']) },
+    env: { ...process.env, BRIGADE_STATION: '', CLAUDE_PROJECT_DIR: '', BRIGADE_PROJECT_DIR: '', BRIGADE_HOME: path.join(dir, 'home'), PATH: stubPath(dir, ['claude']) },
   })
   const p = JSON.parse(r.stdout)
   assert.equal(p.head, treeHead, r.stderr)
@@ -496,7 +496,7 @@ test('redteam run from a delivery worktree reviews that worktree\'s head, not th
   // A project dir set to the main checkout still reads the worktree the command runs in.
   const pinned = spawnSync(process.execPath, [PR, 'redteam', '--json'], {
     cwd: tree, encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home'), PATH: stubPath(dir, ['claude']) },
+    env: { ...process.env, BRIGADE_STATION: '', CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home'), PATH: stubPath(dir, ['claude']) },
   })
   assert.equal(JSON.parse(pinned.stdout).head, treeHead, pinned.stderr)
 })

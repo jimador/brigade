@@ -42,7 +42,7 @@ function fixture() {
 function run(dir, ...args) {
   const result = spawnSync(CONFIG, args, {
     encoding: 'utf8',
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home') },
+    env: { ...process.env, BRIGADE_STATION: '', CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home') },
   })
   assert.equal(result.status, 0, `brigade-config ${args.join(' ')} failed: ${result.stderr}`)
   return result.stdout
