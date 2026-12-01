@@ -142,11 +142,11 @@ Optional additions (schema stays 1; a plan without them validates as before):
   interface, its doc comment, the contract test suite every implementation must pass, one thin
   end-to-end path, and its decision record. A non-contract item may not list a path a contract
   item lists, whatever that item's status; change a merged contract through a new contract item.
-- `station` (top level, default `code`) — the station the dish runs in: a lowercase kebab-case id
+- `station` (top level, default `code`): the station the dish runs in, as a lowercase kebab-case id
   matching `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. A plan without it runs in the `code` station, so every
   existing plan validates unchanged. `brigade-validate` checks the shape only, not that the
   station exists.
-- `kind` on an item (optional, lowercase kebab-case, same shape as `station`) — which work-item kind
+- `kind` on an item (optional, lowercase kebab-case, same shape as `station`): which work-item kind
   of the dish's station the item is. An item with no `kind` is a build item. It is not the
   plan-level `kind: build|research` above. `brigade-validate` checks the shape only, not that the
   station defines the kind; `scripts/lib/plan.mjs` exposes it as `item.kind`, `undefined` when

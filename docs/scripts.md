@@ -75,7 +75,10 @@ brigade-config prompts [--json]
 brigade-config prompt <name>
 brigade-config doctor [--json]
 brigade-config writing [--json] [--preset <name>]
+brigade-config profile-fields
 ```
+
+Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick.
 
 - `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given.
 - `get <dotted.key>`: one value and the layer that set it.
@@ -83,6 +86,9 @@ brigade-config writing [--json] [--preset <name>]
 - `prompts`: the override stacks, by name.
 - `prompt <name>`: the resolved override text for one name.
 - `doctor`: validates every layer and explains what is wrong. Advisory notes never fail it.
+- `doctor` also checks the resolved station profile as one whole, after every layer has merged: each field's shape, unknown fields, a kind with no `id` or `agent`, an empty `gate`, an `apply` with no `dryRun`, a resource kind other than `mutex`, `capacity` or `budget`, a reviewer kind on a haiku-class model, settings whose names nest inside each other, setting values the station does not declare or allow, and overrides that name an unknown setting or would leave the profile broken. So a layer that adds half a kind fails here instead of at dispatch.
+- `get stationSettings.<id>.<name>`: the value chosen for one of a station's own settings and the layer that chose it, or the station's declared default (`from: "station default"` with `--json`).
+- `profile-fields`: every field a station profile accepts, as dotted names, one per line.
 - `writing`: the writing rules and checks for each artifact type. `--preset <name>` (or `--preset=<name>`) picks a preset; the shipped ones are `none` and `ste-80`.
 
 Exit codes: 0 ok. 1 when `doctor` finds problems, `get` can't find the key, or `writing` gets an unknown preset. 2 for a usage or I/O error.

@@ -73,6 +73,16 @@ only versioned headings, so it is never applied before then.
   `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
   `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
   `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+- what (plans and station checks): a plan may name its station with a top-level `station:` and
+  each item may name a work-item `kind:`, both lowercase kebab-case and both optional, so
+  existing plans validate unchanged. `brigade-config doctor` checks the resolved station profile
+  as a whole (kinds, evidence, packet, handoff, resources, storage, review, knowledge,
+  corrections, settings and overrides), `brigade-config profile-fields` lists the accepted
+  fields, and `brigade-config get stationSettings.<id>.<name>` reads a station's own setting.
+  `brigade-evidence` and `brigade-rehearse` take `--station <id>`: evidence is classified by the
+  station's evidence kinds too, and rehearsal flags a station kind whose Verify cannot run.
+  Contributors: regression pins now live in `test/regression.d/*.sh`, and the gate syntax-checks
+  every node script under `scripts/` by glob.
 
 ### 0.54.0
 
