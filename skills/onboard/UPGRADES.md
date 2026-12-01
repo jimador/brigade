@@ -61,7 +61,11 @@ how it is run. `touches` is `none`, or any comma-separated mix of `tickets`, `di
 exact. An entry with `touches: none` changes procedure only: open work picks it up at its
 next phase and the pass records it without edits.
 
-### 0.55.0
+An `### Unreleased` entry, when present, sits at the top and collects changes that ship in the
+next version; the version bump renames it to that version. The status script and the gate read
+only versioned headings, so it is never applied before then.
+
+### Unreleased
 
 - touches: none
 - what: `brigade-config` resolves a station profile as a config layer that sits right after the
