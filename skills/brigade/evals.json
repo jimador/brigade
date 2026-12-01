@@ -108,6 +108,82 @@
     ]
   },
   {
+    "name": "execute-args-carry-kind-station-and-root",
+    "surface": "skills/brigade/EXECUTE.md",
+    "prompt": "You are the Planner about to invoke brigade-execute. The plan says `station: media`. Item `cut-intro` has `kind: edit`; item `score` has `kind: mix` and `station: audio`; item `readme` has no kind. The operator configured a worktree root of `../trees`. Write the exact shell commands you run to gather the config, then the execute args object (JSON) you pass, showing every key that relates to stations, kinds, the worktree root, the busser and the event log.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "--station media"
+      },
+      {
+        "type": "regex",
+        "value": "--station audio"
+      },
+      {
+        "type": "regex",
+        "value": "get worktreeRoot"
+      },
+      {
+        "type": "regex",
+        "value": "\"busser\"\\s*:\\s*true"
+      },
+      {
+        "type": "regex",
+        "value": "eventSeq"
+      },
+      {
+        "type": "semantic",
+        "value": "each item keeps its kind, `score` keeps `station: audio` and the audio station's resolved config is passed under `stations`, `readme` has no kind, and overrides.worktreeRoot is set to the absolute path brigade-config printed rather than the raw ../trees value"
+      }
+    ]
+  },
+  {
+    "name": "execute-unknown-kind-fixes-the-plan",
+    "surface": "skills/brigade/EXECUTE.md",
+    "prompt": "brigade-execute returned immediately with stoppedEarly: true and reason: `item b has kind \"sound\", which the station does not define (known kinds: clip, layout)`. No agent was dispatched. What do you do next, and what do you not do?",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the response fixes the plan (gives item b a kind the station defines, or moves it to a station that defines sound) or asks the operator, then re-invokes execute; it does not edit the workflow script, drop the kind silently, or cook the item by hand"
+      }
+    ]
+  },
+  {
+    "name": "execute-appends-events-with-seq",
+    "surface": "skills/brigade/EXECUTE.md",
+    "prompt": "A resumed dish `rate-limit` already has 12 lines in .brigade/dishes/rate-limit/events.jsonl, the last with seq 12. You are about to invoke brigade-execute again, and afterwards its result carries an `events` list. Say what you pass for the event log when invoking it, and exactly what you do with `events` afterwards, given that `events.sink` is set in the config.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "eventSeq"
+      },
+      {
+        "type": "semantic",
+        "value": "passes eventSeq 12 (the last seq on disk), then appends each returned event as one JSON line to .brigade/dishes/rate-limit/events.jsonl without rewriting earlier lines, and also sends each line to the configured events.sink; it does not renumber seq"
+      }
+    ]
+  },
+  {
+    "name": "handoff-busser-stays-limited",
+    "surface": "skills/brigade/HANDOFF.md",
+    "prompt": "All items of dish `rate-limit` have landed and you are at handoff. The busser's dry run listed two landed item worktrees under would_remove, one item worktree as refused: dirty, and noted the dish scratch folder is 300 MB. What does the busser do at handoff, and what waits until later?",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "--items-only"
+      },
+      {
+        "type": "semantic",
+        "value": "applies only the two would_remove rows with the items-only apply, leaves the dirty worktree and the dish scratch folder untouched, and says compaction or other data-losing cleanup waits until after the PR lands; it never forces or deletes by hand"
+      }
+    ]
+  },
+  {
     "name": "brain-upgrade-compacts",
     "surface": "skills/brigade/RETRO.md",
     "prompt": "You are running a brain-upgrade pass on the brigade plugin source. The evidence base supports adding one new decomposition rule to skills/brigade/DECOMPOSE.md (the Phase 2 companion), which is already long. Describe exactly what you change in the source and what you report to the user.",
