@@ -22,7 +22,8 @@ export const code = {} satisfies BrigadeConfigFile
 export const java = {
   kinds: [
     { id: 'compile', agent: 'brigade:brigade-cook', gate: ['./gradlew build'], evidence: ['build'] },
-    { id: 'migrate', agent: 'brigade:brigade-cook-heavy', heavy: true, enabled: true },
+    { id: 'migrate', agent: 'brigade:brigade-cook-heavy', heavy: true, ladder: ['brigade:brigade-cook', 'brigade:brigade-cook-heavy'] },
+    { id: 'docs', agent: 'brigade:brigade-cook', enabled: false },
   ],
   evidence: { kinds: [{ id: 'build', patterns: ['gradlew (build|check)'] }] },
   packet: { rulePrefix: 'J', sizeBar: { files: 4, lines: 300 } },
@@ -32,5 +33,5 @@ export const python = {
   kinds: [{ id: 'typing', agent: 'brigade:brigade-cook', gate: ['mypy .'], verify: { runner: 'mypy', probe: 'mypy --version' } }],
   settings: [{ name: 'python.version', type: 'enum', values: ['3.12', '3.13'], default: '3.13', description: 'Which Python the gate runs.' }],
   overrides: [{ when: { setting: 'python.version', in: ['3.12'] }, set: { packet: { rulePrefix: 'P' } } }],
-  events: { sink: '/path/to/events.jsonl' },
+  events: { sink: { file: '/path/to/events.jsonl' } },
 } satisfies BrigadeConfigFile

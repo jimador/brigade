@@ -6,12 +6,43 @@
       "description": "An agent type, such as `brigade:brigade-cook`.",
       "type": "string"
     },
+    "EventSink": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Where fleet transitions go, one JSON line each: appended to a file, or written to the stdin of a command given as argv (no shell). Sending never blocks the fleet; a failure produces one warning. A command sink may only come from a personal source (global, local, the environment or --set), never from the committed team files or a shipped station file, so a cloned repo cannot make anyone run a command."
+    },
     "Events": {
       "additionalProperties": false,
-      "description": "Where fleet transitions go: a file path or a command, one JSON line per transition.",
       "properties": {
         "sink": {
-          "type": "string"
+          "$ref": "#/definitions/EventSink"
         }
       },
       "type": "object"
@@ -129,6 +160,13 @@
         },
         "id": {
           "$ref": "#/definitions/KebabId"
+        },
+        "ladder": {
+          "description": "The cook ladder for this kind, as agent types tried in order, in place of the tier's ladder.",
+          "items": {
+            "$ref": "#/definitions/AgentRef"
+          },
+          "type": "array"
         },
         "metrics": {
           "items": {
@@ -1070,6 +1108,73 @@
         ]
       },
       "description": "The agent type for each role; null means the role's built-in default.",
+      "properties": {
+        "analyst": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cook": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cookHeavy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cookRetry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "design": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "designer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inspector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steward": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "scout",
+        "cook",
+        "cookRetry",
+        "cookHeavy",
+        "inspector",
+        "analyst",
+        "design",
+        "steward",
+        "designer"
+      ],
       "type": "object"
     },
     "overrides": {
