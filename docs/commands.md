@@ -15,6 +15,7 @@ This page lists every slash command the plugin ships and the phrases that start 
 | `/brigade:validate` | Checks dish and roadmap artifacts against the schemas | none | no |
 | `/brigade:onboard` | Sets up Brigade in a repo, or repairs a setup | none | yes, setup files |
 | `/brigade:upgrade` | Brings open tickets and dishes up to the installed version's rules | none | yes, after one confirmation |
+| `/brigade:busser` | Dry-run sweep of finished dishes' leftovers; applies only after you say yes | none | yes, after your yes |
 | `/brigade:design` | Design swag: writes or revisits a ticket's decision ledger | `[ticket-id] [question-name]` | `DESIGN.md` only |
 | `/brigade:ui` | Live UI design loop for a front-end ticket | `[ticket-id] [state-name]` | prototypes and the ticket's UI samples |
 | `/brigade:roadmap` | Breaks an initiative into a roadmap of epics down to ready tickets | `[slug] [resume\|refresh]` | the roadmap folder and published tickets |
@@ -110,6 +111,18 @@ Arguments: none.
 ```
 
 Never does: apply changes before your one confirmation.
+
+## /brigade:busser
+
+Clears the leftovers of finished dishes: merged item worktrees and branches, scratch folders and a stale lease. It runs a dry run, shows you the report with every kept and refused row, and applies only after you say yes. The durable record (plan, reports, briefs, state) always stays.
+
+Arguments: none.
+
+```text
+/brigade:busser
+```
+
+Never does: remove anything before your yes, force a removal, or touch a dish that is not finished. See [Architecture](architecture.md#the-busser).
 
 ## /brigade:design
 

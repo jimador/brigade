@@ -16,6 +16,11 @@
     "planCheck": "always"
   },
 
+  "models": {
+    "_comment": "Point a role at a different agent type. null keeps the shipped agent; busser is the cleanup role.",
+    "busser": null
+  },
+
   "graphite": {
     "restack": false,
     "platform": false

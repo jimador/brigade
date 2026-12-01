@@ -46,6 +46,7 @@ What they have in common:
 | [`brigade-roadmap-view`](#brigade-roadmap-view) | What does this roadmap look like as a page? |
 | [`brigade-eval`](#brigade-eval) | Do the skills and agents still answer their eval cases? |
 | [`brigade-bundle`](#brigade-bundle) | Are the generated workflow files up to date? |
+| [`brigade-busser`](#brigade-busser) | What can be cleared from finished dishes, and how much space is that? |
 
 ## brigade-status
 
@@ -408,6 +409,66 @@ Exit codes: 0 written or up to date, 1 something is stale or missing, or the bun
 
 ```bash
 scripts/brigade-bundle --check
+```
+
+## brigade-busser
+
+Clears a finished dish's leftovers: merged item worktrees and branches, scratch folders and its own stale lease. Dry run by default; it writes nothing. Output is always JSON: one object for `--dish`, an array for `--all`.
+
+```text
+brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record]
+brigade-busser scratch-size
+```
+
+- `--dish <slug>`: one dish. The slug must match `^[a-z0-9][a-z0-9-]*$`.
+- `--all`: every dish under `.brigade/dishes/`.
+- `--apply`: act on the rows the dry run lists as removable. Each row is re-checked right before acting, and a row whose state changed is kept.
+- `--from <dry-run.json>`: with `--apply`, act only on the `would_remove` rows saved from an earlier dry run.
+- `--record`: write `.brigade/dishes/<slug>/reports/cleanup-<timestamp>.md` (doc `cleanup_report`), which `brigade-validate` checks.
+- `scratch-size`: print `{"bytes":N,"warnScratchMb":500}`; `brigade-status` uses it for its hint.
+
+Only finished dishes are swept: one with `reports/acceptance-verdict.md`, an `ABANDONED` marker file (one line: date and reason), or an older dish whose plan items are all done and whose delivery branch is merged into main. An unfinished dish lists nothing.
+
+**Removes:** item worktrees and branches the dish recorded in its cook reports' `branch` field, only when `git merge-base --is-ancestor` proves them merged into main or the delivery branch and the worktree is clean; scratch folders `runs/`, `frames/`, `tmp/`, `scratch/` (a run folder that lists artifacts it produced is kept as not-stored); the finished dish's own lease once its last heartbeat is older than `busser.staleLeaseHours`, freed with `brigade-coord break <slug> --force`, which archives the lease file. Another dish's lease is never touched.
+
+**Keeps:** `protected` (main, the delivery branch, the default branch, any branch checked out in a worktree it does not own); `not-created-by-dish` (a merged branch the dish never recorded); `not-contained` (squash-merged or unmerged); `unknown` (anything unrecognised in the dish folder); `retention` (scratch younger than `keepScratchDays`). **Refuses:** `dirty` (a dirty worktree) and `symlink` (never followed). The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`.
+
+**Never forces:** worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
+
+**Disk budget:** `extra.budget_used_pct` is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses when that is set, otherwise the share of the disk in use from `df -k`. `budget_warning` is true at 90% or more. See [Configuration](configuration.md#busser) for the keys.
+
+Exit codes: 0 ok, 2 usage or IO error (for example a `--dish` that does not match the slug pattern).
+
+```bash
+scripts/brigade-busser --dish acme-login
+```
+
+```json
+{
+  "dish": "acme-login",
+  "mode": "dry-run",
+  "finished": true,
+  "removed": [],
+  "kept": [
+    { "path": "wip/acme-login/docs", "reason": "not-contained" },
+    { "path": "/path/to/repo/.brigade/dishes/acme-login/scratch", "reason": "retention" }
+  ],
+  "refused": [
+    { "path": "/path/to/repo/.brigade/worktrees/acme-login--ui", "reason": "dirty" }
+  ],
+  "bytes_freed": 0,
+  "would_remove": [
+    { "kind": "worktree", "path": "/path/to/repo/.brigade/worktrees/acme-login--api", "branch": "wip/acme-login/api", "bytes": 48213504 },
+    { "kind": "branch", "path": "wip/acme-login/api", "bytes": 0 },
+    { "kind": "scratch", "path": "/path/to/repo/.brigade/dishes/acme-login/runs", "bytes": 9437184 }
+  ],
+  "extra": {
+    "finished_because": "reports/acceptance-verdict.md",
+    "budget_basis": "disk",
+    "budget_used_pct": 61,
+    "budget_warning": false
+  }
+}
 ```
 
 ## Other scripts

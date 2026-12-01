@@ -57,6 +57,7 @@ review, `/brigade:roadmap` for planning an initiative across many tickets, and
 | Design | `brigade-design` | design swag for one ticket; never claims or cooks |
 | Designer | `brigade-designer` | the live UI design loop behind `/brigade:ui`; never edits product code on the ticket's branch |
 | Steward | a general-purpose agent pinned to `sonnet` | worktree creation, rebase, landing, cleanup |
+| Busser | `brigade-busser` | sweeps a finished dish's leftovers (merged worktrees and branches, scratch folders, a stale lease); dry run first, never decides what counts as accepted. In no tier ladder |
 
 The Planner also keeps a ledger of its own at `state/planner.md`, which `brigade-status`
 prints. Every subagent role is swappable: see [Configuration](configuration.md).
@@ -185,6 +186,26 @@ item's diff against them.
 The **SessionStart** hook matches `fork` as well as `startup`, `resume`, `clear` and
 `compact`, so a forked session gets the same mechanical snapshot as its parent instead of
 planning against stale worktree and lease state.
+
+## The busser
+
+The busser is the cleanup role, named after the restaurant busser who clears tables once the guests leave. `scripts/brigade-busser` does the work; `brigade-busser` the agent (haiku, 40 turns, dispatched as `brigade:brigade-busser`) only drives it. `/brigade:busser` is the command.
+
+**Only finished dishes.** A dish is finished when it has `reports/acceptance-verdict.md`, an `ABANDONED` marker file, or (for older dishes) every plan item done and the delivery branch merged into main. An unfinished dish lists nothing. The busser never decides what counts as accepted; verdicts and the plan do.
+
+**What it sweeps.**
+
+- Item worktrees and item branches the dish recorded in its cook reports' `branch` field, only when `git merge-base --is-ancestor` proves them merged into main or the delivery branch and the worktree is clean.
+- The dish folder's scratch folders: `runs/`, `frames/`, `tmp/`, `scratch/`. A run folder that lists artifacts it produced is kept as not-stored.
+- The finished dish's own leftover lease, once its last heartbeat is older than `busser.staleLeaseHours`. It is freed with `brigade-coord break <slug> --force`, which archives the lease file. Another dish's lease is never touched.
+
+**What it keeps.** The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`. Every row it will not remove carries a reason: `protected` (main, the delivery branch, the default branch, a branch checked out in a worktree it does not own), `not-created-by-dish`, `not-contained` (squash-merged or unmerged), `unknown`, `retention` (younger than `keepScratchDays`), or refused as `dirty` or `symlink`.
+
+**Dry run, then apply.** The default is a dry run that writes nothing and prints JSON. `--apply` acts only on rows the dry run lists as removable, or with `--from` only on the `would_remove` rows saved from an earlier dry run, and re-checks each row right before acting. A row whose state changed is kept. `--record` writes `reports/cleanup-<timestamp>.md`, which `brigade-validate` checks.
+
+**It never forces.** Worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
+
+**Disk budget.** `extra.budget_used_pct` is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses, or the share of the disk in use from `df -k` when no budget is set. `budget_warning` turns true at 90% or more. `brigade-status` hints at `/brigade:busser` when finished dishes hold more scratch than `busser.warnScratchMb`. See [Scripts](scripts.md#brigade-busser) and [Configuration](configuration.md#busser).
 
 ## The build step
 
