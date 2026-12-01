@@ -10,16 +10,15 @@ stations_setup() {
   printf '%s\n' "$base"
 }
 
-# The one place that knows where a station profile is stored. Writes the profile JSON
-# file $3 as station $2 in the scratch repo $1.
+# The one place that knows where a station profile is stored: a team station file at the
+# scratch repo's root. Writes the profile JSON file $3 as station $2 in the scratch repo $1.
 stations_store() {
-  mkdir -p "$1/repo/.brigade-stations/$2"
   node -e '
     const fs = require("fs")
     const p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
-    p.id = process.argv[2]
-    fs.writeFileSync(process.argv[3], JSON.stringify(p, null, 2))
-  ' "$3" "$2" "$1/repo/.brigade-stations/$2/station.json"
+    delete p.id
+    fs.writeFileSync(process.argv[2], JSON.stringify(p, null, 2))
+  ' "$3" "$1/repo/brigade.config-$2.json"
 }
 
 # Copy a profile with one change. $3 is JavaScript that edits the parsed profile p.
@@ -85,8 +84,10 @@ test_stations_doctor_checks_the_merged_profile() {
   stations_store "$base" demo "$FULL_STATION_PROFILE"
   printf '%s\n' '{ "kinds": [{ "id": "extra", "gate": ["true"] }] }' >"$base/repo/brigade.config.json"
   stations_doctor_rejects "$base" demo 'kinds[extra].agent is required' 'half a kind in the team layer'
-  # A later layer that retunes one kind keeps the rest of that kind, merged by id.
-  printf '%s\n' '{ "kinds": [{ "id": "render", "heavy": true }], "resources": [{ "name": "renders", "limit": 3 }] }' >"$base/repo/brigade.config.json"
+  # A later layer that retunes one kind keeps the rest of that kind, merged by id. The team
+  # station file beats the team base file at its own location, so the retune goes in local.
+  rm -f "$base/repo/brigade.config.json"
+  printf '%s\n' '{ "kinds": [{ "id": "render", "heavy": true }], "resources": [{ "name": "renders", "limit": 3 }] }' >"$base/repo/.brigade/config.local.json"
   out="$(stations_cfg "$base" doctor --station demo 2>&1)" || fail "doctor rejected a team layer that retunes one kind: $out"
   json="$(stations_cfg "$base" resolve --station demo --json)"
   printf '%s' "$json" | node -e '
