@@ -1097,14 +1097,16 @@ Return ok and a one-line detail with how many worktrees and branches were remove
 
 // Appends the run's event lines to the dish's events.jsonl through one steward, numbering them
 // on from the last line already in the file so seq never repeats across resumes, then hands the
-// same lines to events.sink when one is configured: a path gets them appended, anything else is
-// run as a command with the lines on its stdin. The local file is always written first, and a
+// same lines to events.sink when one is configured: { file } gets them appended, and
+// { command: [argv] } runs that program directly (no shell) with the lines on its stdin. The local file is always written first, and a
 // sink that fails only earns one warning. Runs when the planner passes eventLog: true, and
 // nothing in it can fail the dish.
-const EVENTS_SCRIPT = String.raw`const fs=require("fs"),path=require("path");const [file,sink]=process.argv.slice(1);const lines=fs.readFileSync(0,"utf8").split("\n").filter(Boolean).map((l)=>JSON.parse(l));let last=0;try{const prev=fs.readFileSync(file,"utf8").split("\n").filter(Boolean);for(let i=prev.length-1;i>=0;i--){try{last=Number(JSON.parse(prev[i]).seq)||0;break}catch(e){}}}catch(e){}const out=lines.map((l)=>JSON.stringify({...l,seq:++last})).join("\n")+"\n";fs.mkdirSync(path.dirname(file),{recursive:true});fs.appendFileSync(file,out);console.log("appended "+lines.length+" lines through seq "+last);if(sink){try{if(/^[.\/~]/.test(sink)&&!/\s/.test(sink))fs.appendFileSync(sink.replace(/^~/,process.env.HOME||"~"),out);else require("child_process").execSync(sink,{input:out,stdio:["pipe","ignore","pipe"],timeout:10000});console.log("sink ok")}catch(e){console.log("sink failed: "+String(e.message).split("\n")[0])}}`
+const EVENTS_SCRIPT = String.raw`const fs=require("fs"),path=require("path");const [file,sink]=process.argv.slice(1);const lines=fs.readFileSync(0,"utf8").split("\n").filter(Boolean).map((l)=>JSON.parse(l));let last=0;try{const prev=fs.readFileSync(file,"utf8").split("\n").filter(Boolean);for(let i=prev.length-1;i>=0;i--){try{last=Number(JSON.parse(prev[i]).seq)||0;break}catch(e){}}}catch(e){}const out=lines.map((l)=>JSON.stringify({...l,seq:++last})).join("\n")+"\n";fs.mkdirSync(path.dirname(file),{recursive:true});fs.appendFileSync(file,out);console.log("appended "+lines.length+" lines through seq "+last);if(sink){try{const s=JSON.parse(sink);if(s&&typeof s.file==="string")fs.appendFileSync(s.file.replace(/^~(?=\/|$)/,process.env.HOME||"~"),out);else if(s&&Array.isArray(s.command)&&s.command.length)require("child_process").execFileSync(String(s.command[0]),s.command.slice(1).map(String),{input:out,stdio:["pipe","ignore","pipe"],timeout:10000});else throw new Error("events.sink needs file or command");console.log("sink ok")}catch(e){console.log("sink failed: "+String(e.message).split("\n")[0])}}`
 const EVENTS_SINK = (() => {
   const o = A.overrides && A.overrides.config ? A.overrides.config : A.overrides || {}
-  return o.events && typeof o.events.sink === 'string' ? o.events.sink.trim() : ''
+  const s = o.events && o.events.sink
+  if (s && typeof s === 'object' && (typeof s.file === 'string' || Array.isArray(s.command))) return JSON.stringify(s)
+  return ''
 })()
 const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
 const eventsAppendPrompt = () => `

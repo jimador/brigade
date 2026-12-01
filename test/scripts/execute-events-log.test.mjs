@@ -3,7 +3,7 @@
 // the steward's prompt and run it for real. One test per guarantee:
 //   L1  with eventLog: true, one steward appends every line, each with v 1 and the run stamp
 //   L2  seq carries on from the last line already in the file, so a resumed dish never repeats one
-//   L3  a path sink gets the same lines; a failing sink still leaves events.jsonl written and
+//   L3  a { file } sink gets the same lines; a failing sink still leaves events.jsonl written and
 //       the dish done, with one warning
 //   L4  without eventLog, no steward is sent
 // Run with `node --test test/scripts/*.test.mjs`.
@@ -106,11 +106,11 @@ test('L3: a path sink gets the lines; a failing sink never fails the dish', asyn
   const dir = temp()
   const sink = dir + '/sink/out.jsonl'
   fs.mkdirSync(path.dirname(sink))
-  const ok = await runAndAppend(dir, { overrides: { config: { events: { sink } } } })
+  const ok = await runAndAppend(dir, { overrides: { config: { events: { sink: { file: sink } } } } })
   assert.match(ok.output, /sink ok/)
   assert.deepEqual(readLines(sink), readLines(dir + '/dishes/dish/events.jsonl'))
   const bad = temp()
-  const failed = await runAndAppend(bad, { overrides: { config: { events: { sink: 'exit 3' } } } })
+  const failed = await runAndAppend(bad, { overrides: { config: { events: { sink: { command: ['false'] } } } } })
   assert.match(failed.output, /sink failed/)
   assert.equal(failed.ledger.items[0].status, 'done')
   assert.equal(readLines(bad + '/dishes/dish/events.jsonl').length, 3)
