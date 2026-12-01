@@ -22,8 +22,17 @@
     "cookHeavy": null,
     "inspector": null,
     "analyst": null,
+    "busser": null,
     "design": null,
     "steward": null
+  },
+
+  "busser": {
+    "_comment": "The cleanup role. warnScratchMb: brigade-status suggests /brigade:busser past this much scratch in finished dishes. staleLeaseHours: a finished dish's own lease is freed once its last heartbeat is this old. A station can set keepScratchDays and diskBudgetGb.",
+    "warnScratchMb": 500,
+    "keepScratchDays": 0,
+    "diskBudgetGb": null,
+    "staleLeaseHours": 24
   },
 
   "kb": {
