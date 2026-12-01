@@ -17,7 +17,7 @@
       },
       {
         "group": "Configure",
-        "pages": ["configuration", "overrides", "tiers", "sources"]
+        "pages": ["configuration", "overrides", "tiers", "sources", "stations"]
       },
       {
         "group": "Reference",
