@@ -91,6 +91,30 @@ only versioned headings, so it is never applied before then.
 - what (agent rows): Brigade's rows in the agent panel are drawn by the plugin's hooks module
   instead of the `subagentStatusLine` setting, so the startup deprecation warning is gone. The
   plugin no longer ships `settings.json` or `scripts/brigade-subagent-line`.
+- what: `brigade-config` resolves a station profile as a config layer that sits right after the
+  defaults, picked by the `station` setting (default `code`) from `config.md`, any JSON layer,
+  `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
+  `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
+  `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+- what (station profile files): station profiles are not folders any more. Each config location
+  holds a base file and station files beside it: `config/config.json` and `config-<id>.json` in
+  the plugin (the built-in defaults moved there, and `config-code.json` is empty), `~/.brigade/config-<id>.json`,
+  `brigade.config-<id>.json` at the repo root, and `.brigade/config.local-<id>.json`, each with an
+  optional `.md` guidance file. The plugin menu's station (`BRIGADE_USER_STATION`) ranks after the
+  global file and before team. `brigade-config stations`, `station show`, `station guidance` and
+  `resolve --origins` are new, and `resolve --json` adds `origins`, `station`, `valid` and
+  `problems`. A plan item may name its own `station`, which must be defined somewhere, and any
+  layer may set `events.sink`.
+- what (plans and station checks): a plan may name its station with a top-level `station:` and
+  each item may name a work-item `kind:`, both lowercase kebab-case and both optional, so
+  existing plans validate unchanged. `brigade-config doctor` checks the resolved station profile
+  as a whole (kinds, evidence, packet, handoff, resources, storage, review, knowledge,
+  corrections, settings and overrides), `brigade-config profile-fields` lists the accepted
+  fields, and `brigade-config get stationSettings.<id>.<name>` reads a station's own setting.
+  `brigade-evidence` and `brigade-rehearse` take `--station <id>`: evidence is classified by the
+  station's evidence kinds too, and rehearsal flags a station kind whose Verify cannot run.
+  Contributors: regression pins now live in `test/regression.d/*.sh`, and the gate syntax-checks
+  every node script under `scripts/` by glob.
 
 ### 0.54.0
 

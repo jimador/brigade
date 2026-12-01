@@ -13,14 +13,23 @@
 // Zero model tokens. Static string inspection only — nothing here executes a command.
 //
 // Usage:
-//   brigade-evidence classify [--json] <command> [<command>...]
-//   brigade-evidence cover    [--json] --claim <kind>[,<kind>...] -- <command> [<command>...]
+//   brigade-evidence classify [--json] [--station <id>] <command> [<command>...]
+//   brigade-evidence cover    [--json] [--station <id>] --claim <kind>[,<kind>...] -- <command> [<command>...]
 //
 //   classify  what each command proves: {kind, scope, targets, narrowedBy}
 //   cover     do the commands actually run cover each claimed kind at FULL scope?
 //             exit 1 when a claimed kind is missing or only covered by a targeted run.
 //
+// With --station <id>, the kinds that station declares (evidence.kinds in the resolved
+// configuration, read through brigade-config) are tried first, on top of the shipped code
+// kinds. Each station pattern is a case-insensitive regular expression matched against the
+// whole command, so a plain phrase works as a substring match.
+//
 // Exit codes: 0 = clean, 1 = coverage failure or bad usage.
+
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // Kind is decided from the whole command string, most specific first — `cargo check`
 // must not read as a test run, and `lint:fix` must not read as a format run.
@@ -78,7 +87,49 @@ function tokenize(command) {
   return out
 }
 
+// Kinds a station adds, tried before the shipped ones. Set once from --station.
+let stationKinds = []
+
+// The station's evidence kinds, read from the resolved config. An unknown station or a station
+// with no evidence kinds (the code station) adds nothing.
+function loadStationKinds(id) {
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-config')
+  const r = spawnSync(process.execPath, [script, 'resolve', '--station', id, '--json'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 })
+  if (r.error || r.status !== 0) {
+    console.error(`brigade-evidence: could not resolve station ${id}: ${(r.stderr || r.error?.message || '').trim()}`)
+    process.exit(1)
+  }
+  let out
+  try {
+    out = JSON.parse(r.stdout)
+  } catch {
+    console.error(`brigade-evidence: brigade-config printed no JSON for station ${id}`)
+    process.exit(1)
+  }
+  const kinds = out?.config?.evidence?.kinds
+  if (!Array.isArray(kinds)) return []
+  const loaded = []
+  for (const k of kinds) {
+    if (!k || typeof k.id !== 'string' || !Array.isArray(k.patterns)) continue
+    const res = []
+    for (const p of k.patterns) {
+      try {
+        res.push(new RegExp(p, 'i'))
+      } catch {
+        console.error(`brigade-evidence: station ${id} kind ${k.id}: pattern is not a valid regular expression: ${p}`)
+        process.exit(1)
+      }
+    }
+    loaded.push([k.id, res])
+  }
+  return loaded
+}
+
 function kindFor(command) {
+  for (const [kind, res] of stationKinds) {
+    if (res.some((re) => re.test(command))) return kind
+  }
   for (const [kind, re] of KINDS) {
     if (re.test(command)) return kind
   }
@@ -117,11 +168,13 @@ function classify(command) {
 function parseArgs(argv) {
   const mode = argv[0]
   const rest = argv.slice(1)
-  const flags = { json: false, claim: [], commands: [] }
+  const flags = { json: false, claim: [], commands: [], station: null }
   let sawSeparator = false
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
     if (!sawSeparator && a === '--json') flags.json = true
+    else if (!sawSeparator && a === '--station') flags.station = String(rest[++i] || '')
+    else if (!sawSeparator && a.startsWith('--station=')) flags.station = a.slice('--station='.length)
     else if (!sawSeparator && a === '--claim') {
       flags.claim.push(...String(rest[++i] || '').split(',').map((s) => s.trim()).filter(Boolean))
     } else if (!sawSeparator && a === '--') sawSeparator = true
@@ -134,7 +187,7 @@ function main() {
   const { mode, flags } = parseArgs(process.argv.slice(2))
 
   if (mode !== 'classify' && mode !== 'cover') {
-    console.error('usage: brigade-evidence classify|cover [--json] [--claim k1,k2 --] <command>...')
+    console.error('usage: brigade-evidence classify|cover [--json] [--station <id>] [--claim k1,k2 --] <command>...')
     process.exit(1)
   }
   if (flags.commands.length === 0) {
@@ -142,6 +195,13 @@ function main() {
     process.exit(1)
   }
 
+  if (flags.station !== null) {
+    if (flags.station === '') {
+      console.error('brigade-evidence: --station needs an id')
+      process.exit(1)
+    }
+    stationKinds = loadStationKinds(flags.station)
+  }
   const results = flags.commands.map(classify)
 
   if (mode === 'classify') {

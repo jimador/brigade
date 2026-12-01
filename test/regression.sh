@@ -6639,89 +6639,132 @@ test_board_libraries() {
   fi
 }
 
-test_plugin_manifests_validate
-test_post_cook_validate_hook
-test_coord_watch_transitions
-test_coord_single_writer_and_handoff
-test_coord_recovers_malformed_lease
-test_coord_fences_stale_owner
-test_coord_preflight
-test_helpers_share_project_root
-test_status_inline_items
-test_status_block_items
-test_guard_staging_policy
-test_guard_worktree_paths
-test_guard_arithmetic
-test_guard_quoted_substitution
-test_guard_dynamic_and_ungoverned
-test_config_layer_precedence
-test_config_context_sources_merge_by_id
-test_config_prompt_overrides_stack
-test_config_writing_layers
-test_config_writing_preset
-test_config_writing_doctor
-test_config_writing_warns_bad_layer
-test_config_doctor_catches_problems
-test_config_override_consumer_path
-test_onboard_status
-test_onboard_apply
-test_onboard_work_drift
-test_onboard_detect
-test_hook_onboard_drift
-test_hook_writing_rules
-test_validate_ledger_artifacts
-test_validate_design_ledger
-test_validate_retro_readiness
-test_validate_analyst_modes
-test_validate_writing_checks
-test_validate_writing_title_line
-test_validate_writing_cost
-test_writing_long_step_grader
-test_writing_sentence_count_grader
-test_execute_ledger_wiring
-test_execute_artifact_verification
-test_execute_verdict_scribe
-test_execute_guarded_agent_calls
-test_execute_prompt_overrides_normalize
-test_execute_writing_rules
-test_workflow_scripts_parse
-test_schema_examples_validate
-test_steward_model
-test_review_config
-test_review_policy_binding
-test_review_verify_tally
-test_review_pure_functions
-test_review_bundle
-test_inspector_modes
-test_cook_contracts_match
-test_validate_review_report
-test_validate_red_team
-test_pr_helper
-test_workflow_smoke
-test_risk_helper
-test_eval_core
-test_eval_judge
-test_eval_seed_cases
-test_eval_cli_backend
-test_hook_matchers
-test_hook_validates_scout_briefs
-test_validate_accepts_directories
-test_hook_validates_research_reports
-test_hook_blocks_missing_artifact
-test_scout_runs_sonnet_and_writes_skeleton
-test_research_reports_expected_brief_path
-test_evidence_scope
-test_planner_model_config
-test_skill_surface_budgets
-test_status_planner_ledger
-test_board_libraries
-test_validate_plan_contract_fields
-test_validate_plan_layouts
-test_validate_plan_yaml_scalars
-test_validate_plan_matches_pre_c1
-test_config_resolve_matches_golden
-test_config_station_layer
-test_config_station_doctor
-test_config_merge_hardening
-test_config_profile_merge_safety
-echo "PASS: brigade operational regressions"
+
+# Counts the tests this run calls, so the summary can say how many ran. Pin files in
+# test/regression.d call their tests through it too.
+REGRESSION_TESTS_RUN=0
+run_test() {
+  "$@"
+  REGRESSION_TESTS_RUN=$((REGRESSION_TESTS_RUN + 1))
+}
+
+# Fails when a folder holds something that looks like real data: a home path, an email
+# address, or a phone camera file name. Extra patterns, one extended regex per line, come
+# from the file named by BRIGADE_FORBIDDEN_TOKENS_FILE, which must live outside this repo so
+# the patterns themselves never get committed.
+assert_no_real_data() {
+  dir="$1"
+  [ -d "$dir" ] || fail "assert_no_real_data: no such folder: $dir"
+  patterns="$TMP_ROOT/forbidden-patterns.$$"
+  printf '%s\n' '/Users/' '/home/' '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' 'IMG_[0-9]{4}' >"$patterns"
+  if [ -n "${BRIGADE_FORBIDDEN_TOKENS_FILE:-}" ]; then
+    tokens="$BRIGADE_FORBIDDEN_TOKENS_FILE"
+    [ -f "$tokens" ] || fail "BRIGADE_FORBIDDEN_TOKENS_FILE does not exist: $tokens"
+    case "$(cd "$(dirname "$tokens")" && pwd)/" in
+      "$ROOT"/*) fail "BRIGADE_FORBIDDEN_TOKENS_FILE must live outside the repo: $tokens" ;;
+    esac
+    grep -v '^[[:space:]]*$' "$tokens" >>"$patterns" || true
+  fi
+  hits="$(grep -rnIE -f "$patterns" "$dir" 2>/dev/null || true)"
+  rm -f "$patterns"
+  [ -z "$hits" ] || fail "real-looking data in $dir:
+$hits"
+}
+
+if [ "${BRIGADE_REGRESSION_ONLY_D:-0}" != 1 ]; then
+  run_test test_plugin_manifests_validate
+  run_test test_post_cook_validate_hook
+  run_test test_coord_watch_transitions
+  run_test test_coord_single_writer_and_handoff
+  run_test test_coord_recovers_malformed_lease
+  run_test test_coord_fences_stale_owner
+  run_test test_coord_preflight
+  run_test test_helpers_share_project_root
+  run_test test_status_inline_items
+  run_test test_status_block_items
+  run_test test_guard_staging_policy
+  run_test test_guard_worktree_paths
+  run_test test_guard_arithmetic
+  run_test test_guard_quoted_substitution
+  run_test test_guard_dynamic_and_ungoverned
+  run_test test_config_layer_precedence
+  run_test test_config_context_sources_merge_by_id
+  run_test test_config_prompt_overrides_stack
+  run_test test_config_writing_layers
+  run_test test_config_writing_preset
+  run_test test_config_writing_doctor
+  run_test test_config_writing_warns_bad_layer
+  run_test test_config_doctor_catches_problems
+  run_test test_config_override_consumer_path
+  run_test test_onboard_status
+  run_test test_onboard_apply
+  run_test test_onboard_work_drift
+  run_test test_onboard_detect
+  run_test test_hook_onboard_drift
+  run_test test_hook_writing_rules
+  run_test test_validate_ledger_artifacts
+  run_test test_validate_design_ledger
+  run_test test_validate_retro_readiness
+  run_test test_validate_analyst_modes
+  run_test test_validate_writing_checks
+  run_test test_validate_writing_title_line
+  run_test test_validate_writing_cost
+  run_test test_writing_long_step_grader
+  run_test test_writing_sentence_count_grader
+  run_test test_execute_ledger_wiring
+  run_test test_execute_artifact_verification
+  run_test test_execute_verdict_scribe
+  run_test test_execute_guarded_agent_calls
+  run_test test_execute_prompt_overrides_normalize
+  run_test test_execute_writing_rules
+  run_test test_workflow_scripts_parse
+  run_test test_schema_examples_validate
+  run_test test_steward_model
+  run_test test_review_config
+  run_test test_review_policy_binding
+  run_test test_review_verify_tally
+  run_test test_review_pure_functions
+  run_test test_review_bundle
+  run_test test_inspector_modes
+  run_test test_cook_contracts_match
+  run_test test_validate_review_report
+  run_test test_validate_red_team
+  run_test test_pr_helper
+  run_test test_workflow_smoke
+  run_test test_risk_helper
+  run_test test_eval_core
+  run_test test_eval_judge
+  run_test test_eval_seed_cases
+  run_test test_eval_cli_backend
+  run_test test_hook_matchers
+  run_test test_hook_validates_scout_briefs
+  run_test test_validate_accepts_directories
+  run_test test_hook_validates_research_reports
+  run_test test_hook_blocks_missing_artifact
+  run_test test_scout_runs_sonnet_and_writes_skeleton
+  run_test test_research_reports_expected_brief_path
+  run_test test_evidence_scope
+  run_test test_planner_model_config
+  run_test test_skill_surface_budgets
+  run_test test_status_planner_ledger
+  run_test test_board_libraries
+  run_test test_validate_plan_contract_fields
+  run_test test_validate_plan_layouts
+  run_test test_validate_plan_yaml_scalars
+  run_test test_validate_plan_matches_pre_c1
+  run_test test_config_resolve_matches_golden
+  run_test test_config_station_layer
+  run_test test_config_station_doctor
+  run_test test_config_merge_hardening
+  run_test test_config_profile_merge_safety
+fi
+
+# Pin files: every test/regression.d/*.sh defines its own tests and calls them with run_test.
+# Only .sh files are sourced, in sorted order, so the README and other notes stay inert.
+REGRESSION_D="${BRIGADE_REGRESSION_D:-$ROOT/test/regression.d}"
+while IFS= read -r pin_file; do
+  # shellcheck source=/dev/null
+  . "$pin_file"
+done < <(find "$REGRESSION_D" -maxdepth 1 -type f -name '*.sh' 2>/dev/null | LC_ALL=C sort)
+
+echo "PASS: brigade operational regressions ($REGRESSION_TESTS_RUN tests)"
