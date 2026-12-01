@@ -790,28 +790,29 @@ test_config_merge_hardening() {
   echo '{"__proto__": {"polluted": true}, "policy": {"constructor": {"polluted": true}}}' >"$team/brigade.config.json"
   no_pollution "team layer" "$team"
   profile="$TMP_ROOT/config-hardening-profile"
-  mkdir -p "$profile/home" "$profile/.brigade-stations/media"
+  mkdir -p "$profile/home"
   echo '{"station": "media"}' >"$profile/brigade.config.json"
-  echo '{"__proto__": {"polluted": true}}' >"$profile/.brigade-stations/media/station.json"
+  echo '{"__proto__": {"polluted": true}}' >"$profile/brigade.config-media.json"
   no_pollution "station profile" "$profile"
 
-  # H2: a folder named `media` is not the profile for `Media`, even where the disk
+  # H2: a file named for `media` is not the profile for `Media`, even where the disk
   # ignores case; `media` itself still loads, so the check does not reject everything.
   cased="$TMP_ROOT/config-hardening-case"
-  mkdir -p "$cased/home" "$cased/.brigade-stations/media"
-  echo '{"maxParallel": 2}' >"$cased/.brigade-stations/media/station.json"
+  mkdir -p "$cased/home"
+  echo '{"maxParallel": 2}' >"$cased/brigade.config-media.json"
   for id in Media media; do
     json="$(config_run "$cased" --station "$id" resolve --json)"
     python3 - "$json" "$id" <<'PY' || fail "H2: --station $id loaded the wrong profile"
 import json, sys
 
 doc, sid = json.loads(sys.argv[1]), sys.argv[2]
-layer, value = doc["layers"][1], doc["config"]["maxParallel"]
+layer = next(l for l in doc["layers"] if l["layer"] == f"team:{sid}")
+value = doc["config"]["maxParallel"]
 want = (False, 4) if sid == "Media" else (True, 2)
-if (layer["present"], value) != want or layer["layer"] != f"station:{sid}":
+if (layer["present"], value) != want:
     raise SystemExit(f"{sid}: layer {layer}, maxParallel {value}")
-if sid == "Media" and layer["files"] != []:
-    raise SystemExit(f"{sid}: files {layer['files']}")
+if sid == "Media" and doc["station"]["files"] != []:
+    raise SystemExit(f"{sid}: files {doc['station']['files']}")
 PY
   done
   status=0
@@ -829,9 +830,9 @@ PY
   python3 - "$layers" "$doctor" <<'PY' || fail "H3: a non-string station is not labelled as JSON"
 import json, sys
 
-layer = json.loads(sys.argv[1])["layers"][1]["layer"]
-if layer != 'station:{"a":1}':
-    raise SystemExit(f"layer is {layer!r}")
+names = [l["layer"] for l in json.loads(sys.argv[1])["layers"]]
+if 'team:{"a":1}' not in names:
+    raise SystemExit(f"layers are {names!r}")
 texts = [p["problem"] for p in json.loads(sys.argv[2])["problems"]]
 if not any('invalid station id {"a":1}' in t for t in texts):
     raise SystemExit(f"problems are {texts}")
