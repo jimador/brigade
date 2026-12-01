@@ -82,6 +82,13 @@ only versioned headings, so it is never applied before then.
   `resolve --origins` are new, and `resolve --json` adds `origins`, `station`, `valid` and
   `problems`. A plan item may name its own `station`, which must be defined somewhere, and any
   layer may set `events.sink`.
+- what (typed config): `types/config.d.ts` is the config contract and
+  `schemas/brigade-config.schema.json` is generated from it. `brigade-config doctor` checks every
+  file and the whole resolved config against it, naming the source, key path and file, so a
+  config with a wrong type or an unknown key that passed before now fails doctor.
+  `BRIGADE_<PATH>` variables and `--set key=value` override single keys. Station asset paths
+  resolve against the file that set them. Kinds may carry `enabled` and a `ladder`, and
+  `events.sink` is a file or an argv command (personal sources only).
 - what (plans and station checks): a plan may name its station with a top-level `station:` and
   each item may name a work-item `kind:`, both lowercase kebab-case and both optional, so
   existing plans validate unchanged. `brigade-config doctor` checks the resolved station profile
