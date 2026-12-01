@@ -31,16 +31,65 @@ const WORKTREES = resolveWorktreeRoot(A && A.repoRoot, A && A.overrides)
 // Folder the delivery worktree lives in, and the folder of one item's worktree.
 const deliveryWorktree = () => `${WORKTREES.root}/${A.deliverySlug}`
 const itemWorktree = (item) => `${WORKTREES.root}/${A.deliverySlug}--${item.slug}`
-// Every item's kind has to be one the station defines, checked before anything is
-// dispatched. An item with no kind is an ordinary build item and takes the tier ladder.
-const KIND_ERRORS = (A && Array.isArray(A.items) ? A.items : [])
-  .filter((item) => item && item.kind != null && !(typeof item.kind === 'string' && Object.prototype.hasOwnProperty.call(POLICY.kinds, item.kind)))
-  .map((item) => `item ${item.slug} has kind ${JSON.stringify(item.kind)}, which the station does not define${Object.keys(POLICY.kinds).length ? ` (known kinds: ${Object.keys(POLICY.kinds).join(', ')})` : ' (it defines no kinds)'}`)
-// The route one item takes: its kind's agents, gate and ladder, or the legacy ones.
+// An item can name its own station; otherwise it runs in the dish's station. The dish's
+// station is resolved in `overrides`. Every other station an item names arrives already
+// resolved in args.stations (the planner runs `brigade-config resolve --json --station <id>`
+// once per distinct station), and its policy is worked out once here and reused.
+const DISH_STATION = A && typeof A.station === 'string' && A.station ? A.station : null
+const STATION_POLICIES = {}
+const policyFor = (stationId) => {
+  if (!stationId || stationId === DISH_STATION) return POLICY
+  if (!Object.prototype.hasOwnProperty.call(STATION_POLICIES, stationId)) {
+    const resolved = A.stations && Object.prototype.hasOwnProperty.call(A.stations, stationId) ? A.stations[stationId] : null
+    STATION_POLICIES[stationId] = resolved ? resolvePolicy(A.tier, resolved, Array.isArray(A.gate) ? A.gate : null) : null
+  }
+  return STATION_POLICIES[stationId]
+}
+const stationOf = (item) => (typeof item.station === 'string' && item.station ? item.station : DISH_STATION)
+// Every item's station has to be resolved and its kind has to be one that station turns on,
+// checked before anything is dispatched. An item with no kind takes the tier ladder.
+const KIND_ERRORS = (A && Array.isArray(A.items) ? A.items : []).flatMap((item) => {
+  if (!item) return []
+  const station = stationOf(item)
+  const policy = policyFor(station)
+  if (!policy) return [`item ${item.slug} has station ${JSON.stringify(station)}, which was not resolved: pass brigade-config resolve --json --station ${station} under stations`]
+  if (item.kind == null || (typeof item.kind === 'string' && Object.prototype.hasOwnProperty.call(policy.kinds, item.kind))) return []
+  const known = Object.keys(policy.kinds)
+  return [`item ${item.slug} has kind ${JSON.stringify(item.kind)}, which the station does not define${known.length ? ` (known kinds: ${known.join(', ')})` : ' (it defines no kinds)'}`]
+})
+// The route one item takes in its station: its kind's agents, gate and ladder, or the
+// station's usual ones, plus the inspector that station uses.
 const routeFor = (item) => {
-  const kind = item.kind != null ? POLICY.kinds[item.kind] : null
-  if (!kind) return { gate: A.gate, ladder: item.heavy ? POLICY.heavyAttempts : POLICY.attempts }
-  return { gate: kind.gate || A.gate, ladder: item.heavy || kind.startHeavy ? kind.heavyAttempts : kind.attempts }
+  const policy = policyFor(stationOf(item)) || POLICY
+  const kind = item.kind != null ? policy.kinds[item.kind] : null
+  const inspector = policy.agents.inspector
+  if (!kind) return { gate: A.gate, ladder: item.heavy ? policy.heavyAttempts : policy.attempts, inspector }
+  return { gate: kind.gate || A.gate, ladder: item.heavy || kind.startHeavy ? kind.heavyAttempts : kind.attempts, inspector }
+}
+
+// Every item worktree is made and released through this pair, so another way of isolating
+// work can take over later by changing only these two. `create` is the command the steward
+// runs to make the workspace; releaseWorkspace gives the command that removes one.
+const makeWorkspace = (item) => {
+  const path = itemWorktree(item)
+  const branch = `wip/${A.deliverySlug}/${item.slug}`
+  return { path, branch, create: `git -C ${A.repoRoot} worktree add ${path} -b ${branch} ${A.deliveryBranch}` }
+}
+const releaseWorkspace = (path) => `git -C ${A.repoRoot} worktree remove ${path}`
+
+// One line per item or attempt change: dispatched, verdict, rework, landed, failed. The
+// workflow cannot write files, so the lines come back in the result as `events` and the
+// planner appends them to the dish's events.jsonl (and sends them to events.sink when one is
+// set). Every stamp is A.now, since the runtime gives no clock.
+const EVENTS = []
+// seq carries on from the last line already in events.jsonl, which the planner passes as
+// eventSeq, so a resumed dish never repeats one and readers can dedupe on (dish, seq).
+const FIRST_SEQ = (A && Number.isInteger(A.eventSeq) && A.eventSeq > 0 ? A.eventSeq : 0) + 1
+const emit = (event, fields) => {
+  const line = { v: 1, dish: dishSlug(), seq: FIRST_SEQ + EVENTS.length, event }
+  for (const key of ['role', 'item', 'status', 'artifactPath']) if (fields[key] != null) line[key] = fields[key]
+  line.ts = A.now
+  EVENTS.push(line)
 }
 // Text an operator's config layers add to agent prompts, by role. Accepts the plain role map
 // or the whole `brigade-config prompts --json` output, and says so when a value carried no text.
@@ -247,11 +296,14 @@ Not available — reran_gate is false because this reconstruction has no record 
 inspector's own command re-run, only the verdict it returned.`
 }
 
-const stewardCreatePrompt = (worktreePath, branch) => `
+const stewardCreatePrompt = (workspace) => {
+  const worktreePath = workspace.path
+  const branch = workspace.branch
+  return `
 You are the Steward preparing a worktree for one work item, before any cook runs.
 
 Run:
-  git -C ${A.repoRoot} worktree add ${worktreePath} -b ${branch} ${A.deliveryBranch}
+  ${workspace.create}
 
 If that fails because the worktree or branch already exists, this item is being
 reworked — do not treat that as an error. Instead verify the worktree exists at
@@ -273,6 +325,7 @@ invent an env file, and never copy one that is not already in the repo.
 You never run git add or git commit, except the staged-work commit step, never touch
 any file outside .brigade/, and never push. Return the result per the steward schema.
 `
+}
 
 // The staged-work commit step. A cook whose own git commit was refused by policy leaves its
 // packet's files staged and says committed: false in its report. The workflow cannot read
@@ -425,7 +478,7 @@ order and stop at the first failure.
    ok: true with the landed range, starting detail with this exact line:
      ${teardownRefusal(branch, worktreePath)}
    Only when it prints nothing, tear down, worktree first then branch:
-     git -C ${A.repoRoot} worktree remove ${worktreePath}
+     ${releaseWorkspace(worktreePath)}
      git -C ${deliveryWorktree()} branch -d ${branch}
    The delete is run at the delivery worktree so its merge-check passes; it is safe
    because the ancestor check already proved the commits are in delivery.
@@ -714,11 +767,12 @@ async function runItem(item, promises) {
     return emptyLedgerEntry(item.slug, 'blocked', `circuit breaker: ${breakerReason}`)
   }
 
-  const worktreePath = itemWorktree(item)
-  const branch = `wip/${A.deliverySlug}/${item.slug}`
+  const workspace = makeWorkspace(item)
+  const worktreePath = workspace.path
+  const branch = workspace.branch
   const reportPath = `${A.dishDir}/reports/${item.slug}-cook.md`
   const verdictPath = `${A.dishDir}/reports/${item.slug}-verdict.md`
-  const { ladder } = routeFor(item)
+  const { ladder, inspector } = routeFor(item)
 
   const attempts = []
   const findingsHistory = []
@@ -739,7 +793,7 @@ async function runItem(item, promises) {
     }
     if (i === 0) {
       blog('steward', `dispatch ${item.slug}: preparing worktree`)
-      const creation = await guarded(`steward-create:${item.slug}`, () => structuredAgent(stewardCreatePrompt(worktreePath, branch), {
+      const creation = await guarded(`steward-create:${item.slug}`, () => structuredAgent(stewardCreatePrompt(workspace), {
         label: `steward-create:${item.slug}`,
         phase: 'Cook',
         schema: SCHEMA_STEWARD_RETURN,
@@ -757,6 +811,7 @@ async function runItem(item, promises) {
 
     const agentType = ladder[i]
     blog('cook', `dispatch ${item.slug}: cook attempt ${i + 1} (${agentType})`)
+    emit(i === 0 ? 'dispatched' : 'rework', { role: 'cook', item: item.slug, status: `attempt ${i + 1}`, artifactPath: reportPath })
     await acquireCookSlot()
     let cookResult
     try {
@@ -822,7 +877,7 @@ async function runItem(item, promises) {
         label,
         phase: 'Inspect',
         schema: SCHEMA_VERDICT_RETURN,
-        agentType: POLICY.agents.inspector,
+        agentType: inspector,
       },
     ))
 
@@ -869,6 +924,7 @@ async function runItem(item, promises) {
       continue
     }
 
+    emit('verdict', { role: 'inspector', item: item.slug, status: verdictResult.verdict, artifactPath: verdictPath })
     if (verdictResult.verdict === 'FAIL' && !verdictResult.trivialOnly) {
       attempts.push({ agentType, result: 'failed', cause: 'inspector-fail' })
       findingsHistory.push({ agentType, attempt: i, findings: verdictResult.findings || [] })
@@ -950,6 +1006,7 @@ async function runItem(item, promises) {
 
     status = 'done'
     landedRange = landResult.landedRange || null
+    emit('landed', { role: 'steward', item: item.slug, status: 'done' })
     blog('landed', `landed ${item.slug}: ${landedRange}`)
     break
   }
@@ -960,6 +1017,7 @@ async function runItem(item, promises) {
     blockedReason = `escalation ladder exhausted after ${ladder.length} attempts with no PASS`
   }
 
+  if (status !== 'done') emit('failed', { item: item.slug, status })
   return {
     slug: item.slug,
     status,
@@ -1031,6 +1089,7 @@ async function runAll(items) {
   const results = await Promise.all(items.map((item) => promises[item.slug]))
   await runBusser(results)
   return {
+    events: EVENTS,
     items: results,
     stoppedEarly: breakerTripped,
     reason: breakerTripped ? breakerReason : null,

@@ -47,8 +47,8 @@ Invoking `brigade-execute` is the Planner's opt-in to multi-agent orchestration 
 cook/inspect/land loop. Invoke the Workflow tool by name, `name: "brigade:brigade-execute"`,
 the same as research — never by `scriptPath`, which the tool rejects for plugin-cache
 files — with args (may arrive as a JSON string): `{ dishDir, repoRoot, now, tier, deliverySlug, deliveryBranch, gate: [],
-maxParallel, overrides, promptOverrides, writing, validator, busser: true, items: [{slug, status, dependsOn: [], heavy,
-kind, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
+maxParallel, overrides, promptOverrides, writing, validator, busser: true, station, stations, eventSeq, items: [{slug, status, dependsOn: [], heavy,
+kind, station, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
 the session-start state names; pass it every time, since workflow agents often have no
 `CLAUDE_PLUGIN_ROOT`. `packet` is the item's full, standalone work-packet text; `gate` is the repo's
 verification gate commands (resolved `gate` wins over `.brigade/config.md`); `overrides` is
@@ -67,6 +67,18 @@ the inspector is shown too; a kind with no gate of its own runs the repo gate. A
 anything is dispatched, with an error naming the item and the kind: fix the plan, not the
 workflow. Pass `busser: true` so the busser tidies landed item worktrees once the last item
 lands (see HANDOFF.md, Busser at handoff); a busser failure is logged and never fails the dish.
+
+An item may name its own `station`; otherwise it runs in the dish's. Pass the dish's station id
+as `station`, and for each other station an item names, resolve it once with
+`brigade-config resolve --json --station <id>` and pass it under `stations: { <id>: <config> }`.
+An item whose station was not passed stops the run before any dispatch.
+
+The result carries `events`: one JSON line per item or attempt change (`dispatched`, `verdict`,
+`rework`, `landed`, `failed`), each with `v: 1`, `dish` and `seq`. The workflow cannot write
+files, so append them yourself, one per line, to `.brigade/dishes/<slug>/events.jsonl`, and send
+each to `events.sink` when that is set. Pass the last `seq` already in that file as `eventSeq`
+(0 or absent for a new dish) so a resumed dish keeps counting and readers can dedupe on
+`dish` and `seq`.
 
 The script runs the whole DAG: per-item worktree creation, the tier's escalation ladder
 (haiku retry → heavy cook, in order), adversarial review, linear rebase + fast-forward

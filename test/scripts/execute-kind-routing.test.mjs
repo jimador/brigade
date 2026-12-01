@@ -6,6 +6,9 @@
 //   R4  heavy: true on a kind starts its items on the kind's heavy ladder
 //   R5  an item whose kind the station does not define stops the run before any dispatch,
 //       naming the item and the kind
+//   R6  an item can name its own station, resolved once by the planner and reused
+//   R7  the event lines carry v 1 and a seq that continues across resumes
+//   R8  worktree creation and removal go through makeWorkspace and releaseWorkspace
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -57,10 +60,11 @@ const ARGS_EXECUTE = new Function(fs.readFileSync(path.join(ROOT, 'workflows', '
 const STATION = {
   config: {
     station: 'render',
-    kinds: [
-      { id: 'clip', agent: 'acme:clip-cook', gate: ['clip-check --strict'] },
-      { id: 'layout', agent: 'acme:layout-cook', heavyAgent: 'acme:layout-cook-heavy', heavy: true },
-    ],
+    kinds: {
+      clip: { enabled: true, cook: 'acme:clip-cook', heavy: false, gate: ['clip-check --strict'] },
+      layout: { enabled: true, cook: 'acme:layout-cook', heavyAgent: 'acme:layout-cook-heavy', heavy: true },
+      feature: { enabled: false },
+    },
   },
 }
 
@@ -113,4 +117,58 @@ test('R5: an unknown kind is refused before any dispatch', async () => {
   const none = await run({ items: [{ slug: 'a', status: 'todo', dependsOn: [], heavy: false, packet: 'P', kind: 'clip' }] })
   assert.equal(none.calls.length, 0)
   assert.match(none.ledger.reason, /item a has kind "clip", which the station does not define \(it defines no kinds\)/)
+})
+
+test('R6: an item can run in another station, resolved once and reused', async () => {
+  const media = { config: { station: 'media', kinds: { edit: { enabled: true, cook: 'acme:media-cook', gate: ['media-check'] } }, models: { inspector: 'acme:media-inspector' } } }
+  const items = [
+    { slug: 'a', status: 'todo', dependsOn: [], heavy: false, packet: 'P', kind: 'clip' },
+    { slug: 'b', status: 'todo', dependsOn: [], heavy: false, packet: 'P', kind: 'edit', station: 'media' },
+    { slug: 'c', status: 'todo', dependsOn: [], heavy: false, packet: 'P', kind: 'edit', station: 'media' },
+  ]
+  const { calls, ledger } = await run({ overrides: STATION, station: 'render', stations: { media }, items })
+  assert.deepEqual(ledger.items.map((i) => i.status), ['done', 'done', 'done'])
+  const by = (label) => calls.find((c) => c.label === label)
+  assert.equal(by('cook:a:0').opts.agentType, 'acme:clip-cook')
+  assert.equal(by('inspect:a:0').opts.agentType, 'brigade:brigade-inspector')
+  assert.equal(by('cook:b:0').opts.agentType, 'acme:media-cook')
+  assert.ok(by('cook:b:0').prompt.includes('evidence:\n  media-check\n'))
+  assert.equal(by('inspect:c:0').opts.agentType, 'acme:media-inspector')
+  // A station nobody resolved stops the run before any dispatch.
+  const missing = await run({ overrides: STATION, station: 'render', items: [{ ...items[1] }] })
+  assert.equal(missing.calls.length, 0)
+  assert.match(missing.ledger.reason, /item b has station "media", which was not resolved/)
+})
+
+test('R7: events carry v 1, the dish and a seq that continues from eventSeq', async () => {
+  const items = [{ slug: 'a', status: 'todo', dependsOn: [], heavy: false, packet: 'P' }]
+  const first = await run({ items }, { 'inspect:': (() => { let n = 0; return () => (n++ === 0
+    ? { verdict: 'FAIL', verdictPath: '/v', trivialOnly: false, findings: [{ id: 'F1', severity: 'high', location: 'x:1', summary: 's' }] }
+    : { verdict: 'PASS', verdictPath: '/v', trivialOnly: false, findings: [] }) })() })
+  const events = first.ledger.events
+  assert.deepEqual(events.map((e) => [e.seq, e.event, e.status]), [
+    [1, 'dispatched', 'attempt 1'], [2, 'verdict', 'FAIL'], [3, 'rework', 'attempt 2'], [4, 'verdict', 'PASS'], [5, 'landed', 'done'],
+  ])
+  for (const e of events) {
+    assert.equal(e.v, 1)
+    assert.equal(e.dish, 'dish')
+    assert.equal(e.item, 'a')
+    assert.equal(e.ts, '2026-01-01T00:00:00Z')
+    assert.deepEqual(Object.keys(e).filter((k) => !['v', 'dish', 'seq', 'event', 'role', 'item', 'status', 'artifactPath', 'ts'].includes(k)), [])
+  }
+  assert.equal(events[0].artifactPath, '/path/to/repo/.brigade/dishes/dish/reports/a-cook.md')
+  // A resumed run continues after the last seq on disk, so (dish, seq) never repeats.
+  const resumed = await run({ items, eventSeq: 5 })
+  assert.deepEqual(resumed.ledger.events.map((e) => e.seq), [6, 7, 8])
+  // A failed item says so.
+  const blocked = await run({ items }, { 'cook:': { status: 'blocked', attempt: 1, branch: 'b', reportPath: '/r', filesChanged: [], summary: 's', blockedReason: 'no' } })
+  assert.equal(blocked.ledger.events.at(-1).event, 'failed')
+})
+
+test('R8: worktrees are made and released through one place', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'workflows', 'src', 'brigade-execute.js'), 'utf8')
+  assert.equal((src.match(/worktree add/g) || []).length, 1)
+  assert.equal((src.match(/worktree remove/g) || []).length, 1)
+  assert.match(src, /const makeWorkspace = \(item\) =>[\s\S]*?worktree add/)
+  assert.match(src, /const releaseWorkspace = \(path\) => `git -C \$\{A\.repoRoot\} worktree remove/)
 })

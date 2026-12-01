@@ -79,7 +79,8 @@ only versioned headings, so it is never applied before then.
   an absolute path, `doctor` refuses a root inside `.git` or at the repo root, and execute, the
   git guard, `brigade-status`, the board and the board demo all use it. With `busser: true`,
   execute runs the busser once at handoff to remove landed item worktrees and branches only.
-  Unset, every path and prompt is the same as before.
+  An item can run in its own station, and execute returns an `events` list the planner appends
+  to the dish's `events.jsonl`. Unset, every path and prompt is the same as before.
 
 ### 0.54.0
 
