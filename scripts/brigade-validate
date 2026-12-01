@@ -29,6 +29,8 @@ import { parsePlan } from './lib/plan.mjs'
 import { SEVERITIES, VERDICT_VALUES, VERDICT } from './lib/schemas.mjs'
 
 const STATUSES = ['todo', 'dispatched', 'in_review', 'rework', 'done', 'blocked']
+// Station ids and item kinds share one lowercase kebab-case shape.
+const STATION_ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 const ATTEMPT_TRIGGERS = ['initial', 'fail-retry', 'escalation', 'answer-retry']
 const ATTEMPT_RESULTS = ['done', 'failed', 'blocked']
 const ATTEMPT_CAUSES = ['inspector-fail', 'turn-limit', 'wrap-up', 'blocked-missing-fact', 'blocked-other', 'no-result']
@@ -1519,6 +1521,11 @@ function validateFile(file, ticketPath = null) {
       const kind = fmValue(fm, 'kind')
       if (kind && !['build', 'research'].includes(kind)) {
         problems.push(`invalid plan kind: ${kind} (allowed: build|research)`)
+      }
+      // Optional station and item kinds: shape only. Nothing checks that a station or kind exists.
+      const stationText = (fmValue(fm, 'station') || '').replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2')
+      if (stationText !== '' && !STATION_ID_PATTERN.test(stationText)) {
+        problems.push(`invalid plan station: ${stationText} (key 'station' must match ${STATION_ID_PATTERN.source}; leave it out for the code station)`)
       }
       if (kind !== 'research') {
         for (const s of seen) {
