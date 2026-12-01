@@ -5,9 +5,10 @@
 // change to a published interface: add optional fields freely, but never rename, retype or
 // remove one without a version bump and an upgrade note.
 //
-// brigade-config checks the resolved config against the same shapes at run time (doctor, and
-// `valid` and `problems` in resolve --json). Every top-level key brigade-config's built-in
-// defaults hold (config/config.json) is valid too; they are typed loosely here for now.
+// This file is the source of truth for the config. scripts/brigade-schema turns BrigadeConfig
+// into schemas/brigade-config.schema.json, and brigade-config checks every file and the whole
+// resolved config against that schema at run time (doctor, and `valid` and `problems` in
+// resolve --json). Core objects that other tools extend keep an open index signature.
 
 /** A station or work-item kind id: lowercase kebab-case, like `render-check`. */
 export type KebabId = string
@@ -22,6 +23,8 @@ export interface Kind {
   agent: AgentRef
   /** The agent for the heavy rung. */
   heavyAgent?: AgentRef
+  /** false switches the kind off, so a later source can drop a kind an earlier one added. */
+  enabled?: boolean
   /** Start this kind on the heavy rung. */
   heavy?: boolean
   /** Words in a packet that make an item of this kind heavy. */
@@ -80,19 +83,20 @@ export interface StationFields {
   corrections?: Array<{ name: string; command: string; bounds: unknown }>
   settings?: StationSetting[]
   /** Profile changes switched on by a setting's value, applied after the settings resolve. */
-  overrides?: Array<{ when: { setting: string; in: string[] }; set: Partial<StationFields> }>
+  overrides?: Array<{ when: { setting: string; in: string[] }; set: StationFields }>
 }
 
 /** The busser's settings: the cleanup role that sweeps finished dishes. */
 export interface BusserSettings {
   /** brigade-status suggests a sweep once finished dishes hold more scratch than this many MB. */
-  warnScratchMb?: number
+  warnScratchMb: number
   /** Keep a dish's scratch folders this many days after they last changed. A station may set it. */
-  keepScratchDays?: number
+  keepScratchDays: number
   /** null warns on how full the disk is; a number warns on .brigade/ against this budget. A station may set it. */
-  diskBudgetGb?: number | null
+  diskBudgetGb: number | null
   /** A finished dish's own lease is released once its last heartbeat is this many hours old. */
-  staleLeaseHours?: number
+  staleLeaseHours: number
+  [key: string]: unknown
 }
 
 /** Where fleet transitions go: a file path or a command, one JSON line per transition. */
@@ -100,17 +104,96 @@ export interface Events {
   sink?: string
 }
 
-/** What one config file or station file (config-<station>.json) may hold. */
-export interface BrigadeConfigFile extends StationFields {
+/** How much process a dish gets. */
+export type Tier = 'one-star' | 'two-star' | 'three-star'
+
+/** An entry in a list that later sources merge by id. */
+export interface IdEntry {
+  id: string
+  enabled?: boolean
+  [key: string]: unknown
+}
+
+export interface Policy {
+  scoutCap: number | null
+  planCheck: 'always' | 'triggers' | 'never' | null
+  retro: string | boolean | null
+  heavyShareWarn: number
+  [key: string]: unknown
+}
+
+export interface Review {
+  dimensions: IdEntry[]
+  redTeam: {
+    required: boolean
+    findingFormat: string
+    ruleNamespace: string
+    severities: Array<{ id: string; meaning?: string; [key: string]: unknown }>
+    lenses: Array<{ id: string; title?: string; lens?: string; enabled?: boolean; [key: string]: unknown }>
+    reviewerOrder: string[]
+    reviewers: Record<string, { name?: string; bin?: string; find?: string; verify?: string; [key: string]: unknown }>
+    [key: string]: unknown
+  }
+  /** Station review lenses, the station's quality bar and what reviewers may read of outputs. */
+  lenses?: Array<{ id: string; title: string; lens: string }>
+  bar?: unknown
+  outputsRead?: 'full' | 'metadata'
+  [key: string]: unknown
+}
+
+export interface PrTemplate {
+  sections: Array<{ id: string; title?: string; kind?: string; required?: boolean; requiredWhen?: string; hint?: string; [key: string]: unknown }>
+  validation: Array<{ id: string; run?: string; required?: boolean; paths?: string[]; [key: string]: unknown }>
+  uiPaths: string[]
+  size: { maxChangedLines: number; maxStackDepth: number; enforce: 'error' | 'warning'; exclude: string[]; [key: string]: unknown }
+  [key: string]: unknown
+}
+
+export interface Writing {
+  preset: string
+  rules: Record<string, string[]>
+  checks: Record<string, Record<string, unknown>>
+  [key: string]: unknown
+}
+
+/** The whole resolved config: every key the built-in defaults hold, plus the station fields. */
+export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   $schema?: string
   /** The active station. Ignored, and reported by doctor, in a station file. */
-  station?: string
-  busser?: BusserSettings
+  station: string
+  tier: Tier
+  mainBranch: string
+  /** The model the Planner session should be on; null takes the tier's planning row. */
+  plannerModel: string | null
+  /** @minimum 1 */
+  maxParallel: number
+  workingMemory: boolean
+  gate: string[]
+  policy: Policy
+  /** The agent type for each role; null means the role's built-in default. */
+  models: Record<string, string | null>
+  budgets: { enabled: boolean; softFraction: number; finalReserve: number; [key: string]: unknown }
+  circuitBreaker: { maxLadderExhausts: number; maxTotalFails: number; [key: string]: unknown }
+  graphite: { restack: boolean; platform: boolean; [key: string]: unknown }
+  kb: { enabled: boolean; cli: string | null; search_args: string[]; ingest_args: string[]; [key: string]: unknown }
+  /** Where dish worktrees go; null means <repo>/.brigade/worktrees. */
+  worktreeRoot: string | null
+  remotePr: boolean
+  contextSources: Array<{ id: string; type?: 'static-file' | 'mcp' | 'skill' | 'command'; enabled?: boolean; [key: string]: unknown }>
+  review: Review
+  prTemplate: PrTemplate
+  prompts: Record<string, { append?: string[]; [key: string]: unknown }>
+  writing: Writing
+  /** The busser: the cleanup role that sweeps finished dishes. */
+  busser: BusserSettings
   events?: Events
   /** Values for each station's own settings: stationSettings.<station>.<dotted name>. */
   stationSettings?: Record<string, Record<string, unknown>>
-  [key: string]: unknown
 }
+
+/** What one config file or station file (config-<station>.json) may hold: any part of it. */
+export type BrigadeConfigFile = DeepPartial<BrigadeConfig>
+type DeepPartial<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T
 
 /** A problem doctor found, with the source (like `team:media`) and file it came from. */
 export interface ConfigProblem {
@@ -121,7 +204,7 @@ export interface ConfigProblem {
 
 /** `brigade-config resolve --json` (and `station show [<id>]`). */
 export interface ResolveOutput {
-  config: BrigadeConfigFile & { station: string }
+  config: BrigadeConfig
   /** Which source set each dotted key, like `team:media` or `userConfig`. */
   provenance: Record<string, string>
   layers: Array<{ layer: string; file: string | null; present: boolean }>
