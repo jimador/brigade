@@ -15,9 +15,7 @@ const EVIDENCE = path.join(ROOT, 'scripts', 'brigade-evidence')
 
 // The one place that knows how a station is stored for these tests.
 function writeStation(repoDir, homeDir, id, profile) {
-  const dir = path.join(repoDir, '.brigade-stations', id)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ id, ...profile }, null, 2))
+  fs.writeFileSync(path.join(repoDir, `brigade.config-${id}.json`), JSON.stringify(profile, null, 2))
 }
 
 function fixture(id, profile) {
