@@ -151,6 +151,11 @@ Optional additions (schema stays 1; a plan without them validates as before):
   plan-level `kind: build|research` above. `brigade-validate` checks the shape only, not that the
   station defines the kind; `scripts/lib/plan.mjs` exposes it as `item.kind`, `undefined` when
   the item does not write one.
+- `station` on an item (optional, same shape as the plan's `station`): the station this one item
+  runs in, for a dish that mixes stations, such as a language specialist next to the code
+  station. An item without it runs in the plan's station. Unlike the plan key, `brigade-validate`
+  rejects an item station that no config location defines (`brigade-config stations` lists
+  them).
 - `cause` on an attempt — why it ended, when `result` is not `done`.
 - `reason` on an attempt — only when `trigger: escalation`: why the ladder moved up.
 - `trigger: answer-retry` — re-dispatch on the same rung after the Planner answered a
