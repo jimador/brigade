@@ -91,9 +91,9 @@ workflows as `overrides`. Before writing packets, read the station's guidance wi
 
 A plan item may name its own station, `station: java`, when one dish touches more than one kind
 of work (a Java service and a Python script, say). Resolve each distinct item station once with
-`brigade-config resolve --station <id> --json` and `station guidance <id>`; the item's packet,
-gate and evidence come from its own station, and the dish's station covers every item that
-names none. An item station never changes the dish's checkpoints, tier or handoff.
+`brigade-config resolve --station <id> --json` and `station guidance <id>`; the item's packet
+and evidence come from its own station, and its gate is its kind's gate, then its station's
+gate, then the dish gate. The dish's station covers every item that names none. An item station never changes the dish's checkpoints, tier or handoff.
 
 ## Precedence
 
@@ -134,9 +134,11 @@ field name, one per line.
 | `kinds.id` | The kind's name, as a plan item's `kind` names it. |
 | `kinds.agent` | The agent that cooks an item of this kind on its first attempt. |
 | `kinds.heavyAgent` | The agent for heavy items and rework of this kind. |
+| `kinds.enabled` | `false` hides a kind from the Planner, so a station can switch off a kind it inherits. |
+| `kinds.ladder` | This kind's own cook ladder, in place of the tier's. |
 | `kinds.heavy` | `true` starts every item of this kind on the heavy rung (a station floor). |
 | `kinds.triggers` | Short descriptions of what makes this kind hard; a match sets `heavy: true`. |
-| `kinds.gate` | Commands that prove an item of this kind done; never empty, and absent means the repo gate. |
+| `kinds.gate` | Commands that prove an item of this kind done; never empty. Absent means the item station's gate, then the dish gate. |
 | `kinds.evidence` | The evidence kinds an item of this kind must show. |
 | `kinds.verify` | How the kind is verified: a `runner` and an optional `probe`. |
 | `kinds.verify.runner` | The command that runs this kind's check. |
@@ -209,8 +211,8 @@ field name, one per line.
 | `overrides.when.in` | The values that switch it on. |
 | `overrides.set` | The profile fields merged in when it is on. |
 | `stationSettings` | The values you chose for a station's settings, under the station's id. |
-| `events` | Where execute reports item transitions; any layer may set it, not only a station. |
-| `events.sink` | A file path or a command that gets one JSON line per transition. |
+| `events` | Where execute reports item transitions; any layer except a committed team file may set it. |
+| `events.sink` | `{ "file": <path> }` or `{ "command": [argv] }`; gets one JSON line per transition and never blocks the dish. |
 
 A kind's agent that matches the reviewer roles (`inspector`, `reviewer`) may not run on a
 haiku-class model; `doctor` fails it.
@@ -257,11 +259,13 @@ came from, or the declared default. `doctor` fails an undeclared setting, a valu
 
 ## Kinds and routing
 
-A plan item's `kind` names one of its station's `kinds`. Execute looks the kind up in the
-resolved settings and dispatches the item to that kind's `agent`, or its `heavyAgent` when the
-item is heavy, with that kind's `gate`. A kind with no `gate` uses the repo gate, and a kind
-with `heavy: true` starts on the heavy rung. One dish can mix kinds. An item with no kind, or a
-station with no kinds, routes exactly as the code fleet does today (`EXECUTE.md`).
+`kinds` is a list keyed by `id`. A plan item's `kind` names one of its station's kinds, and a
+kind with `enabled: false` is not offered. Execute looks the kind up in the resolved settings and
+dispatches the item to that kind's `agent`, or its `heavyAgent` when the item is heavy, up the
+kind's own `ladder` when it has one and the tier's ladder otherwise. A kind with `heavy: true`
+starts on the heavy rung. The gate for an item is the first that is set: its kind's `gate`, then
+its station's gate, then the dish gate. One dish can mix kinds. An item with no kind, or a station
+with no kinds, routes exactly as the code fleet does today (`EXECUTE.md`).
 
 ## Packets
 
