@@ -1,0 +1,699 @@
+#!/usr/bin/env node
+// brigade-busser — clears the table after a dish. It looks at finished dishes and lists what
+// is safe to clean up: item worktrees and item branches the dish recorded that are already
+// merged and clean, the dish folder's scratch, and the dish's own leftover coordination lease.
+// Everything else is kept, with the reason.
+//
+// It is a dry run unless you pass --apply, and --apply only acts on rows the dry run listed,
+// checking each one again right before it acts. It never forces anything: worktrees go
+// through "git worktree remove" with no force, branches through "git branch -d", and every
+// file removal goes through one guarded helper (removePath below).
+//
+// Usage:
+//   brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record]
+//   brigade-busser scratch-size            bytes of scratch in finished dishes, for brigade-status
+//
+//   --dish <slug>  one dish under .brigade/dishes/
+//   --all          every dish under .brigade/dishes/ (prints a JSON array)
+//   --apply        remove the rows the dry run lists as removable
+//   --from <file>  with --apply: act only on the would_remove rows saved from an earlier dry run
+//   --record       also write reports/cleanup-<timestamp>.md in each dish folder
+//
+// Exit codes: 0 ok, 2 usage or I/O error.
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parsePlan } from './lib/plan.mjs'
+
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
+const SLUG = /^[a-z0-9][a-z0-9-]*$/
+
+// Folders inside a dish that are scratch by name. Everything else in the dish folder is
+// either the durable record (DURABLE) or something we don't recognise, which we keep.
+const SCRATCH = ['runs', 'frames', 'tmp', 'scratch']
+const DURABLE = new Set(['PLAN.md', 'plan.html', 'INTENT.md', 'ABANDONED', 'DESIGN.md', 'analyst.md',
+  'briefs', 'packets', 'reports', 'state', 'research'])
+
+function die(message) {
+  console.error('brigade-busser: ' + message)
+  process.exit(2)
+}
+
+function git(cwd, args, opts = {}) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts }).trim()
+}
+
+// Runs git and reports success instead of throwing. Used for yes/no questions like
+// "is this branch an ancestor of main?".
+function gitOk(cwd, args) {
+  try {
+    execFileSync('git', args, { cwd, stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function gitError(err) {
+  const text = String((err && (err.stderr || err.message)) || err).trim()
+  return text.split('\n')[0]
+}
+
+// The main checkout, even when we are run from inside a linked worktree. That is where
+// .brigade/ lives.
+function repoRoot() {
+  const start = process.env.BRIGADE_PROJECT_DIR || process.cwd()
+  let common
+  try {
+    common = git(start, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  } catch {
+    die('not inside a git repository')
+  }
+  return fs.realpathSync(path.dirname(common))
+}
+
+function configValue(root, key, fallback) {
+  try {
+    const out = execFileSync(process.execPath, [path.join(SELF_DIR, 'brigade-config'), 'get', key, '--json'], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, BRIGADE_PROJECT_DIR: root },
+    })
+    const v = JSON.parse(out).value
+    return v === undefined || v === null ? fallback : v
+  } catch {
+    return fallback
+  }
+}
+
+function realOrNull(p) {
+  try {
+    return fs.realpathSync(p)
+  } catch {
+    return null
+  }
+}
+
+function inside(child, parent) {
+  const rel = path.relative(parent, child)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+function isSymlink(p) {
+  try {
+    return fs.lstatSync(p).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+// Size on disk of a file or folder, without following symlinks.
+function sizeOf(p) {
+  let st
+  try {
+    st = fs.lstatSync(p)
+  } catch {
+    return 0
+  }
+  if (!st.isDirectory()) return st.size
+  let total = 0
+  for (const name of fs.readdirSync(p)) total += sizeOf(path.join(p, name))
+  return total
+}
+
+// Newest modification time anywhere under a path, without following symlinks.
+function newestMtime(p) {
+  let st
+  try {
+    st = fs.lstatSync(p)
+  } catch {
+    return 0
+  }
+  let newest = st.mtimeMs
+  if (st.isDirectory()) for (const name of fs.readdirSync(p)) newest = Math.max(newest, newestMtime(path.join(p, name)))
+  return newest
+}
+
+// The one place this script deletes files. It refuses anything that could be a disaster
+// ("." or "/", the home folder, the repo itself, one of the allowed roots itself), anything
+// outside the allowed roots once symlinks in the parent path are resolved, and any path
+// that is itself a symlink (we never chase a link to its target). Throws on refusal.
+export function removePath(target, allowedRoots, repo) {
+  if (typeof target !== 'string' || target === '' || target === '.' || target === '/') {
+    throw new Error('refused: ' + JSON.stringify(target) + ' is never removable')
+  }
+  const abs = path.resolve(target)
+  const home = path.resolve(os.homedir())
+  const forbidden = [path.parse(abs).root, home, path.resolve(repo), realOrNull(repo), realOrNull(home)]
+  if (forbidden.includes(abs)) throw new Error('refused: ' + abs + ' is never removable')
+  let st
+  try {
+    st = fs.lstatSync(abs)
+  } catch {
+    throw new Error('refused: ' + abs + ' does not exist')
+  }
+  if (st.isSymbolicLink()) throw new Error('refused: ' + abs + ' is a symlink')
+  const parent = realOrNull(path.dirname(abs))
+  const real = parent && path.join(parent, path.basename(abs))
+  const roots = allowedRoots.map(realOrNull).filter(Boolean)
+  if (!real || !roots.some((r) => inside(real, r))) throw new Error('refused: ' + abs + ' is outside the allowed roots')
+  fs.rmSync(real, { recursive: true })
+}
+
+// Frontmatter keys as plain strings, enough to read a report's branch or a plan's
+// delivery branch.
+function frontmatterValue(file, key) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  const lines = text.split('\n')
+  if (lines[0] !== '---') return null
+  const end = lines.indexOf('---', 1)
+  for (const line of lines.slice(1, end < 0 ? lines.length : end)) {
+    if (line.startsWith(key + ':')) {
+      const v = line.slice(key.length + 1).replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '')
+      return v === '' ? null : v
+    }
+  }
+  return null
+}
+
+function localBranches(root) {
+  const out = git(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])
+  return new Set(out ? out.split('\n') : [])
+}
+
+function worktrees(root) {
+  const out = git(root, ['worktree', 'list', '--porcelain'])
+  const list = []
+  let cur = null
+  for (const line of out.split('\n')) {
+    if (line.startsWith('worktree ')) {
+      cur = { path: line.slice('worktree '.length), branch: null }
+      list.push(cur)
+    } else if (cur && line.startsWith('branch refs/heads/')) {
+      cur.branch = line.slice('branch refs/heads/'.length)
+    }
+  }
+  return list
+}
+
+function defaultBranch(root, main) {
+  try {
+    return git(root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).replace(/^origin\//, '')
+  } catch {
+    return main
+  }
+}
+
+function contained(root, branch, targets) {
+  return targets.some((t) => t && gitOk(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + t]) &&
+    gitOk(root, ['merge-base', '--is-ancestor', 'refs/heads/' + branch, 'refs/heads/' + t]))
+}
+
+function isClean(wt) {
+  try {
+    return git(wt, ['status', '--porcelain']) === ''
+  } catch {
+    return false
+  }
+}
+
+// Builds the facts every dish shares: where things live and what is protected.
+function context() {
+  const root = repoRoot()
+  const main = configValue(root, 'mainBranch', 'main')
+  const wtSetting = configValue(root, 'worktreeRoot', null)
+  const wtRoot = wtSetting ? path.resolve(root, wtSetting) : path.join(root, '.brigade', 'worktrees')
+  const busser = configValue(root, 'busser', {}) || {}
+  return {
+    root,
+    main,
+    defaultBranch: defaultBranch(root, main),
+    wtRoot,
+    wtRootReal: realOrNull(wtRoot),
+    dishesRoot: path.join(root, '.brigade', 'dishes'),
+    keepScratchDays: Number.isFinite(busser.keepScratchDays) ? busser.keepScratchDays : 0,
+    staleLeaseHours: Number.isFinite(busser.staleLeaseHours) ? busser.staleLeaseHours : 24,
+    diskBudgetGb: Number.isFinite(busser.diskBudgetGb) && busser.diskBudgetGb > 0 ? busser.diskBudgetGb : null,
+    branches: localBranches(root),
+    worktrees: worktrees(root),
+  }
+}
+
+// A dish is finished once it has an acceptance verdict or an ABANDONED marker. Older dishes
+// that predate the acceptance verdict count when every plan item is done and the delivery
+// branch is merged into main.
+function dishState(ctx, slug) {
+  const dir = path.join(ctx.dishesRoot, slug)
+  const planFile = path.join(dir, 'PLAN.md')
+  let plan = { frontmatter: {}, items: [] }
+  try {
+    plan = parsePlan(fs.readFileSync(planFile, 'utf8'))
+  } catch { /* no plan */ }
+  const delivery = plan.frontmatter.delivery_branch || frontmatterValue(planFile, 'delivery_branch')
+  let finished = null
+  if (fs.existsSync(path.join(dir, 'reports', 'acceptance-verdict.md'))) finished = 'acceptance-verdict'
+  else if (fs.existsSync(path.join(dir, 'ABANDONED'))) finished = 'abandoned'
+  else if (plan.items.length > 0 && plan.items.every((i) => i.status === 'done') && delivery &&
+    ctx.branches.has(delivery) && contained(ctx.root, delivery, [ctx.main])) finished = 'all-items-done-and-merged'
+  return { dir, delivery, finished }
+}
+
+// The item branches this dish wrote down in its cook reports.
+function recordedBranches(dir) {
+  const out = new Set()
+  const reports = path.join(dir, 'reports')
+  let names = []
+  try {
+    names = fs.readdirSync(reports)
+  } catch {
+    return out
+  }
+  for (const name of names) {
+    if (!name.endsWith('.md')) continue
+    const file = path.join(reports, name)
+    if (frontmatterValue(file, 'doc') !== 'report') continue
+    const b = frontmatterValue(file, 'branch')
+    if (b) out.add(b)
+  }
+  return out
+}
+
+function emptyReport(slug, mode) {
+  return { dish: slug, mode, finished: false, removed: [], kept: [], refused: [], bytes_freed: 0, would_remove: [], extra: {} }
+}
+
+// Works out every row for one dish: what would be removed, what is kept and why.
+function survey(ctx, slug) {
+  const report = emptyReport(slug, 'dry-run')
+  const state = dishState(ctx, slug)
+  if (isSymlink(state.dir)) {
+    report.refused.push({ path: state.dir, reason: 'symlink' })
+    return { report, state }
+  }
+  if (!fs.existsSync(state.dir)) die('no dish folder for ' + slug)
+  if (!state.finished) return { report, state }
+  report.finished = true
+  report.extra.finished_because = state.finished
+
+  const recorded = recordedBranches(state.dir)
+  const protectedNames = new Set([ctx.main, ctx.defaultBranch, state.delivery].filter(Boolean))
+  const targets = [ctx.main, state.delivery]
+  const deliverySlug = state.delivery ? state.delivery.split('/').pop() : null
+
+  // Worktrees and branches.
+  const ownWorktrees = new Map() // branch -> worktree path inside the worktree root
+  const foreignCheckout = new Set() // branches checked out somewhere we don't own
+  for (const wt of ctx.worktrees) {
+    if (!wt.branch) continue
+    const real = realOrNull(wt.path)
+    if (recorded.has(wt.branch) && ctx.wtRootReal && real && inside(real, ctx.wtRootReal) && !protectedNames.has(wt.branch)) {
+      ownWorktrees.set(wt.branch, wt.path)
+    } else {
+      foreignCheckout.add(wt.branch)
+    }
+  }
+
+  for (const branch of [...recorded].sort()) {
+    if (!ctx.branches.has(branch)) continue
+    const ref = 'refs/heads/' + branch
+    if (protectedNames.has(branch) || foreignCheckout.has(branch)) {
+      report.kept.push({ path: ref, reason: 'protected' })
+      continue
+    }
+    if (!contained(ctx.root, branch, targets)) {
+      report.kept.push({ path: ref, reason: 'not-contained' })
+      if (ownWorktrees.has(branch)) report.kept.push({ path: ownWorktrees.get(branch), reason: 'not-contained' })
+      continue
+    }
+    const wt = ownWorktrees.get(branch)
+    if (wt) {
+      if (isSymlink(wt)) {
+        report.refused.push({ path: wt, reason: 'symlink' })
+        report.kept.push({ path: ref, reason: 'checked-out' })
+        continue
+      }
+      if (!isClean(wt)) {
+        report.refused.push({ path: wt, reason: 'dirty' })
+        report.kept.push({ path: ref, reason: 'checked-out' })
+        continue
+      }
+      report.would_remove.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
+    }
+    report.would_remove.push({ kind: 'branch', path: ref, branch, bytes: 0 })
+  }
+
+  // Branches and worktrees that look like this dish's but that it never recorded.
+  const looksLikeDish = (name) => name.split('/').some((seg) => seg === slug || (deliverySlug && seg === deliverySlug))
+  for (const branch of [...ctx.branches].sort()) {
+    if (recorded.has(branch) || protectedNames.has(branch) || !looksLikeDish(branch)) continue
+    report.kept.push({ path: 'refs/heads/' + branch, reason: 'not-created-by-dish' })
+  }
+  for (const wt of ctx.worktrees) {
+    const base = path.basename(wt.path)
+    const ours = base.startsWith(slug + '--') || (deliverySlug && base.startsWith(deliverySlug + '--'))
+    if (ours && !(wt.branch && recorded.has(wt.branch))) report.kept.push({ path: wt.path, reason: 'not-created-by-dish' })
+  }
+
+  // The dish folder: scratch goes, the durable record stays, anything else is kept.
+  const now = Date.now()
+  for (const name of fs.readdirSync(state.dir).sort()) {
+    const p = path.join(state.dir, name)
+    if (DURABLE.has(name)) continue
+    if (!SCRATCH.includes(name)) {
+      report.kept.push({ path: p, reason: 'unknown' })
+      continue
+    }
+    if (isSymlink(p)) {
+      report.refused.push({ path: p, reason: 'symlink' })
+      continue
+    }
+    if (ctx.keepScratchDays > 0 && now - newestMtime(p) < ctx.keepScratchDays * 86400000) {
+      report.kept.push({ path: p, reason: 'retention' })
+      continue
+    }
+    if (name === 'runs') {
+      surveyRuns(report, p)
+      continue
+    }
+    report.would_remove.push({ kind: 'scratch', path: p, bytes: sizeOf(p) })
+  }
+
+  // The dish's own coordination lease, if one was left behind.
+  surveyLease(ctx, slug, report)
+  return { report, state }
+}
+
+// A run folder is scratch unless its run lists artifacts it produced. There is no artifact
+// store to prove those outputs were kept somewhere else, so such a run stays.
+function surveyRuns(report, runsDir) {
+  let keptAny = false
+  for (const name of fs.readdirSync(runsDir).sort()) {
+    const p = path.join(runsDir, name)
+    if (isSymlink(p)) {
+      report.refused.push({ path: p, reason: 'symlink' })
+      keptAny = true
+      continue
+    }
+    if (listsArtifacts(p)) {
+      report.kept.push({ path: p, reason: 'not-stored' })
+      keptAny = true
+      continue
+    }
+    report.would_remove.push({ kind: 'scratch', path: p, bytes: sizeOf(p) })
+  }
+  if (!keptAny && fs.readdirSync(runsDir).length === 0) report.would_remove.push({ kind: 'scratch', path: runsDir, bytes: sizeOf(runsDir) })
+}
+
+function listsArtifacts(dir) {
+  let st
+  try {
+    st = fs.lstatSync(dir)
+  } catch {
+    return false
+  }
+  if (!st.isDirectory()) return false
+  for (const name of ['report.md', 'run.json', 'manifest.json']) {
+    const file = path.join(dir, name)
+    if (isSymlink(file)) return true
+    let text = ''
+    try {
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    if (/^artifacts:\s*\S/m.test(text) || /^artifacts:\s*$\n\s+-/m.test(text) || /"artifacts"\s*:\s*\[\s*[^\]\s]/.test(text)) return true
+  }
+  return false
+}
+
+// A finished dish's own lease file is stale once its last heartbeat is older than
+// busser.staleLeaseHours. We only ever look at the lease named for this dish, so another
+// dish's lease is never touched.
+function surveyLease(ctx, slug, report) {
+  const lease = path.join(ctx.root, '.brigade', 'coordination', slug + '.lease')
+  if (!fs.existsSync(lease) && !isSymlink(lease)) return
+  if (isSymlink(lease)) {
+    report.refused.push({ path: lease, reason: 'symlink' })
+    return
+  }
+  let meta = null
+  try {
+    const st = fs.statSync(lease)
+    meta = JSON.parse(fs.readFileSync(st.isDirectory() ? path.join(lease, 'owner.json') : lease, 'utf8'))
+  } catch { /* unreadable */ }
+  const beat = meta && Date.parse(meta.heartbeat_at || meta.acquired_at || '')
+  if (!Number.isFinite(beat)) {
+    report.kept.push({ path: lease, reason: 'lease-unreadable' })
+    return
+  }
+  if (Date.now() - beat < ctx.staleLeaseHours * 3600000) {
+    report.kept.push({ path: lease, reason: 'lease-recent' })
+    return
+  }
+  report.would_remove.push({ kind: 'lease', path: lease, owner: meta.owner || null, bytes: 0 })
+}
+
+// Disk budget: with busser.diskBudgetGb set, the share of it that .brigade/ uses; without
+// it, the share of the disk that is in use, read from df -k.
+function budget(ctx) {
+  const extra = {}
+  if (ctx.diskBudgetGb) {
+    let used = sizeOf(path.join(ctx.root, '.brigade'))
+    if (ctx.wtRootReal && !inside(ctx.wtRootReal, path.join(ctx.root, '.brigade'))) used += sizeOf(ctx.wtRootReal)
+    extra.budget_basis = 'busser.diskBudgetGb'
+    extra.budget_used_pct = Math.round((used / (ctx.diskBudgetGb * 1024 ** 3)) * 1000) / 10
+  } else {
+    try {
+      const lines = execFileSync('df', ['-k', ctx.root], { encoding: 'utf8' }).trim().split('\n')
+      const cols = lines[lines.length - 1].trim().split(/\s+/)
+      const used = Number(cols[2])
+      const avail = Number(cols[3])
+      if (Number.isFinite(used) && Number.isFinite(avail) && used + avail > 0) {
+        extra.budget_basis = 'disk'
+        extra.budget_used_pct = Math.round((used / (used + avail)) * 1000) / 10
+      }
+    } catch { /* no df: leave the budget out */ }
+  }
+  if (typeof extra.budget_used_pct === 'number') extra.budget_warning = extra.budget_used_pct >= 90
+  return extra
+}
+
+// Re-checks one row right before acting on it. Returns null when the row is still safe to
+// remove, or the reason it is not.
+function recheck(ctx, slug, row, state) {
+  const allowed = [ctx.wtRoot, state.dir]
+  if (row.kind === 'branch') {
+    const recorded = recordedBranches(state.dir)
+    if (!recorded.has(row.branch)) return 'not-created-by-dish'
+    if (!localBranches(ctx.root).has(row.branch)) return 'gone'
+    if ([ctx.main, ctx.defaultBranch, state.delivery].includes(row.branch)) return 'protected'
+    if (worktrees(ctx.root).some((w) => w.branch === row.branch)) return 'checked-out'
+    if (!contained(ctx.root, row.branch, [ctx.main, state.delivery])) return 'not-contained'
+    return null
+  }
+  if (isSymlink(row.path)) return 'symlink'
+  if (!fs.existsSync(row.path)) return 'gone'
+  if (row.kind === 'worktree') {
+    const real = realOrNull(row.path)
+    if (!ctx.wtRootReal || !real || !inside(real, ctx.wtRootReal)) return 'outside-roots'
+    if (!recordedBranches(state.dir).has(row.branch)) return 'not-created-by-dish'
+    const wt = worktrees(ctx.root).find((w) => realOrNull(w.path) === real)
+    if (!wt || wt.branch !== row.branch) return 'changed'
+    if (!isClean(row.path)) return 'dirty'
+    if (!contained(ctx.root, row.branch, [ctx.main, state.delivery])) return 'not-contained'
+    return null
+  }
+  if (row.kind === 'scratch') {
+    const real = realOrNull(row.path)
+    const dishReal = realOrNull(state.dir)
+    if (!real || !dishReal || !inside(real, dishReal)) return 'outside-roots'
+    const rel = path.relative(dishReal, real).split(path.sep)
+    if (!SCRATCH.includes(rel[0])) return 'not-scratch'
+    if (rel[0] === 'runs' && rel.length === 2 && listsArtifacts(row.path)) return 'not-stored'
+    return null
+  }
+  if (row.kind === 'lease') {
+    if (row.path !== path.join(ctx.root, '.brigade', 'coordination', slug + '.lease')) return 'not-this-dish'
+    const probe = emptyReport(slug, 'dry-run')
+    surveyLease(ctx, slug, probe)
+    const still = probe.would_remove.find((r) => r.kind === 'lease')
+    if (!still) return (probe.kept[0] && probe.kept[0].reason) || 'changed'
+    if (row.owner && still.owner !== row.owner) return 'changed-hands'
+    return null
+  }
+  return 'unknown-kind'
+  // eslint-disable-next-line no-unreachable
+  void allowed
+}
+
+function act(ctx, slug, row, state) {
+  if (row.kind === 'worktree') {
+    git(ctx.root, ['worktree', 'remove', row.path])
+  } else if (row.kind === 'branch') {
+    git(ctx.root, ['branch', '-d', row.branch])
+  } else if (row.kind === 'scratch') {
+    removePath(row.path, [state.dir], ctx.root)
+  } else if (row.kind === 'lease') {
+    // brigade-coord moves the lease aside to an archive file rather than deleting it, so a
+    // freed lease can still be read afterwards.
+    execFileSync(process.execPath, [path.join(SELF_DIR, 'brigade-coord'), 'break', slug, '--force'], {
+      cwd: ctx.root, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  }
+}
+
+function apply(ctx, slug, fromRows) {
+  const { report, state } = survey(ctx, slug)
+  report.mode = 'apply'
+  const rows = fromRows || report.would_remove
+  report.would_remove = []
+  if (!report.finished) return report
+  // Worktrees go before their branches; a branch can't be deleted while it is checked out.
+  const order = { worktree: 0, scratch: 1, lease: 2, branch: 3 }
+  for (const row of [...rows].sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9))) {
+    const why = recheck(ctx, slug, row, state)
+    if (why) {
+      const bucket = why === 'dirty' || why === 'symlink' || why === 'outside-roots' ? report.refused : report.kept
+      bucket.push({ path: row.path, reason: why === 'not-contained' ? why : 'changed-since-dry-run: ' + why })
+      continue
+    }
+    const bytes = row.kind === 'branch' || row.kind === 'lease' ? 0 : sizeOf(row.path)
+    try {
+      act(ctx, slug, row, state)
+      report.removed.push({ kind: row.kind, path: row.path, bytes })
+      report.bytes_freed += bytes
+    } catch (err) {
+      report.kept.push({ path: row.path, reason: 'remove-failed: ' + gitError(err) })
+    }
+  }
+  return report
+}
+
+function yamlValue(v) {
+  return JSON.stringify(v)
+}
+
+// The cleanup report: the same JSON, written as frontmatter so brigade-validate can check it.
+function record(ctx, report) {
+  const dir = path.join(ctx.dishesRoot, report.dish, 'reports')
+  if (isSymlink(path.join(ctx.dishesRoot, report.dish)) || isSymlink(dir)) die('refusing to write through a symlink')
+  fs.mkdirSync(dir, { recursive: true })
+  const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
+  const stamp = created.replace(/[-:]/g, '')
+  const file = path.join(dir, 'cleanup-' + stamp + '.md')
+  const lines = [
+    '---',
+    'doc: cleanup_report',
+    'schema: 1',
+    'dish: ' + report.dish,
+    'role: busser',
+    'model: script',
+    'created: ' + created,
+    'mode: ' + report.mode,
+    'finished: ' + report.finished,
+    'removed: ' + yamlValue(report.removed),
+    'kept: ' + yamlValue(report.kept),
+    'refused: ' + yamlValue(report.refused),
+    'would_remove: ' + yamlValue(report.would_remove),
+    'bytes_freed: ' + report.bytes_freed,
+    'extra: ' + yamlValue(report.extra),
+    '---',
+    '',
+    '## Summary',
+    '',
+    report.mode + ': ' + report.removed.length + ' removed, ' + report.would_remove.length + ' removable, ' +
+      report.kept.length + ' kept, ' + report.refused.length + ' refused, ' + report.bytes_freed + ' bytes freed.',
+    '',
+  ]
+  fs.writeFileSync(file, lines.join('\n'), { flag: 'wx' })
+  report.recorded = path.relative(ctx.root, file)
+}
+
+function allDishes(ctx) {
+  let names = []
+  try {
+    names = fs.readdirSync(ctx.dishesRoot)
+  } catch {
+    return []
+  }
+  return names.filter((n) => SLUG.test(n)).sort()
+}
+
+// Bytes of scratch sitting in finished dishes. brigade-status uses this for its hint.
+function scratchSize(ctx) {
+  let total = 0
+  for (const slug of allDishes(ctx)) {
+    const state = dishState(ctx, slug)
+    if (!state.finished || isSymlink(state.dir)) continue
+    for (const name of SCRATCH) {
+      const p = path.join(state.dir, name)
+      if (!isSymlink(p)) total += sizeOf(p)
+    }
+  }
+  return total
+}
+
+function main(argv) {
+  if (argv[0] === 'scratch-size') {
+    const ctx = context()
+    const warnMb = Number(configValue(ctx.root, 'busser.warnScratchMb', 500))
+    process.stdout.write(JSON.stringify({ bytes: scratchSize(ctx), warnScratchMb: warnMb }) + '\n')
+    return
+  }
+  let dish = null
+  let all = false
+  let doApply = false
+  let doRecord = false
+  let from = null
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--dish') dish = argv[++i]
+    else if (a.startsWith('--dish=')) dish = a.slice('--dish='.length)
+    else if (a === '--all') all = true
+    else if (a === '--apply') doApply = true
+    else if (a === '--record') doRecord = true
+    else if (a === '--from') from = argv[++i]
+    else if (a === '--json') { /* output is always JSON */ } else die('unknown argument: ' + a)
+  }
+  if (all === (dish !== null)) die('pass exactly one of --dish <slug> or --all')
+  if (dish !== null && (typeof dish !== 'string' || !SLUG.test(dish))) die('--dish must match ' + SLUG + ' (got ' + JSON.stringify(dish) + ')')
+  if (from && !doApply) die('--from only goes with --apply')
+
+  let fromRows = null
+  if (from) {
+    let saved
+    try {
+      saved = JSON.parse(fs.readFileSync(from, 'utf8'))
+    } catch (err) {
+      die('cannot read ' + from + ': ' + err.message)
+    }
+    fromRows = new Map()
+    for (const r of Array.isArray(saved) ? saved : [saved]) {
+      if (r && typeof r.dish === 'string' && Array.isArray(r.would_remove)) fromRows.set(r.dish, r.would_remove)
+    }
+  }
+
+  const ctx = context()
+  const slugs = all ? allDishes(ctx) : [dish]
+  const extra = budget(ctx)
+  const reports = []
+  for (const slug of slugs) {
+    let report
+    if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null)
+    else report = survey(ctx, slug).report
+    Object.assign(report.extra, extra)
+    if (doRecord && fs.existsSync(path.join(ctx.dishesRoot, slug))) record(ctx, report)
+    reports.push(report)
+  }
+  process.stdout.write(JSON.stringify(all ? reports : reports[0], null, 2) + '\n')
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2))
+}

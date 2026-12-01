@@ -113,6 +113,7 @@ const DEFAULTS = {
     cookHeavy: null,
     inspector: null,
     analyst: null,
+    busser: null,
     design: null,
     steward: null,
     designer: null,
@@ -122,6 +123,14 @@ const DEFAULTS = {
     enabled: true,
     softFraction: 0.75, // 0 < x < 1: warn at ceil(maxTurns * x)
     finalReserve: 3, // integer >= 1: final warning at maxTurns - finalReserve
+  },
+  // The busser, which cleans up after finished dishes (scripts/brigade-busser). A station
+  // profile can set any of these too; it is read only through this resolved config.
+  busser: {
+    warnScratchMb: 500, // brigade-status suggests a sweep once finished dishes hold more scratch than this
+    keepScratchDays: 0, // keep a dish's scratch folders this many days after they last changed
+    diskBudgetGb: null, // null = warn on how full the disk is; a number = warn on .brigade/ against this budget
+    staleLeaseHours: 24, // a finished dish's own lease is freed once its last heartbeat is this old
   },
   circuitBreaker: {
     maxLadderExhausts: 2,
@@ -706,6 +715,20 @@ function validate() {
       if (typeof budgets.enabled !== 'boolean') problems.push({ layer: 'merged', file: null, problem: 'budgets.enabled must be a boolean (true or false)' })
       if (typeof budgets.softFraction !== 'number' || !(budgets.softFraction > 0 && budgets.softFraction < 1)) problems.push({ layer: 'merged', file: null, problem: 'budgets.softFraction must be a number above 0 and below 1' })
       if (!Number.isInteger(budgets.finalReserve) || budgets.finalReserve < 1) problems.push({ layer: 'merged', file: null, problem: 'budgets.finalReserve must be an integer of at least 1' })
+    }
+  }
+  // Busser settings: sizes, days and hours are plain non-negative numbers.
+  const busser = config.busser
+  if (busser != null) {
+    if (!isPlainObject(busser)) {
+      problems.push({ layer: 'merged', file: null, problem: 'busser must be an object with warnScratchMb, keepScratchDays, diskBudgetGb and staleLeaseHours' })
+    } else {
+      for (const key of ['warnScratchMb', 'keepScratchDays', 'staleLeaseHours']) {
+        if (typeof busser[key] !== 'number' || !(busser[key] >= 0)) problems.push({ layer: 'merged', file: null, problem: `busser.${key} must be a number of at least 0` })
+      }
+      if (busser.diskBudgetGb !== null && (typeof busser.diskBudgetGb !== 'number' || !(busser.diskBudgetGb > 0))) {
+        problems.push({ layer: 'merged', file: null, problem: 'busser.diskBudgetGb must be null or a number above 0' })
+      }
     }
   }
   // Every verdict comes from a fresh sonnet-or-stronger session, so a haiku-class model is refused
