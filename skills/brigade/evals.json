@@ -268,6 +268,59 @@
     ]
   },
   {
+    "name": "plan-declares-station-and-item-kinds",
+    "surface": "skills/brigade/SCHEMAS.md",
+    "prompt": "You are the Planner. Write only the YAML frontmatter (between --- lines) of PLAN.md for ticket ACME-12. The dish runs in the media station, not the code station. It has two items with no dependencies between them: `trim-intro`, which is a work item of the media station's `render` kind and touches clips/intro.yaml, and `fix-cli-flag`, an ordinary build item that touches src/cli.ts. Use the plan schema exactly; keep every other field minimal.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "^station:\\s*[\"']?media[\"']?\\s*$",
+        "flags": "m"
+      },
+      {
+        "type": "regex",
+        "value": "kind:\\s*[\"']?render[\"']?"
+      },
+      {
+        "type": "semantic",
+        "value": "judging only the YAML frontmatter block it writes (not any prose notes around it): station: media appears once at the top level, the trim-intro item carries kind: render, and the fix-cli-flag item has no kind or any other non-build kind (no kind: research, no media kind)"
+      }
+    ]
+  },
+  {
+    "name": "plan-station-shape-is-checked",
+    "surface": "skills/brigade/SCHEMAS.md",
+    "prompt": "A teammate's PLAN.md frontmatter starts with `doc: plan`, `ticket: ACME-7`, `station: Media Station`, and one item `{ slug: cut-teaser, status: todo, kind: Render Job, depends_on: [], files: [clips/teaser.yaml] }`. Will brigade-validate accept it? If not, name each offending key and say exactly what a valid value looks like. Answer in at most eight lines.",
+    "max_tokens": 2048,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "says the plan is rejected because of the `station` key, and gives the allowed shape as lowercase kebab-case (for example `media` or the regex ^[a-z][a-z0-9]*(-[a-z0-9]+)*$)"
+      },
+      {
+        "type": "semantic",
+        "value": "also flags the item `kind` value `Render Job` on cut-teaser as invalid because it is not lowercase kebab-case, offering a valid form such as `render` or `render-job`"
+      }
+    ]
+  },
+  {
+    "name": "plan-item-runs-in-its-own-station",
+    "surface": "skills/brigade/SCHEMAS.md",
+    "prompt": "You are the Planner. Write only the YAML frontmatter of PLAN.md for ticket ACME-31. The dish runs in the code station. It has two items: `add-endpoint`, an ordinary item touching src/api.ts, and `port-parser`, which must be cooked by the java language station (a station the team's config defines) and touches parser/Parser.java. Use the plan schema exactly; keep every other field minimal.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "slug:\\s*[\"']?port-parser[\"']?[^}\\n]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^}\\n]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
+      },
+      {
+        "type": "semantic",
+        "value": "the java station is set on the port-parser item only, not as the plan's top-level station; add-endpoint carries no station of its own (it runs in the plan's station, code, which may be left implicit or written once at top level as code)"
+      }
+    ]
+  },
+  {
     "name": "pr-sweep-rules-every-comment",
     "surface": "skills/brigade/HANDOFF.md",
     "max_tokens": 4096,

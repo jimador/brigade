@@ -65,7 +65,7 @@ Exit codes: 0 normally, including when the repo has no `.brigade/` (it prints no
 
 ## brigade-config
 
-Resolves the layered configuration: built-in defaults, then `.brigade/config.md` (only `tier`, `verification_gate` and `main_branch` from its `## Repo` section), then `~/.brigade/config.json`, then `brigade.config.json`, then `.brigade/config.local.json`. Later layers win key by key. Prompt and agent overrides stack instead: every layer's text is appended in order. See [Configuration](configuration.md) and [Overrides](overrides.md).
+Resolves the layered configuration: the built-in defaults (`config/config.json` in the plugin), then `.brigade/config.md` (only `tier`, `verification_gate`, `main_branch` and `station` from its `## Repo` section), then `~/.brigade/config.json`, then the plugin menu's station (`BRIGADE_USER_STATION`, shown as `userConfig`), then `brigade.config.json`, then `.brigade/config.local.json`. Later layers win key by key. A station is a profile of the same config: each location can hold a station file beside its base file (`config-<id>.json` in the plugin and `~/.brigade`, `brigade.config-<id>.json` at the repo root, `.brigade/config.local-<id>.json`), which merges right after that location's base file. A `.md` file with the same name is guidance for the planner, not config. The station is picked by `--station`, then `BRIGADE_STATION`, then the `station` key in the base files, then `code`. Prompt and agent overrides stack instead: every layer's text is appended in order. See [Configuration](configuration.md) and [Overrides](overrides.md).
 
 ```text
 brigade-config resolve [--json]
@@ -75,14 +75,26 @@ brigade-config prompts [--json]
 brigade-config prompt <name>
 brigade-config doctor [--json]
 brigade-config writing [--json] [--preset <name>]
+brigade-config profile-fields
+brigade-config stations [--json]
+brigade-config station show [<id>]
+brigade-config station guidance [<id>]
 ```
 
-- `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given.
+Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick.
+
+- `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given. `--origins` adds the file behind each source. `--json` prints `config`, `provenance`, `layers`, `origins` (source name to file), `station` (id, how it was picked, its files and guidance files), `valid` and `problems`; that shape is kept stable (see `types/config.d.ts`).
 - `get <dotted.key>`: one value and the layer that set it.
 - `layers`: which layer files exist, in precedence order.
 - `prompts`: the override stacks, by name.
 - `prompt <name>`: the resolved override text for one name.
 - `doctor`: validates every layer and explains what is wrong. Advisory notes never fail it.
+- `doctor` also checks the resolved station profile as one whole, after every layer has merged: each field's shape, unknown fields, a kind with no `id` or `agent`, an empty `gate`, an `apply` with no `dryRun`, a resource kind other than `mutex`, `capacity` or `budget`, a reviewer kind on a haiku-class model, settings whose names nest inside each other, setting values the station does not declare or allow, and overrides that name an unknown setting or would leave the profile broken. So a layer that adds half a kind fails here instead of at dispatch.
+- `get stationSettings.<id>.<name>`: the value chosen for one of a station's own settings and the layer that chose it, or the station's declared default (`from: "station default"` with `--json`).
+- `profile-fields`: every field a station profile accepts, as dotted names, one per line.
+- `stations`: every station any location defines, read from file names, so it never resolves each station in full. `--json` gives each station's id, whether it is active, its files with their source (`defaults:code`, `team:java`), whether a guidance file exists, and the kind ids its files define or change.
+- `station show [<id>]`: `resolve --json` for one station. `station guidance [<id>]`: its guidance files, least specific first, each under a marker naming the source.
+- `doctor` names the source and file behind each station problem, rejects a station no location defines (the id must match the file name exactly, case included), and rejects a station file that sets `station` itself.
 - `writing`: the writing rules and checks for each artifact type. `--preset <name>` (or `--preset=<name>`) picks a preset; the shipped ones are `none` and `ste-80`.
 
 Exit codes: 0 ok. 1 when `doctor` finds problems, `get` can't find the key, or `writing` gets an unknown preset. 2 for a usage or I/O error.
@@ -180,12 +192,13 @@ Exit codes:
 Classifies what a verification command proves, so a green exit never reads as more than it is. Each command gets a kind (`lint`, `typecheck`, `build`, `format`, `check`, `test`) and a scope: `full`, or `targeted` when it names files or uses a narrowing flag such as `--filter`, `--workspace` or `-k`. It inspects the command text only and runs nothing.
 
 ```text
-brigade-evidence classify [--json] <command>...
-brigade-evidence cover [--json] --claim <kind>[,<kind>...] -- <command>...
+brigade-evidence classify [--json] [--station <id>] <command>...
+brigade-evidence cover [--json] [--station <id>] --claim <kind>[,<kind>...] -- <command>...
 ```
 
 - `classify`: kind, scope, targets and narrowing flags for each command.
 - `cover`: whether each claimed kind has at least one full-scope command. With no `--claim`, it checks every kind the commands cover.
+- `--station <id>`: also classifies by the kinds that station declares as `evidence.kinds` (for example `metric` or `render-check`), read from `brigade-config resolve --station <id> --json`. Each kind has an `id` and a list of `patterns`; a pattern is a case-insensitive regular expression matched against the whole command, so a plain phrase like `job status` works as a substring. Station kinds are tried before the shipped ones. Without the flag, or for a station with no evidence kinds, classification is unchanged.
 
 Exit codes: 0 clean, 1 a claimed kind is missing or only covered by a targeted run, or bad usage.
 
@@ -250,12 +263,13 @@ Runs the pipeline's mechanical checks over a whole plan before anything is dispa
 Premise and Verify commands run in a temporary detached worktree of the base, reset before each packet and removed afterwards, with a 60 second limit each.
 
 ```text
-brigade-rehearse <PLAN.md> [--base <ref>] [--json] [--no-exec]
+brigade-rehearse <PLAN.md> [--base <ref>] [--station <id>] [--json] [--no-exec]
 ```
 
 - `--base`: the ref to rehearse against. Defaults to the plan's `delivery_branch`; when that is unset or doesn't exist yet, it falls back to the main line and prints one `base:` line saying so.
 - `--json`: one JSON object per finding, one per line.
 - `--no-exec`: skips running premise and Verify commands and prints `premises: skipped`.
+- `--station <id>`: reads the station's work-item kinds (`kinds` in `brigade-config resolve --station <id> --json`) and checks that every open item whose `kind` names one of them has a Verify that can run. A shell Verify block is dry-run as for any item and prints `OK <item>`. Without one, the kind's `verify.probe` is run (exit 0 is OK), or else `<verify.runner> --help`; the result is `OK <item>` or `UNRUNNABLE <item>: <reason>`. With no shell block and no `verify.runner`, a kind with `rubric` prints `RUBRIC <item>` (a reviewer judges it, exit unaffected) and any other kind is `UNRUNNABLE`. With `--no-exec` the probe is not run, only the declared runner is checked. Items with no kind, and plans rehearsed without `--station`, behave as before, prose-only Verify included.
 
 Run it from inside the repository the plan describes.
 
