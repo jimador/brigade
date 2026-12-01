@@ -139,29 +139,78 @@ field name, one per line.
 | `kinds.gate` | Commands that prove an item of this kind done; never empty, and absent means the repo gate. |
 | `kinds.evidence` | The evidence kinds an item of this kind must show. |
 | `kinds.verify` | How the kind is verified: a `runner` and an optional `probe`. |
+| `kinds.verify.runner` | The command that runs this kind's check. |
+| `kinds.verify.probe` | A cheap command that proves the runner can start, tried before dispatch. |
 | `kinds.rubric` | Path to the rubric a reviewer scores this kind against. |
 | `kinds.prompt` | Path to extra instructions added to this kind's agent prompt. |
 | `kinds.metrics` | Measured checks: `name`, `command`, `threshold` and optional `required`. |
+| `kinds.metrics.name` | The metric's name in reports. |
+| `kinds.metrics.command` | The command that measures it. |
+| `kinds.metrics.threshold` | The value the measurement must meet. |
+| `kinds.metrics.required` | `true` makes a missed threshold fail the item. |
 | `kinds.forbid` | Shortcuts a cook of this kind must never take, one per entry. |
 | `kinds.compare` | `none` or `champion`: whether new work is judged against the current best. |
+| `kinds.compare.mode` | `champion` to judge new work against the current best. |
+| `kinds.compare.agent` | The agent that judges a comparison. |
+| `kinds.compare.command` | A local command that judges a comparison instead of an agent. |
+| `kinds.compare.requireLabels` | Labels every judged output must carry. |
+| `kinds.compare.fallback` | What judges when the first judge cannot run. |
+| `kinds.compare.fallback.agent` | The fallback judging agent. |
+| `kinds.compare.fallback.command` | The fallback judging command. |
 | `evidence` | Extra evidence kinds the station recognises. |
 | `evidence.kinds` | Each extra kind: an `id` and the command `patterns` that count as it. |
+| `evidence.kinds.id` | The evidence kind's name. |
+| `evidence.kinds.patterns` | Regular expressions over a command that mark it as this kind. |
 | `packet` | The station's packet shape. |
 | `packet.template` | Path to the station's packet template; it replaces the template's `(code)` sections. |
 | `packet.rules` | Path to the station's own packet rules. |
 | `packet.rulePrefix` | The letter the station's own rules are numbered under, beside P and D. |
 | `packet.sizeBar` | The station's size bar: `files` and `lines`, in place of the code limits. |
+| `packet.sizeBar.files` | The most files one packet may touch. |
+| `packet.sizeBar.lines` | About how many changed lines one packet should stay under. |
 | `handoff` | What the human gets at handoff. |
 | `handoff.review` | The things the human reviews at handoff, one line each. |
 | `handoff.apply` | The one apply step the human runs after handoff: `dryRun`, `command` and `effects`. |
+| `handoff.apply.dryRun` | The command that shows what apply would change; its output rides the handoff. |
+| `handoff.apply.command` | The command the human runs to apply; the fleet never runs it. |
+| `handoff.apply.effects` | `none`, `reversible` or `physical`: what applying changes in the world. |
 | `resources` | Shared things that need a lease: `name`, `kind` (`mutex`, `capacity` or `budget`), `limit`, `unit`. |
+| `resources.name` | The resource's name, used to merge and to lease. |
+| `resources.kind` | `mutex`, `capacity` or `budget`. |
+| `resources.limit` | How many holders, or how much budget, at once. |
+| `resources.unit` | The unit a budget counts in. |
 | `storage` | Where outputs outside git go and how long they stay: `classes`, `budgetGb`, `minFreeGb`, `patterns`. |
+| `storage.classes` | Retention classes for stored outputs. |
+| `storage.budgetGb` | The disk the store may use, in GB. |
+| `storage.minFreeGb` | Free disk to keep, in GB. |
+| `storage.patterns` | Paths that go to the store instead of git. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
+| `review.lenses` | Extra review lenses for this station. |
+| `review.lenses.id` | The lens id. |
+| `review.lenses.title` | The lens title in reports. |
+| `review.lenses.lens` | What the reviewer hunts for through this lens. |
+| `review.bar` | The quality bar reviewers score against. |
+| `review.outputsRead` | `full` or `metadata`: how much of an output a reviewer may read. |
 | `knowledge` | Where the station's lessons go: a `tag` added to its heuristics. |
+| `knowledge.tag` | The tag added to this station's heuristics. |
 | `corrections` | Fixes a runner may apply without asking: `name`, `command` and `bounds`. |
+| `corrections.name` | The correction's name. |
+| `corrections.command` | The command that applies it. |
+| `corrections.bounds` | The limits it may not go past. |
 | `settings` | Settings this station declares, each with a `name`, a `default` and a `description`. |
+| `settings.name` | A dotted setting name, mapped to nested JSON under `stationSettings`. |
+| `settings.type` | `enum` or `string`. |
+| `settings.values` | The allowed values for an `enum` setting. |
+| `settings.default` | The value used when nobody picks one. |
+| `settings.description` | One line on what the setting does. |
 | `overrides` | Profile changes a setting switches on: `when` a setting has a value, `set` these fields. |
+| `overrides.when` | The condition: a setting and the values that switch the override on. |
+| `overrides.when.setting` | The setting the condition reads. |
+| `overrides.when.in` | The values that switch it on. |
+| `overrides.set` | The profile fields merged in when it is on. |
 | `stationSettings` | The values you chose for a station's settings, under the station's id. |
+| `events` | Where execute reports item transitions; any layer may set it, not only a station. |
+| `events.sink` | A file path or a command that gets one JSON line per transition. |
 
 A kind's agent that matches the reviewer roles (`inspector`, `reviewer`) may not run on a
 haiku-class model; `doctor` fails it.
