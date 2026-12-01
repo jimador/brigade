@@ -65,7 +65,7 @@ Exit codes: 0 normally, including when the repo has no `.brigade/` (it prints no
 
 ## brigade-config
 
-Resolves the layered configuration: built-in defaults, then `.brigade/config.md` (only `tier`, `verification_gate` and `main_branch` from its `## Repo` section), then `~/.brigade/config.json`, then `brigade.config.json`, then `.brigade/config.local.json`. Later layers win key by key. Prompt and agent overrides stack instead: every layer's text is appended in order. See [Configuration](configuration.md) and [Overrides](overrides.md).
+Resolves the layered configuration: the built-in defaults (`config/config.json` in the plugin), then `.brigade/config.md` (only `tier`, `verification_gate`, `main_branch` and `station` from its `## Repo` section), then `~/.brigade/config.json`, then the plugin menu's station (`BRIGADE_USER_STATION`, shown as `userConfig`), then `brigade.config.json`, then `.brigade/config.local.json`. Later layers win key by key. A station is a profile of the same config: each location can hold a station file beside its base file (`config-<id>.json` in the plugin and `~/.brigade`, `brigade.config-<id>.json` at the repo root, `.brigade/config.local-<id>.json`), which merges right after that location's base file. A `.md` file with the same name is guidance for the planner, not config. The station is picked by `--station`, then `BRIGADE_STATION`, then the `station` key in the base files, then `code`. Prompt and agent overrides stack instead: every layer's text is appended in order. See [Configuration](configuration.md) and [Overrides](overrides.md).
 
 ```text
 brigade-config resolve [--json]
@@ -76,11 +76,14 @@ brigade-config prompt <name>
 brigade-config doctor [--json]
 brigade-config writing [--json] [--preset <name>]
 brigade-config profile-fields
+brigade-config stations [--json]
+brigade-config station show [<id>]
+brigade-config station guidance [<id>]
 ```
 
 Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick.
 
-- `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given.
+- `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given. `--origins` adds the file behind each source. `--json` prints `config`, `provenance`, `layers`, `origins` (source name to file), `station` (id, how it was picked, its files and guidance files), `valid` and `problems`; that shape is kept stable (see `types/config.d.ts`).
 - `get <dotted.key>`: one value and the layer that set it.
 - `layers`: which layer files exist, in precedence order.
 - `prompts`: the override stacks, by name.
@@ -89,6 +92,9 @@ Every command also takes `--station <id>` (or `--station=<id>`) to resolve a sta
 - `doctor` also checks the resolved station profile as one whole, after every layer has merged: each field's shape, unknown fields, a kind with no `id` or `agent`, an empty `gate`, an `apply` with no `dryRun`, a resource kind other than `mutex`, `capacity` or `budget`, a reviewer kind on a haiku-class model, settings whose names nest inside each other, setting values the station does not declare or allow, and overrides that name an unknown setting or would leave the profile broken. So a layer that adds half a kind fails here instead of at dispatch.
 - `get stationSettings.<id>.<name>`: the value chosen for one of a station's own settings and the layer that chose it, or the station's declared default (`from: "station default"` with `--json`).
 - `profile-fields`: every field a station profile accepts, as dotted names, one per line.
+- `stations`: every station any location defines, read from file names, so it never resolves each station in full. `--json` gives each station's id, whether it is active, its files with their source (`defaults:code`, `team:java`), whether a guidance file exists, and the kind ids its files define or change.
+- `station show [<id>]`: `resolve --json` for one station. `station guidance [<id>]`: its guidance files, least specific first, each under a marker naming the source.
+- `doctor` names the source and file behind each station problem, rejects a station no location defines (the id must match the file name exactly, case included), and rejects a station file that sets `station` itself.
 - `writing`: the writing rules and checks for each artifact type. `--preset <name>` (or `--preset=<name>`) picks a preset; the shipped ones are `none` and `ste-80`.
 
 Exit codes: 0 ok. 1 when `doctor` finds problems, `get` can't find the key, or `writing` gets an unknown preset. 2 for a usage or I/O error.

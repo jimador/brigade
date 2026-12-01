@@ -73,6 +73,15 @@ only versioned headings, so it is never applied before then.
   `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
   `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
   `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+- what (station profile files): station profiles are not folders any more. Each config location
+  holds a base file and station files beside it: `config/config.json` and `config-<id>.json` in
+  the plugin (the built-in defaults moved there, and `config-code.json` is empty), `~/.brigade/config-<id>.json`,
+  `brigade.config-<id>.json` at the repo root, and `.brigade/config.local-<id>.json`, each with an
+  optional `.md` guidance file. The plugin menu's station (`BRIGADE_USER_STATION`) ranks after the
+  global file and before team. `brigade-config stations`, `station show`, `station guidance` and
+  `resolve --origins` are new, and `resolve --json` adds `origins`, `station`, `valid` and
+  `problems`. A plan item may name its own `station`, which must be defined somewhere, and any
+  layer may set `events.sink`.
 - what (plans and station checks): a plan may name its station with a top-level `station:` and
   each item may name a work-item `kind:`, both lowercase kebab-case and both optional, so
   existing plans validate unchanged. `brigade-config doctor` checks the resolved station profile
