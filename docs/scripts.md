@@ -431,6 +431,7 @@ Clears a finished dish's leftovers: merged item worktrees and branches, scratch 
 
 ```text
 brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record] [--json]
+brigade-busser [--dish <slug>] --manifest <paths.json> [--apply [--from <dry-run.json>]] [--json]
 brigade-busser scratch-size
 ```
 
@@ -439,6 +440,7 @@ brigade-busser scratch-size
 - `--apply`: act on the rows the dry run lists as removable. Each row is re-checked right before acting, and a row whose state changed is kept.
 - `--from <dry-run.json>`: with `--apply`, act only on the `would_remove` rows saved from an earlier dry run.
 - `--record`: write `.brigade/dishes/<slug>/reports/cleanup-<timestamp>.md` (doc `cleanup_report`), which `brigade-validate` checks.
+- `--manifest <paths.json>`: also consider paths an outside tool lists, as a JSON array of `{ "path": "out/frames", "reason": "render frames" }` entries (reason optional). The same contract applies: a dry run lists them first and `--apply` acts only on listed rows. A path may go only when it is inside the repo, ignored by git and untracked. It is refused when it is a symlink (`symlink`), outside the repo (`outside-roots`), tracked (`tracked`), untracked but not ignored (`not-ignored`), a worktree or inside one (`inside-worktree`), or `.git`, coordination files or a dish's durable record (`off-limits`). Alone, the report's `dish` is null and `--record` is refused.
 - `--json`: print the stable envelope above instead of the bare report or array. `--from` reads either form.
 - `scratch-size`: print `{"bytes":N,"warnScratchMb":500}`; `brigade-status` uses it for its hint.
 
@@ -446,7 +448,7 @@ Only finished dishes are swept: one with `reports/acceptance-verdict.md`, an `AB
 
 **Removes:** item worktrees and branches the dish recorded in its cook reports' `branch` field, only when `git merge-base --is-ancestor` proves them merged into main or the delivery branch and the worktree is clean; scratch folders `runs/`, `frames/`, `tmp/`, `scratch/` (a run folder that lists artifacts it produced is kept as not-stored); the finished dish's own lease once its last heartbeat is older than `busser.staleLeaseHours`, released through `brigade-coord release` with the owner token the lease file names. Another dish's lease is never touched.
 
-**Keeps:** `protected` (main, the delivery branch, the default branch, any branch checked out in a worktree it does not own); `not-created-by-dish` (a merged branch the dish never recorded); `not-contained` (squash-merged or unmerged); `unknown` (anything unrecognised in the dish folder); `retention` (scratch younger than `keepScratchDays`). **Refuses:** `dirty` (a dirty worktree) and `symlink` (never followed). The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`.
+**Keeps:** `protected` (main, the delivery branch, the default branch); `not-created-by-dish` (a merged branch the dish never recorded); `not-contained` (squash-merged or unmerged); `unknown` (anything unrecognised in the dish folder); `retention` (scratch younger than `keepScratchDays`). **Refuses:** `dirty` (a dirty worktree), `symlink` (never followed) and `checked-out`: a recorded branch checked out in any worktree the dish does not own, including a worktree created after the dish finished, is refused along with that worktree, at the dry run and again at apply, so live work is never removed. The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`.
 
 **Never forces:** worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
 

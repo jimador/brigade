@@ -315,7 +315,7 @@ model: script
 created: 2026-07-04T03:10:00Z
 mode: dry-run                     # dry-run|apply
 finished: true                    # false = the dish is not finished, so nothing is listed
-removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease", "path": "...", "bytes": 0}]
+removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest", "path": "...", "bytes": 0}]
 kept: [{"path": "refs/heads/main", "reason": "protected"}]
 refused: [{"path": "/path/to/repo/.brigade/worktrees/x--y", "reason": "dirty"}]
 would_remove: []                  # dry run: the rows --apply may act on
@@ -323,12 +323,14 @@ bytes_freed: 0                    # always 0 for a dry run
 extra: {"finished_because": "acceptance-verdict", "budget_used_pct": 41.2, "budget_warning": false}
 ---
 
-Kept reasons: `protected` (main, the delivery or default branch, or a branch checked out in a
-worktree the dish does not own), `not-created-by-dish`, `not-contained` (not an ancestor of main
+Kept reasons: `protected` (main, the delivery or default branch), `not-created-by-dish`, `not-contained` (not an ancestor of main
 or the delivery branch, which includes squash merges), `checked-out`, `unknown` (a dish file the
 busser does not recognise), `not-stored` (a run folder that lists artifacts), `retention`,
-`lease-recent`, `lease-unreadable`, `changed-since-dry-run: <why>` and `remove-failed: <git>`.
-Refused reasons: `dirty`, `symlink`, `outside-roots`.
+`lease-recent`, `lease-unreadable`, `gone`, `bad-entry`, `changed-since-dry-run: <why>` and
+`remove-failed: <git>`. Refused reasons: `dirty`, `symlink`, `outside-roots`, `checked-out` (a
+recorded branch checked out in a worktree the dish does not own, or a worktree created after the
+dish finished), and for `--manifest` rows `tracked`, `not-ignored`, `inside-worktree` and
+`off-limits`. A manifest-only run writes no report; its `dish` is null.
 
 `extra` is an open object; unknown keys are accepted. Keys the busser writes:
 `finished_because` (`acceptance-verdict`, `abandoned` or `all-items-done-and-merged`),

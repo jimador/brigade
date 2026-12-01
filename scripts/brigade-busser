@@ -18,6 +18,11 @@
 //   --apply        remove the rows the dry run lists as removable
 //   --from <file>  with --apply: act only on the would_remove rows saved from an earlier dry run
 //   --record       also write reports/cleanup-<timestamp>.md in each dish folder
+//   --manifest <f> also consider the paths an outside tool lists in <f>, a JSON array of
+//                  { "path": "...", "reason": "..." } (reason optional). Each path must be inside the
+//                  repo, ignored by git and untracked, and not a symlink, a worktree, inside a
+//                  worktree, .git, coordination files or a dish's durable record. Works with
+//                  --dish, or alone (the report's dish is then null). Same dry run, same --apply.
 //   --json         print the stable envelope instead: { schema: 1, tool: "brigade-busser",
 //                  mode, dishes: [<one report per dish>] }, the same for --dish and --all
 //
@@ -274,11 +279,39 @@ function dishState(ctx, slug) {
   } catch { /* no plan */ }
   const delivery = plan.frontmatter.delivery_branch || frontmatterValue(planFile, 'delivery_branch')
   let finished = null
-  if (fs.existsSync(path.join(dir, 'reports', 'acceptance-verdict.md'))) finished = 'acceptance-verdict'
-  else if (fs.existsSync(path.join(dir, 'ABANDONED'))) finished = 'abandoned'
+  let marker = planFile
+  if (fs.existsSync(path.join(dir, 'reports', 'acceptance-verdict.md'))) {
+    finished = 'acceptance-verdict'
+    marker = path.join(dir, 'reports', 'acceptance-verdict.md')
+  } else if (fs.existsSync(path.join(dir, 'ABANDONED'))) {
+    finished = 'abandoned'
+    marker = path.join(dir, 'ABANDONED')
+  }
   else if (plan.items.length > 0 && plan.items.every((i) => i.status === 'done') && delivery &&
     isContained(null, delivery, { root: ctx.root, targets: [ctx.main] }).contained) finished = 'all-items-done-and-merged'
-  return { dir, delivery, finished }
+  // When the dish finished: the marker file's time, or the plan's for an older dish. A worktree
+  // created after this is someone's live work, never the dish's leftovers.
+  let finishedAt = Infinity
+  try {
+    finishedAt = fs.statSync(marker).mtimeMs
+  } catch { /* no marker: nothing counts as created after it */ }
+  return { dir, delivery, finished, finishedAt }
+}
+
+// When git created a linked worktree: the birth time of the commondir file git writes into the
+// worktree's admin folder at creation and never rewrites. Infinity when it can't be read, so an
+// unreadable worktree is treated as live work.
+function worktreeCreatedAt(wtPath) {
+  try {
+    const dotGit = fs.readFileSync(path.join(wtPath, '.git'), 'utf8')
+    const m = /^gitdir:\s*(.+)$/m.exec(dotGit)
+    if (!m) return Infinity
+    const admin = path.resolve(wtPath, m[1].trim())
+    const st = fs.statSync(path.join(admin, 'commondir'))
+    return st.birthtimeMs > 0 ? st.birthtimeMs : st.ctimeMs
+  } catch {
+    return Infinity
+  }
 }
 
 // The item branches this dish wrote down in its cook reports.
@@ -324,23 +357,32 @@ function survey(ctx, slug) {
   const deliverySlug = state.delivery ? state.delivery.split('/').pop() : null
 
   // Worktrees and branches.
+  // A worktree is the dish's own only when it sits under the worktree root, has a branch the
+  // dish recorded checked out, and git created it before the dish finished. Any other worktree
+  // holding a recorded branch is live work: the branch and that worktree are refused.
   const ownWorktrees = new Map() // branch -> worktree path inside the worktree root
-  const foreignCheckout = new Set() // branches checked out somewhere we don't own
+  const liveCheckout = new Map() // branch -> a worktree we don't own that has it checked out
   for (const wt of ctx.worktrees) {
     if (!wt.branch) continue
     const real = realOrNull(wt.path)
-    if (recorded.has(wt.branch) && ctx.wtRootReal && real && inside(real, ctx.wtRootReal) && !protectedNames.has(wt.branch)) {
-      ownWorktrees.set(wt.branch, wt.path)
-    } else {
-      foreignCheckout.add(wt.branch)
-    }
+    const own = recorded.has(wt.branch) && ctx.wtRootReal && real && inside(real, ctx.wtRootReal) &&
+      !protectedNames.has(wt.branch) && worktreeCreatedAt(wt.path) <= state.finishedAt
+    if (own) ownWorktrees.set(wt.branch, wt.path)
+    else liveCheckout.set(wt.branch, wt.path)
   }
 
   for (const branch of [...recorded].sort()) {
     if (!ctx.branches.has(branch)) continue
     const ref = 'refs/heads/' + branch
-    if (protectedNames.has(branch) || foreignCheckout.has(branch)) {
+    if (protectedNames.has(branch)) {
       report.kept.push({ path: ref, reason: 'protected' })
+      continue
+    }
+    if (liveCheckout.has(branch)) {
+      report.refused.push({ path: ref, reason: 'checked-out' })
+      if (ctx.wtRootReal && inside(realOrNull(liveCheckout.get(branch)) || '', ctx.wtRootReal)) {
+        report.refused.push({ path: liveCheckout.get(branch), reason: 'checked-out' })
+      }
       continue
     }
     const wt = ownWorktrees.get(branch) || null
@@ -516,6 +558,7 @@ function recheck(ctx, slug, row, state) {
     if (!recordedBranches(state.dir).has(row.branch)) return 'not-created-by-dish'
     const wt = worktrees(ctx.root).find((w) => realOrNull(w.path) === real)
     if (!wt || wt.branch !== row.branch) return 'changed'
+    if (worktreeCreatedAt(row.path) > state.finishedAt) return 'checked-out'
     const check = isContained(row.path, row.branch, { root: ctx.root, targets: [ctx.main, state.delivery] })
     return check.contained ? null : check.reason
   }
@@ -527,6 +570,11 @@ function recheck(ctx, slug, row, state) {
     if (!SCRATCH.includes(rel[0])) return 'not-scratch'
     if (rel[0] === 'runs' && rel.length === 2 && listsArtifacts(row.path)) return 'not-stored'
     return null
+  }
+  if (row.kind === 'manifest') {
+    const listed = (state.manifest || []).some((e) => typeof e.path === 'string' && path.resolve(ctx.root, e.path) === path.resolve(row.path))
+    if (!listed) return 'not-in-manifest'
+    return classifyManifestPath(ctx, row.path).why
   }
   if (row.kind === 'lease') {
     if (row.path !== path.join(ctx.root, '.brigade', 'coordination', slug + '.lease')) return 'not-this-dish'
@@ -542,6 +590,58 @@ function recheck(ctx, slug, row, state) {
   void allowed
 }
 
+// Reads an outside tool's manifest: a JSON array of { path, reason? } entries (a bare string is
+// taken as a path). Anything else is a usage error.
+function readManifest(file) {
+  let data
+  try {
+    data = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (err) {
+    die('cannot read manifest ' + file + ': ' + err.message)
+  }
+  if (!Array.isArray(data)) die('a manifest is a JSON array of { "path": "...", "reason": "..." } entries')
+  return data.map((e) => (typeof e === 'string' ? { path: e } : e && typeof e === 'object' ? { path: e.path, reason: typeof e.reason === 'string' ? e.reason : null } : { path: null }))
+}
+
+// Decides whether one manifest path may be removed. Returns { path, why }, where why is null
+// when it may go, or the reason it stays.
+function classifyManifestPath(ctx, raw) {
+  if (typeof raw !== 'string' || raw === '') return { path: String(raw), why: 'bad-entry' }
+  const abs = path.resolve(ctx.root, raw)
+  if (isSymlink(abs)) return { path: abs, why: 'symlink' }
+  if (!fs.existsSync(abs)) return { path: abs, why: 'gone' }
+  const parent = realOrNull(path.dirname(abs))
+  const real = parent && path.join(parent, path.basename(abs))
+  if (!real || !inside(real, ctx.root)) return { path: abs, why: 'outside-roots' }
+  const segs = path.relative(ctx.root, real).split(path.sep)
+  if (segs[0] === '.git' || (segs[0] === '.brigade' && segs[1] === 'coordination')) return { path: real, why: 'off-limits' }
+  if (segs[0] === '.brigade' && segs[1] === 'dishes' && (segs.length <= 3 || DURABLE.has(segs[3]))) return { path: real, why: 'off-limits' }
+  for (const wt of worktrees(ctx.root)) {
+    const wr = realOrNull(wt.path)
+    if (!wr || wr === ctx.root) continue
+    if (real === wr || inside(real, wr) || inside(wr, real)) return { path: real, why: 'inside-worktree' }
+  }
+  const rel = path.relative(ctx.root, real)
+  let tracked = ''
+  try {
+    tracked = git(ctx.root, ['ls-files', '--', rel])
+  } catch {
+    return { path: real, why: 'tracked' }
+  }
+  if (tracked !== '') return { path: real, why: 'tracked' }
+  if (!gitOk(ctx.root, ['check-ignore', '-q', '--', rel])) return { path: real, why: 'not-ignored' }
+  return { path: real, why: null }
+}
+
+function surveyManifest(ctx, entries, report) {
+  for (const entry of entries) {
+    const { path: p, why } = classifyManifestPath(ctx, entry.path)
+    if (why === null) report.would_remove.push({ kind: 'manifest', path: p, reason: entry.reason || null, bytes: sizeOf(p) })
+    else if (why === 'gone' || why === 'bad-entry') report.kept.push({ path: p, reason: why })
+    else report.refused.push({ path: p, reason: why })
+  }
+}
+
 function act(ctx, slug, row, state) {
   if (row.kind === 'worktree') {
     git(ctx.root, ['worktree', 'remove', row.path])
@@ -549,6 +649,8 @@ function act(ctx, slug, row, state) {
     git(ctx.root, ['branch', '-d', row.branch])
   } else if (row.kind === 'scratch') {
     removePath(row.path, [state.dir], ctx.root)
+  } else if (row.kind === 'manifest') {
+    removePath(row.path, [ctx.root], ctx.root)
   } else if (row.kind === 'lease') {
     // Released as its owner, with the owner token the lease file itself names, so
     // brigade-coord's own checks still apply and nothing is forced.
@@ -558,18 +660,38 @@ function act(ctx, slug, row, state) {
   }
 }
 
-function apply(ctx, slug, fromRows) {
-  const { report, state } = survey(ctx, slug)
+// The survey for one run: the dish's rows when a dish is named, plus the manifest's rows when
+// one is given. With no dish, the report's dish is null and only manifest rows appear.
+function surveyAll(ctx, slug, manifest) {
+  let report
+  let state
+  if (slug === null) {
+    report = emptyReport(null, 'dry-run')
+    report.finished = null
+    state = { dir: null, delivery: null, finished: null, finishedAt: Infinity }
+  } else {
+    ({ report, state } = survey(ctx, slug))
+  }
+  if (manifest) {
+    surveyManifest(ctx, manifest, report)
+    state.manifest = manifest
+  }
+  return { report, state }
+}
+
+function apply(ctx, slug, fromRows, manifest) {
+  const { report, state } = surveyAll(ctx, slug, manifest)
   report.mode = 'apply'
-  const rows = fromRows || report.would_remove
+  let rows = fromRows || report.would_remove
   report.would_remove = []
-  if (!report.finished) return report
+  // An unfinished dish gives up nothing of its own; manifest rows don't depend on the dish.
+  if (slug !== null && !report.finished) rows = rows.filter((r) => r && r.kind === 'manifest')
   // Worktrees go before their branches; a branch can't be deleted while it is checked out.
-  const order = { worktree: 0, scratch: 1, lease: 2, branch: 3 }
+  const order = { worktree: 0, scratch: 1, manifest: 1, lease: 2, branch: 3 }
   for (const row of [...rows].sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9))) {
     const why = recheck(ctx, slug, row, state)
     if (why) {
-      const bucket = why === 'dirty' || why === 'symlink' || why === 'outside-roots' ? report.refused : report.kept
+      const bucket = ['dirty', 'symlink', 'outside-roots', 'checked-out', 'tracked', 'not-ignored', 'inside-worktree', 'off-limits'].includes(why) ? report.refused : report.kept
       bucket.push({ path: row.path, reason: why === 'not-contained' ? why : 'changed-since-dry-run: ' + why })
       continue
     }
@@ -662,6 +784,7 @@ function main(argv) {
   let doRecord = false
   let from = null
   let envelope = false
+  let manifestFile = null
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--dish') dish = argv[++i]
@@ -671,9 +794,13 @@ function main(argv) {
     else if (a === '--record') doRecord = true
     else if (a === '--from') from = argv[++i]
     else if (a === '--json') envelope = true
+    else if (a === '--manifest') manifestFile = argv[++i]
     else die('unknown argument: ' + a)
   }
-  if (all === (dish !== null)) die('pass exactly one of --dish <slug> or --all')
+  if (all && dish !== null) die('pass only one of --dish <slug> or --all')
+  if (!all && dish === null && !manifestFile) die('pass --dish <slug>, --all or --manifest <file>')
+  if (all && manifestFile) die('--manifest goes with --dish <slug> or alone, not with --all')
+  if (manifestFile === undefined) die('--manifest needs a file')
   if (dish !== null && (typeof dish !== 'string' || !SLUG.test(dish))) die('--dish must match ' + SLUG + ' (got ' + JSON.stringify(dish) + ')')
   if (from && !doApply) die('--from only goes with --apply')
 
@@ -688,20 +815,22 @@ function main(argv) {
     fromRows = new Map()
     const list = Array.isArray(saved) ? saved : Array.isArray(saved && saved.dishes) ? saved.dishes : [saved]
     for (const r of list) {
-      if (r && typeof r.dish === 'string' && Array.isArray(r.would_remove)) fromRows.set(r.dish, r.would_remove)
+      if (r && (typeof r.dish === 'string' || r.dish === null) && Array.isArray(r.would_remove)) fromRows.set(r.dish, r.would_remove)
     }
   }
 
+  const manifest = manifestFile ? readManifest(manifestFile) : null
+  if (doRecord && dish === null && !all) die('--record needs --dish <slug>; a manifest-only run has no dish folder to record in')
   const ctx = context()
   const slugs = all ? allDishes(ctx) : [dish]
   const extra = budget(ctx)
   const reports = []
   for (const slug of slugs) {
     let report
-    if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null)
-    else report = survey(ctx, slug).report
+    if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null, manifest)
+    else report = surveyAll(ctx, slug, manifest).report
     Object.assign(report.extra, extra)
-    if (doRecord && fs.existsSync(path.join(ctx.dishesRoot, slug))) record(ctx, report)
+    if (doRecord && slug !== null && fs.existsSync(path.join(ctx.dishesRoot, slug))) record(ctx, report)
     reports.push(report)
   }
   const out = envelope

@@ -64,7 +64,18 @@ function makeDish(fx, slug, { finished = 'verdict', items = [], delivery = 'feat
   fs.writeFileSync(path.join(dir, 'PLAN.md'), lines.join('\n'))
   if (finished === 'verdict') fs.writeFileSync(path.join(dir, 'reports', 'acceptance-verdict.md'), 'accepted\n')
   if (finished === 'abandoned') fs.writeFileSync(path.join(dir, 'ABANDONED'), '2026-07-04 superseded\n')
+  // The fixtures build worktrees after this, but a real dish finishes after its items were
+  // cooked, so the finish markers are dated an hour ahead.
+  finishAt(fx, slug, Date.now() + 3600000)
   return dir
+}
+
+function finishAt(fx, slug, ms) {
+  const dir = dishDir(fx, slug)
+  for (const f of ['PLAN.md', 'ABANDONED', path.join('reports', 'acceptance-verdict.md')]) {
+    const p = path.join(dir, f)
+    if (fs.existsSync(p)) fs.utimesSync(p, ms / 1000, ms / 1000)
+  }
 }
 
 function recordBranch(fx, slug, item, branch) {
@@ -149,11 +160,102 @@ test('protected, unrecorded, squash-merged and dirty rows are kept or refused', 
   assert.equal(r.code, 0, r.err)
   assert.equal(reasonOf(r.json.kept, 'refs/heads/main'), 'protected')
   assert.equal(reasonOf(r.json.kept, 'refs/heads/feat/acme'), 'protected')
-  assert.equal(reasonOf(r.json.kept, 'refs/heads/wip/acme/out'), 'protected')
+  assert.equal(reasonOf(r.json.refused, 'refs/heads/wip/acme/out'), 'checked-out')
   assert.equal(reasonOf(r.json.kept, 'refs/heads/wip/acme/stray'), 'not-created-by-dish')
   assert.equal(reasonOf(r.json.kept, 'refs/heads/wip/acme/squashed'), 'not-contained')
   assert.equal(reasonOf(r.json.refused, 'acme--dirty'), 'dirty')
   assert.deepEqual(r.json.would_remove, [])
+})
+
+test('a recorded branch checked out in a worktree made after the dish finished is refused', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme')
+  const late = makeItem(fx, 'acme', 'late')
+  // The dish finished before this worktree existed, so the worktree is someone's live work.
+  finishAt(fx, 'acme', Date.now() - 3600000)
+  const before = snapshot(fx)
+  const r = run(fx, ['--dish', 'acme'])
+  assert.equal(reasonOf(r.json.refused, 'refs/heads/' + late.branch), 'checked-out')
+  assert.equal(reasonOf(r.json.refused, 'acme--late'), 'checked-out')
+  assert.deepEqual(r.json.would_remove, [])
+  const a = run(fx, ['--dish', 'acme', '--apply'])
+  assert.deepEqual(a.json.removed, [])
+  assert.equal(snapshot(fx), before)
+})
+
+test('a branch checked out in a new worktree after the dry run is refused at apply', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme')
+  const item = makeItem(fx, 'acme', 'a')
+  git(fx.repo, 'worktree', 'remove', item.wt)
+  const dry = run(fx, ['--dish', 'acme'])
+  assert.ok(dry.json.would_remove.some((w) => w.kind === 'branch' && w.branch === item.branch))
+  const saved = path.join(fx.base, 'dry.json')
+  fs.writeFileSync(saved, dry.out)
+  const live = path.join(fx.base, 'live')
+  git(fx.repo, 'worktree', 'add', '-q', live, item.branch)
+  const a = run(fx, ['--dish', 'acme', '--apply', '--from', saved])
+  assert.equal(a.code, 0, a.err)
+  assert.deepEqual(a.json.removed, [])
+  assert.ok(a.json.refused.some((x) => x.path === 'refs/heads/' + item.branch && /checked-out/.test(x.reason)))
+  assert.ok(git(fx.repo, 'branch', '--list', item.branch))
+  assert.ok(fs.existsSync(live))
+})
+
+test('a manifest from an outside tool: dry run first, only ignored untracked paths inside the repo go', () => {
+  const fx = makeRepo()
+  fs.appendFileSync(path.join(fx.repo, '.git', 'info', 'exclude'), 'out/\n')
+  fs.mkdirSync(path.join(fx.repo, 'out', 'frames'), { recursive: true })
+  fs.writeFileSync(path.join(fx.repo, 'out', 'frames', 'f1.png'), Buffer.alloc(1024))
+  fs.writeFileSync(path.join(fx.repo, 'notes.txt'), 'untracked, not ignored\n')
+  const outside = path.join(fx.base, 'outside')
+  fs.mkdirSync(outside)
+  fs.symlinkSync(outside, path.join(fx.repo, 'out', 'link'))
+  const wt = makeItem(fx, 'acme', 'a', 'merge', { record: false })
+  makeDish(fx, 'acme')
+  const manifest = path.join(fx.base, 'manifest.json')
+  fs.writeFileSync(manifest, JSON.stringify([
+    { path: 'out/frames', reason: 'render frames' },
+    { path: 'README.md' },
+    { path: 'notes.txt' },
+    { path: outside },
+    { path: 'out/link' },
+    { path: path.relative(fx.repo, wt.wt) },
+    { path: '.git' },
+    { path: '.brigade/dishes/acme/PLAN.md' },
+    { path: '../outside' },
+  ]))
+  const before = snapshot(fx)
+  const dry = run(fx, ['--manifest', manifest])
+  assert.equal(dry.code, 0, dry.err)
+  assert.equal(dry.json.dish, null)
+  assert.equal(snapshot(fx), before)
+  assert.ok(fs.existsSync(path.join(fx.repo, 'out', 'frames', 'f1.png')))
+  assert.deepEqual(dry.json.would_remove.map((w) => path.relative(fx.repo, w.path)), ['out/frames'])
+  assert.equal(dry.json.would_remove[0].reason, 'render frames')
+  const why = (suffix) => reasonOf(dry.json.refused, suffix)
+  assert.equal(why('README.md'), 'tracked')
+  assert.equal(why('notes.txt'), 'not-ignored')
+  assert.equal(why('outside'), 'outside-roots')
+  assert.equal(why('out/link'), 'symlink')
+  assert.equal(why('acme--a'), 'inside-worktree')
+  assert.equal(why('.git'), 'off-limits')
+  assert.equal(why('PLAN.md'), 'off-limits')
+  assert.notEqual(run(fx, ['--manifest', manifest, '--record']).code, 0, 'a manifest-only run has no dish to record in')
+  const saved = path.join(fx.base, 'dry.json')
+  fs.writeFileSync(saved, dry.out)
+  // A row that was never in the manifest is not removed even if it appears in the saved file.
+  const forged = JSON.parse(dry.out)
+  forged.would_remove.push({ kind: 'manifest', path: path.join(fx.repo, 'notes.txt') })
+  fs.writeFileSync(path.join(fx.base, 'forged.json'), JSON.stringify(forged))
+  const a = run(fx, ['--manifest', manifest, '--apply', '--from', path.join(fx.base, 'forged.json')])
+  assert.equal(a.code, 0, a.err)
+  assert.ok(!fs.existsSync(path.join(fx.repo, 'out', 'frames')))
+  assert.ok(fs.existsSync(path.join(fx.repo, 'notes.txt')))
+  assert.ok(fs.existsSync(path.join(fx.repo, 'README.md')))
+  assert.ok(fs.existsSync(outside))
+  assert.ok(fs.existsSync(wt.wt))
+  assert.ok(a.json.removed.some((x) => x.kind === 'manifest' && x.path.endsWith('frames')))
 })
 
 test('a bad slug is refused before anything is read', () => {
