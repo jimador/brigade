@@ -359,7 +359,9 @@ function cliModelAlias(resolvedModel) {
 // actually came back, never a silent pass.
 function runClaudeCli(binary, { model, systemPrompt, prompt }) {
   return new Promise((resolve) => {
-    execFile(
+    // Close the child's stdin right away: newer claude builds wait for piped stdin and
+    // print a warning that reads like a failure when nothing ever arrives.
+    const child = execFile(
       binary,
       [
         '-p',
@@ -396,6 +398,7 @@ function runClaudeCli(binary, { model, systemPrompt, prompt }) {
         resolve({ text: parsed.result })
       }
     )
+    child.stdin?.end()
   })
 }
 
