@@ -1,0 +1,340 @@
+{
+  "config": {
+    "tier": "two-star",
+    "mainBranch": "main",
+    "plannerModel": null,
+    "maxParallel": 4,
+    "workingMemory": true,
+    "gate": [],
+    "policy": {
+      "scoutCap": null,
+      "planCheck": null,
+      "retro": null,
+      "heavyShareWarn": 0.2
+    },
+    "models": {
+      "scout": null,
+      "cook": null,
+      "cookRetry": null,
+      "cookHeavy": null,
+      "inspector": null,
+      "analyst": null,
+      "design": null,
+      "steward": null,
+      "designer": null
+    },
+    "budgets": {
+      "enabled": true,
+      "softFraction": 0.75,
+      "finalReserve": 3
+    },
+    "circuitBreaker": {
+      "maxLadderExhausts": 2,
+      "maxTotalFails": 4
+    },
+    "graphite": {
+      "restack": false,
+      "platform": false
+    },
+    "kb": {
+      "enabled": false,
+      "cli": null,
+      "search_args": [],
+      "ingest_args": []
+    },
+    "worktreeRoot": null,
+    "remotePr": true,
+    "contextSources": [],
+    "review": {
+      "dimensions": [],
+      "redTeam": {
+        "required": true,
+        "findingFormat": "compiler",
+        "ruleNamespace": "review",
+        "severities": [
+          {
+            "id": "error",
+            "meaning": "blocks merge"
+          },
+          {
+            "id": "warning",
+            "meaning": "fix it, or record a decision"
+          },
+          {
+            "id": "note",
+            "meaning": "advice only"
+          }
+        ],
+        "lenses": [
+          {
+            "id": "correctness",
+            "title": "Correctness",
+            "lens": "Wrong results, broken invariants, unhandled states, off-by-one limits. Try to make the change return a wrong answer."
+          },
+          {
+            "id": "failure",
+            "title": "Failure handling",
+            "lens": "Error paths, partial failure, retries, timeouts, cleanup. Make it fail halfway and check what is left behind."
+          },
+          {
+            "id": "security",
+            "title": "Security",
+            "lens": "Trust boundaries, untrusted input, injection, secrets, authorization. Attack it as a hostile caller."
+          },
+          {
+            "id": "concurrency",
+            "title": "Concurrency",
+            "lens": "Races, ordering, shared state, re-entrancy, lost updates."
+          },
+          {
+            "id": "compatibility",
+            "title": "Compatibility",
+            "lens": "Callers, stored data and public contracts that stop working. Run the old caller against the new code."
+          },
+          {
+            "id": "tests",
+            "title": "Tests and evidence",
+            "lens": "Tests that pass for the wrong reason, missing refusal and edge cases, claims in the pull request with no evidence behind them."
+          },
+          {
+            "id": "scope",
+            "title": "Scope",
+            "lens": "Changes outside the stated purpose, dead code, leftovers, one layer doing two things."
+          }
+        ],
+        "reviewerOrder": [
+          "codex",
+          "claude",
+          "cursor"
+        ],
+        "reviewers": {
+          "codex": {
+            "name": "Codex",
+            "bin": "codex",
+            "find": "codex review --base {base} < /dev/null",
+            "verify": "codex exec \"Verify pass. Read {brief}. For each finding in {findings}, try to refute it against git diff {base}...{head}. Keep only the findings you reproduce or trace, in the format the brief gives.\" < /dev/null"
+          },
+          "claude": {
+            "name": "Claude Code",
+            "bin": "claude",
+            "find": "claude -p --model sonnet \"/code-review {base}...{head}\"",
+            "verify": "claude -p --model sonnet \"Verify pass. Read {brief}. For each finding in {findings}, try to refute it against git diff {base}...{head}. Keep only the findings you reproduce or trace, in the format the brief gives.\" --add-dir \"{briefDir}\" \"{findingsDir}\""
+          },
+          "cursor": {
+            "name": "Cursor",
+            "bin": "agent",
+            "find": "agent -p --output-format text \"Find pass. Read {brief}, then review git diff {base}...{head} through every lens in it and report findings in its format.\"",
+            "verify": "agent -p --output-format text \"Verify pass. Read {brief}. For each finding in {findings}, try to refute it against git diff {base}...{head}. Keep only the findings you reproduce or trace, in the format the brief gives.\""
+          }
+        }
+      }
+    },
+    "prTemplate": {
+      "sections": [
+        {
+          "id": "summary",
+          "title": "What changes",
+          "kind": "text",
+          "required": true,
+          "hint": "What someone can do after this change that they could not before, and why it is needed. Start with Related: #N when there is an issue."
+        },
+        {
+          "id": "stack",
+          "title": "Stack",
+          "kind": "stack",
+          "required": true,
+          "hint": "Where this pull request sits in its stack. A pull request on its own is layer 1 of 1 with the main branch as its parent."
+        },
+        {
+          "id": "surfaces",
+          "title": "Surfaces",
+          "kind": "text",
+          "required": true,
+          "hint": "The interfaces, commands, files or screens this change adds or alters, as short code or a table. n/a with a reason when there are none."
+        },
+        {
+          "id": "failure",
+          "title": "On failure",
+          "kind": "text",
+          "required": true,
+          "hint": "What a user or caller sees when this change fails or refuses, and how they recover. n/a with a reason when nothing new can fail."
+        },
+        {
+          "id": "validation",
+          "title": "How it was validated",
+          "kind": "validation",
+          "required": true,
+          "hint": "Say how you validated the change and state its scope, then paste the commands you ran and their real output, trimmed but with every failure kept. Every required command must appear."
+        },
+        {
+          "id": "screenshots",
+          "title": "Screenshots",
+          "kind": "screenshots",
+          "required": true,
+          "requiredWhen": "ui",
+          "hint": "Required when the change touches a UI path: real captured images of each changed state, each with a caption. Otherwise n/a with a reason."
+        },
+        {
+          "id": "review",
+          "title": "Red-team review",
+          "kind": "review",
+          "required": true,
+          "hint": "The red-team review of the current head. A human who waives the review replaces the fields with one Override line. An agent never writes an Override line."
+        },
+        {
+          "id": "risk",
+          "title": "Risk and rollback",
+          "kind": "text",
+          "required": true,
+          "hint": "What could break, who it affects, and how to undo it."
+        }
+      ],
+      "validation": [],
+      "uiPaths": [],
+      "size": {
+        "maxChangedLines": 400,
+        "maxStackDepth": 5,
+        "enforce": "error",
+        "exclude": [
+          "**/package-lock.json",
+          "**/*.lock",
+          "**/*.snap",
+          "**/*.png",
+          "**/*.gif",
+          "**/dist/**"
+        ]
+      }
+    },
+    "prompts": {},
+    "writing": {
+      "preset": "none",
+      "presetFile": null,
+      "rules": {
+        "packet": [],
+        "plan": [],
+        "brief": [],
+        "report": [],
+        "verdict": [],
+        "ticket_comment": [],
+        "pr_body": []
+      },
+      "checks": {
+        "packet": {
+          "maxStepWords": 0,
+          "maxDescriptionWords": 0,
+          "oneInstructionPerStep": false,
+          "vendorNeutral": false,
+          "terms": {}
+        }
+      }
+    }
+  },
+  "provenance": {
+    "tier": "defaults",
+    "mainBranch": "defaults",
+    "plannerModel": "defaults",
+    "maxParallel": "defaults",
+    "workingMemory": "defaults",
+    "gate": "defaults",
+    "policy.scoutCap": "defaults",
+    "policy.planCheck": "defaults",
+    "policy.retro": "defaults",
+    "policy.heavyShareWarn": "defaults",
+    "models.scout": "defaults",
+    "models.cook": "defaults",
+    "models.cookRetry": "defaults",
+    "models.cookHeavy": "defaults",
+    "models.inspector": "defaults",
+    "models.analyst": "defaults",
+    "models.design": "defaults",
+    "models.steward": "defaults",
+    "models.designer": "defaults",
+    "budgets.enabled": "defaults",
+    "budgets.softFraction": "defaults",
+    "budgets.finalReserve": "defaults",
+    "circuitBreaker.maxLadderExhausts": "defaults",
+    "circuitBreaker.maxTotalFails": "defaults",
+    "graphite.restack": "defaults",
+    "graphite.platform": "defaults",
+    "kb.enabled": "defaults",
+    "kb.cli": "defaults",
+    "kb.search_args": "defaults",
+    "kb.ingest_args": "defaults",
+    "worktreeRoot": "defaults",
+    "remotePr": "defaults",
+    "review.redTeam.required": "defaults",
+    "review.redTeam.findingFormat": "defaults",
+    "review.redTeam.ruleNamespace": "defaults",
+    "review.redTeam.severities.error": "defaults",
+    "review.redTeam.severities.warning": "defaults",
+    "review.redTeam.severities.note": "defaults",
+    "review.redTeam.lenses.correctness": "defaults",
+    "review.redTeam.lenses.failure": "defaults",
+    "review.redTeam.lenses.security": "defaults",
+    "review.redTeam.lenses.concurrency": "defaults",
+    "review.redTeam.lenses.compatibility": "defaults",
+    "review.redTeam.lenses.tests": "defaults",
+    "review.redTeam.lenses.scope": "defaults",
+    "review.redTeam.reviewerOrder": "defaults",
+    "review.redTeam.reviewers.codex.name": "defaults",
+    "review.redTeam.reviewers.codex.bin": "defaults",
+    "review.redTeam.reviewers.codex.find": "defaults",
+    "review.redTeam.reviewers.codex.verify": "defaults",
+    "review.redTeam.reviewers.claude.name": "defaults",
+    "review.redTeam.reviewers.claude.bin": "defaults",
+    "review.redTeam.reviewers.claude.find": "defaults",
+    "review.redTeam.reviewers.claude.verify": "defaults",
+    "review.redTeam.reviewers.cursor.name": "defaults",
+    "review.redTeam.reviewers.cursor.bin": "defaults",
+    "review.redTeam.reviewers.cursor.find": "defaults",
+    "review.redTeam.reviewers.cursor.verify": "defaults",
+    "prTemplate.sections.summary": "defaults",
+    "prTemplate.sections.stack": "defaults",
+    "prTemplate.sections.surfaces": "defaults",
+    "prTemplate.sections.failure": "defaults",
+    "prTemplate.sections.validation": "defaults",
+    "prTemplate.sections.screenshots": "defaults",
+    "prTemplate.sections.review": "defaults",
+    "prTemplate.sections.risk": "defaults",
+    "prTemplate.uiPaths": "defaults",
+    "prTemplate.size.maxChangedLines": "defaults",
+    "prTemplate.size.maxStackDepth": "defaults",
+    "prTemplate.size.enforce": "defaults",
+    "prTemplate.size.exclude": "defaults",
+    "writing.preset": "defaults",
+    "writing.rules.packet": "defaults",
+    "writing.rules.plan": "defaults",
+    "writing.rules.brief": "defaults",
+    "writing.rules.report": "defaults",
+    "writing.rules.verdict": "defaults",
+    "writing.rules.ticket_comment": "defaults",
+    "writing.rules.pr_body": "defaults",
+    "writing.checks.packet.maxStepWords": "defaults",
+    "writing.checks.packet.maxDescriptionWords": "defaults",
+    "writing.checks.packet.oneInstructionPerStep": "defaults",
+    "writing.checks.packet.vendorNeutral": "defaults",
+    "writing.checks.packet.terms": "defaults"
+  },
+  "layers": [
+    {
+      "layer": "defaults",
+      "file": null,
+      "present": false
+    },
+    {
+      "layer": "global",
+      "file": "<fixture>/home/config.json",
+      "present": false
+    },
+    {
+      "layer": "team",
+      "file": "<fixture>/brigade.config.json",
+      "present": false
+    },
+    {
+      "layer": "local",
+      "file": "<fixture>/.brigade/config.local.json",
+      "present": false
+    }
+  ]
+}

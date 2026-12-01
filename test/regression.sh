@@ -407,7 +407,8 @@ EOF"
 config_run() { # brigade-config against a fixture repo and a fake home
   fixture="$1"
   shift
-  CLAUDE_PROJECT_DIR="$fixture" BRIGADE_HOME="$fixture/home" "$ROOT/scripts/brigade-config" "$@"
+  CLAUDE_PROJECT_DIR="$fixture" BRIGADE_HOME="$fixture/home" BRIGADE_STATION="${CONFIG_STATION:-}" \
+    "$ROOT/scripts/brigade-config" "$@"
 }
 
 test_config_layer_precedence() {
@@ -452,6 +453,76 @@ PY
   value="$(config_run "$fixture" get tier)"
   [ "$value" = "three-star" ] ||
     fail "brigade-config get returned '$value', expected three-star"
+}
+
+# The golden file is what `brigade-config resolve --json` prints in an empty repo, normalized
+# the same way as below: station keys and station layers dropped, the fixture path turned into
+# <fixture>. If a default changes on purpose, regenerate it from the repo root:
+#   t="$(mktemp -d)" && mkdir -p "$t/home" &&
+#   CLAUDE_PROJECT_DIR="$t" BRIGADE_HOME="$t/home" BRIGADE_STATION= scripts/brigade-config resolve --json |
+#     python3 -c 'import json,os,sys; d=json.load(sys.stdin); r=os.path.normpath(sys.argv[1]); [d[k].pop("station",None) for k in ("config","provenance")]; d["layers"]=[dict(l,file=l["file"].replace(r,"<fixture>")) if isinstance(l.get("file"),str) else l for l in d["layers"] if not str(l.get("layer","")).startswith("station:")]; print(json.dumps(d,indent=2))' "$t" \
+#     >test/fixtures/brigade-config-resolve-defaults.json; rm -rf "$t"
+test_config_resolve_matches_golden() {
+  fixture="$TMP_ROOT/config-golden"
+  golden="$ROOT/test/fixtures/brigade-config-resolve-defaults.json"
+  mkdir -p "$fixture/home"
+
+  # No station, a station flag in both spellings, and a station from the environment: with
+  # only the built-in station around, all four must resolve to the same config as today.
+  for run in plain flag-spaced flag-joined env; do
+    case "$run" in
+    plain) json="$(config_run "$fixture" resolve --json)" ;;
+    flag-spaced) json="$(config_run "$fixture" resolve --json --station code)" ;;
+    flag-joined) json="$(config_run "$fixture" resolve --json --station=code)" ;;
+    env) json="$(CONFIG_STATION=code config_run "$fixture" resolve --json)" ;;
+    esac
+    python3 - "$json" "$fixture" "$golden" <<'PY' || fail "brigade-config resolve ($run) does not match the golden file"
+import json, os, sys
+
+doc = json.loads(sys.argv[1])
+root = os.path.normpath(sys.argv[2])
+with open(sys.argv[3]) as fh:
+    golden = json.load(fh)
+
+for key in ("config", "provenance"):
+    if isinstance(doc.get(key), dict):
+        doc[key].pop("station", None)
+layers = []
+for layer in doc.get("layers", []):
+    if str(layer.get("layer", "")).startswith("station:"):
+        continue
+    if isinstance(layer.get("file"), str):
+        layer["file"] = layer["file"].replace(root, "<fixture>")
+    layers.append(layer)
+doc["layers"] = layers
+
+
+def first_difference(actual, expected, where):
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        for key in sorted(set(actual) | set(expected)):
+            if key not in actual or key not in expected:
+                return f"{where}.{key}".lstrip(".")
+            found = first_difference(actual[key], expected[key], f"{where}.{key}")
+            if found:
+                return found
+        return None
+    if isinstance(actual, list) and isinstance(expected, list) and len(actual) == len(expected):
+        for index, (a, e) in enumerate(zip(actual, expected)):
+            found = first_difference(a, e, f"{where}.{index}")
+            if found:
+                return found
+        return None
+    return None if actual == expected else (where.lstrip(".") or "<root>")
+
+
+if doc != golden:
+    key = first_difference(doc, golden, "")
+    raise SystemExit(
+        f"first difference at {key}; if a default changed on purpose, regenerate "
+        "test/fixtures/brigade-config-resolve-defaults.json (see the comment above this test)"
+    )
+PY
+  done
 }
 
 test_config_context_sources_merge_by_id() {
@@ -6278,4 +6349,5 @@ test_validate_plan_contract_fields
 test_validate_plan_layouts
 test_validate_plan_yaml_scalars
 test_validate_plan_matches_pre_c1
+test_config_resolve_matches_golden
 echo "PASS: brigade operational regressions"
