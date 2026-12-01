@@ -6249,37 +6249,6 @@ test_research_reports_expected_brief_path() {
   echo "RESEARCH EXPECTED PATH OK"
 }
 
-test_subagent_line_model() {
-  # The agent-panel row names the resolved model, so an availableModels substitution shows
-  # instead of hiding behind the tier's promised model. A row whose model is not resolved
-  # yet, and every non-brigade row, must render exactly as before.
-  printf '%s' '{"columns":80,"tasks":[
-    {"id":"t1","name":"brigade-cook","status":"running","label":"cook:a","model":"claude-haiku-4-5-20251001","tokenCount":12000,"contextWindowSize":200000},
-    {"id":"t2","name":"brigade-cook-heavy","status":"running","label":"cook:b","model":"claude-sonnet-5","tokenCount":900},
-    {"id":"t3","name":"brigade-scout","status":"completed","label":"scout:c","tokenCount":400},
-    {"id":"t4","name":"general-purpose","status":"running","label":"other"}]}' \
-    | node "$ROOT/scripts/brigade-subagent-line" \
-    | python3 -c '
-import json, sys
-
-rows = {}
-for line in sys.stdin.read().splitlines():
-    if line.strip():
-        row = json.loads(line)
-        rows[row["id"]] = row["content"]
-
-if "t4" in rows:
-    raise SystemExit("non-brigade rows must keep their default rendering")
-if "haiku" not in rows["t1"] or "sonnet" not in rows["t2"]:
-    raise SystemExit(f"resolved model missing from rows: {rows!r}")
-unresolved = rows["t3"]
-for family in ("haiku", "sonnet", "opus", "fable"):
-    if family in unresolved:
-        raise SystemExit("unresolved model must render nothing, got " + repr(unresolved))
-' || fail "brigade-subagent-line model rendering regressed"
-  echo "SUBAGENT LINE MODEL OK"
-}
-
 test_evidence_scope() {
   # A green exit says nothing about scope. These fixtures pin both directions: an honest
   # full gate must never read as targeted (or the check cries wolf and gets ignored), and
@@ -6741,7 +6710,6 @@ test_hook_validates_research_reports
 test_hook_blocks_missing_artifact
 test_scout_runs_sonnet_and_writes_skeleton
 test_research_reports_expected_brief_path
-test_subagent_line_model
 test_evidence_scope
 test_planner_model_config
 test_skill_surface_budgets

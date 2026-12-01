@@ -9,7 +9,6 @@ node --check scripts/brigade-validate
 node --check scripts/brigade-config
 node --check scripts/brigade-bundle
 node --check scripts/brigade-coord
-node --check scripts/brigade-subagent-line
 node --check scripts/brigade-onboard
 node --check scripts/brigade-risk
 node --check scripts/brigade-eval
@@ -30,7 +29,7 @@ node --check workflows/config.js
 for f in hooks/board/lib/*.mjs; do node --check "$f" || exit 1; done
 scripts/brigade-bundle --check
 scripts/board-demo --check
-python3 -c "import json; [json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','hooks/hooks.json','settings.json','monitors/monitors.json']]"
+python3 -c "import json; [json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','hooks/hooks.json','monitors/monitors.json']]"
 claude plugin validate .claude-plugin/plugin.json
 claude plugin validate .claude-plugin/marketplace.json
 node --test test/board/*.test.mjs

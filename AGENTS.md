@@ -23,8 +23,10 @@ wording with the care you would give production code.
   `board-layout.mjs` places everything in cells, `board-paint.mjs` draws it, `board-svg.mjs` turns a
   drawn board into the desktop app's picture, `stage.mjs` walks the sprites, and `sprites.mjs`,
   `canvas.mjs`, `board.mjs` and `weather.mjs` hold the sprites and palette, the cell grid, the
-  ticket folder and the context reading. `register.tsx` holds the hooks, the board's state, the
-  folder reads and the detail box requests; `screen.tsx` draws the animated region and takes the
+  ticket folder and the context reading, and `agent-row.mjs` words Brigade's rows in the agent
+  panel. `hooks/register.tsx` is the plugin's one hooks module: it loads the board and draws those
+  rows. `board/register.tsx` holds the board's hooks, its state, the folder reads and the detail
+  box requests; `screen.tsx` draws the animated region and takes the
   pointer. Both are covered by `claude plugin test .`. Change state shapes in `types/index.d.ts`
   first.
 

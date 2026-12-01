@@ -413,4 +413,4 @@ scripts/brigade-bundle --check
 ## Other scripts
 
 - `board-demo` is a contributor tool that draws the animated board shown in [Run a dish](usage.md#watch-the-live-board) through the board's own code. `--check` exits 1 if the committed picture is out of date; `--text` prints every frame as text.
-- `brigade-subagent-line` draws the agent-panel row for Brigade's own subagents: role, packet or question, model, and context use. The plugin's `settings.json` wires it in as the subagent status line; you never run it by hand.
+- The agent-panel rows for Brigade's own subagents (role, packet or question, model, context use) are no longer a script: the hooks module `hooks/register.tsx` draws them, with the wording in `hooks/board/lib/agent-row.mjs`.
