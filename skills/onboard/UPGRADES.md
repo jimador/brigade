@@ -49,6 +49,13 @@ off.
    `.brigade/upgrade.json` with the installed version, so `work_drift` clears. Report a
    table: artifact, change, done / deferred / failed. Never record after a failed row; fix it
    or report it and stop.
+7. **Busser sweep (last, its own approval).** Run
+   `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser" --all`, a dry run over finished dishes.
+   This step is the one exception to step 3: it may clean up after handed-off dishes, but only
+   rows the busser proves merged and clean, and only for dishes the operator approves. Show
+   every would-remove, kept and refused row per dish, ask per dish, and apply each approved
+   dish with `--apply --from <its saved dry run> --record`. Skip it when the dry run lists
+   nothing; declining changes nothing and does not block the record in step 6.
 
 Every `find` is a content check, never a version check, so a second pass over the same work
 finds nothing and changes nothing.
@@ -73,6 +80,18 @@ only versioned headings, so it is never applied before then.
   `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
   `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
   `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
+
+Busser (cleanup role):
+
+- what: a new `brigade-busser` script, `brigade:brigade-busser` agent and `/brigade:busser`
+  command clean up after finished dishes: merged and clean item worktrees and branches the dish
+  recorded, the dish folder's scratch, and the dish's own stale coordination lease. It is a dry
+  run unless told to apply, never forces anything, and writes a `cleanup_report` the validator
+  checks. New config keys: `models.busser` and `busser` (`warnScratchMb`, `keepScratchDays`,
+  `diskBudgetGb`, `staleLeaseHours`). `brigade-status` hints at a sweep once finished dishes
+  hold more scratch than `busser.warnScratchMb`. A dish can be marked abandoned with an
+  `ABANDONED` file. The upgrade pass ends with a first busser sweep, a dry run the operator
+  approves per dish (step 7 of the pass).
 
 ### 0.54.0
 

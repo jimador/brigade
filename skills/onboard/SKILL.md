@@ -39,6 +39,7 @@ Present one table before touching anything:
 
 | Piece | Action | Detail |
 |---|---|---|
+| busser | ships / skip | the cleanup agent and its `busser` settings come with the plugin; nothing is written |
 | config.md | create / repair / skip | |
 | git exclusion | create / skip | |
 | onboard.json | create / skip | |
@@ -97,6 +98,7 @@ tracked `.gitignore` (the exclusion lives only in `.git/info/exclude`, written b
 ## Verify
 
 - `${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config doctor` — every config layer resolves clean.
+- `${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser --all` — the busser runs; it is a dry run and changes nothing.
 - One cheap board read, per the configured source's adapter (`skills/brigade/sources/
   <source>.md`) — its "list my tickets" op, run once, proves the credentials and
   transport actually work.
