@@ -318,11 +318,15 @@ brigade-onboard apply [--json]
 brigade-onboard detect [--json]
 brigade-onboard work-record [--json]
 brigade-onboard stale-pages [--json]
+brigade-onboard git-init [--json] [--branch <name>]
+brigade-onboard store-block [--json] [--station <id>]
 ```
 
-- `status`: the state of each setup step and the open-work upgrade gap.
+- `status`: the state of each setup step and the open-work upgrade gap. The interactive `git-init` step is `pending` outside a git work tree and `ok` inside one.
 - `apply`: converges the automatic steps and writes `.brigade/onboard.json`. It never touches the interactive board-config step.
-- `detect`: reads repo signals, read-only, so onboarding only asks what it can't infer.
+- `detect`: reads repo signals, read-only, so onboarding only asks what it can't infer. `is_git_repo` says whether the folder is inside a git work tree (a subfolder of a repo counts), and `stations` lists the stations you can pick, as `brigade-config stations --json` reports them.
+- `git-init`: makes the folder a repo on the main branch (`--branch`, else `main_branch` from `.brigade/config.md`, else `main`) with one empty commit, so worktrees work. Onboarding runs it only after you approve the plan; `apply` and the session-start hook never do. It refuses your home folder and a filesystem root, does nothing inside a work tree, and never edits git config: if the commit fails it says why and leaves the new repo in place.
+- `store-block`: writes the picked station's `storage.patterns`, read from `brigade-config resolve`, into a block between `# brigade store` and `# brigade store end` in `.gitignore`, so large outputs never enter git. Onboarding runs it only with your consent. A second run changes nothing.
 - `work-record`: marks open work as upgraded to the installed version in `.brigade/upgrade.json`.
 - `stale-pages`: lists the generated pages whose `<meta name="generator">` stamp is missing or names another version than the installed one: `roadmap.html` in each roadmap folder under `roadmap_dir`, and `plan.html` in each dish that has a `PLAN.md`. Each comes with the command that re-renders it (`brigade-roadmap-view <dir>` or `brigade-plan-view <dish>/PLAN.md`), run from the repo root. Pages written elsewhere with `--out` are not looked for. It always exits 0; nothing stale prints `no stale pages`, or an empty `stale_pages` list with `--json`.
 
