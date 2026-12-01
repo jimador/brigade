@@ -40,12 +40,16 @@ const DEFAULT_AGENTS = {
   analyst: 'brigade:brigade-analyst',
   design: 'brigade:brigade-design',
   steward: STEWARD.agentType,
+  // The cleanup agent execute sends once at handoff. It runs on haiku (set in its own
+  // agent file) and only drives the brigade-busser script, so it needs no strong model.
+  busser: 'brigade:brigade-busser',
 }
 
 // Fold the resolved config (from `brigade-config resolve --json`, handed in as
 // args.overrides) over the built-in tier policy. Anything absent keeps the default,
-// so a partial override is always safe.
-function resolvePolicy(tier, overrides) {
+// so a partial override is always safe. `gate` is the repo's own gate (args.gate); a
+// station kind that names no gate of its own runs that one.
+function resolvePolicy(tier, overrides, gate) {
   const base = BRIGADE_TIERS[tier] || BRIGADE_TIERS['two-star']
   const o = overrides && overrides.config ? overrides.config : overrides || {}
   const models = o.models || {}
@@ -65,6 +69,7 @@ function resolvePolicy(tier, overrides) {
     return agentType
   })
   const heavyAttempts = HEAVY_ATTEMPTS.map(() => agentFor('cookHeavy'))
+  const kinds = resolveKinds(o.kinds, base, gate, agentFor)
   const policy = o.policy || {}
   const breaker = o.circuitBreaker || {}
   return {
@@ -89,13 +94,77 @@ function resolvePolicy(tier, overrides) {
       analyst: agentFor('analyst'),
       design: agentFor('design'),
       steward: agentFor('steward'),
+      busser: agentFor('busser'),
     },
+    kinds,
   }
+}
+
+// Turns the active station's kinds, as brigade-config resolved them, into one route per kind: which agent cooks it, which agent takes
+// over on the heavy rung, which gate it runs and which ladder it climbs. The kinds come as
+// an id-keyed list (an id-keyed map works too), read only from the resolved config. The code station
+// and a repo with no station have no kinds, so this returns an empty map and every item
+// takes the tier ladder exactly as before.
+// Each ladder is the tier's ladder with the kind's agents swapped in rung for rung: cheap
+// rungs become the kind's `agent`, the heavy rung its `heavyAgent` (or the repo's heavy
+// cook when it names none). `heavy: true` starts every item of that kind on the heavy ladder.
+function resolveKinds(raw, base, gate, agentFor) {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? Object.keys(raw).map((id) => ({ id, ...raw[id] }))
+      : []
+  const repoGate = Array.isArray(gate) ? gate : null
+  const kinds = {}
+  for (const kind of list) {
+    if (!kind || typeof kind.id !== 'string' || !kind.id || typeof kind.agent !== 'string' || !kind.agent) continue
+    if (kind.id === '__proto__' || kind.id === 'constructor' || kind.id === 'prototype') continue
+    const heavyAgent = typeof kind.heavyAgent === 'string' && kind.heavyAgent ? kind.heavyAgent : agentFor('cookHeavy')
+    const attempts = (base.attempts || []).map((agentType) => (agentType === DEFAULT_AGENTS.cookHeavy ? heavyAgent : kind.agent))
+    const ownGate = Array.isArray(kind.gate) && kind.gate.length && kind.gate.every((c) => typeof c === 'string') ? kind.gate : null
+    kinds[kind.id] = {
+      agent: kind.agent,
+      heavyAgent,
+      gate: ownGate || repoGate,
+      attempts,
+      heavyAttempts: HEAVY_ATTEMPTS.map(() => heavyAgent),
+      startHeavy: kind.heavy === true,
+    }
+  }
+  return kinds
+}
+
+// Where execute puts item worktrees. The planner passes the setting through overrides,
+// ideally already resolved by `brigade-config get worktreeRoot`. Unset means the usual
+// <repo>/.brigade/worktrees, and `custom` stays false so every prompt reads as it always
+// has. A relative value is read from the repo root. A value starting with ~ cannot be
+// expanded here, so it comes back as an error asking for the resolved path instead.
+function resolveWorktreeRoot(repoRoot, overrides) {
+  const o = overrides && overrides.config ? overrides.config : overrides || {}
+  const fallback = `${repoRoot}/.brigade/worktrees`
+  // The planner may set it on overrides itself even when it passed the whole resolve output.
+  const value = overrides && overrides.worktreeRoot != null ? overrides.worktreeRoot : o.worktreeRoot
+  if (value === null || value === undefined || value === '') return { root: fallback, custom: false, error: null }
+  if (typeof value !== 'string') return { root: fallback, custom: false, error: 'worktreeRoot must be a path string' }
+  if (value.startsWith('~')) {
+    return { root: fallback, custom: false, error: `worktreeRoot "${value}" starts with ~: pass the output of brigade-config get worktreeRoot instead` }
+  }
+  const joined = value.startsWith('/') ? value : `${repoRoot}/${value}`
+  const parts = []
+  for (const part of joined.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  const root = `/${parts.join('/')}`
+  if (root === fallback) return { root: fallback, custom: false, error: null }
+  if (root === repoRoot || root === '/' ) return { root: fallback, custom: false, error: `worktreeRoot must not be the repo root (${root})` }
+  return { root, custom: true, error: null }
 }
 
 // Log-line badges, keyed by ROLE rather than agentType so the icons stay stable when a
 // config layer swaps an agent in. Plain unicode — renders in any terminal, no emoji font.
-const BADGE = { planner: '✦', scout: '⌕', cook: '♨', inspector: '✓', analyst: '∴', steward: '⚑', landed: '➤', blocked: '⊘' }
+const BADGE = { planner: '✦', scout: '⌕', cook: '♨', inspector: '✓', analyst: '∴', steward: '⚑', busser: '⌫', landed: '➤', blocked: '⊘' }
 const blog = (role, msg) => log(`${BADGE[role] || '·'} ${msg}`)
 
 // Prompt overrides resolved by `brigade-config prompt <name>` arrive as an ordered
@@ -203,7 +272,7 @@ function validateArgs(spec, A) {
 // pins that a malformed one leaves every prompt as it was rather than stopping the run.
 const ARGS_EXECUTE = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', deliveryBranch: 'string', deliverySlug: 'string', items: 'array', gate: 'string[]' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean' },
 }
 const ARGS_RESEARCH = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', questions: 'array' },
@@ -460,7 +529,24 @@ if (A === null || typeof A !== 'object') return invalidArgs()
 // Tier policy first, then the operator's config layers folded over it: cook and
 // inspector agent types, parallelism, and the circuit-breaker thresholds are all
 // overridable without touching this script.
-const POLICY = resolvePolicy(A.tier, A.overrides)
+const POLICY = resolvePolicy(A.tier, A.overrides, A && Array.isArray(A.gate) ? A.gate : null)
+// Where item worktrees live. Unset keeps the usual <repo>/.brigade/worktrees and every
+// prompt reads exactly as before; a bad value stops the run at entry, like a bad arg.
+const WORKTREES = resolveWorktreeRoot(A && A.repoRoot, A && A.overrides)
+// Folder the delivery worktree lives in, and the folder of one item's worktree.
+const deliveryWorktree = () => `${WORKTREES.root}/${A.deliverySlug}`
+const itemWorktree = (item) => `${WORKTREES.root}/${A.deliverySlug}--${item.slug}`
+// Every item's kind has to be one the station defines, checked before anything is
+// dispatched. An item with no kind is an ordinary build item and takes the tier ladder.
+const KIND_ERRORS = (A && Array.isArray(A.items) ? A.items : [])
+  .filter((item) => item && item.kind != null && !(typeof item.kind === 'string' && Object.prototype.hasOwnProperty.call(POLICY.kinds, item.kind)))
+  .map((item) => `item ${item.slug} has kind ${JSON.stringify(item.kind)}, which the station does not define${Object.keys(POLICY.kinds).length ? ` (known kinds: ${Object.keys(POLICY.kinds).join(', ')})` : ' (it defines no kinds)'}`)
+// The route one item takes: its kind's agents, gate and ladder, or the legacy ones.
+const routeFor = (item) => {
+  const kind = item.kind != null ? POLICY.kinds[item.kind] : null
+  if (!kind) return { gate: A.gate, ladder: item.heavy ? POLICY.heavyAttempts : POLICY.attempts }
+  return { gate: kind.gate || A.gate, ladder: item.heavy || kind.startHeavy ? kind.heavyAttempts : kind.attempts }
+}
 // Text an operator's config layers add to agent prompts, by role. Accepts the plain role map
 // or the whole `brigade-config prompts --json` output, and says so when a value carried no text.
 const PROMPT_RESOLVED = resolvePromptExtras(A.promptOverrides)
@@ -473,7 +559,7 @@ const WRITING = A.writing
 // reading the wall clock or generating randomness directly, so every timestamp
 // below comes from A.now — never a fresh read — and replays stay deterministic.
 
-const gateBlock = () => A.gate.map((cmd) => `  ${cmd}`).join('\n')
+const gateBlock = (item) => ((item ? routeFor(item).gate : A.gate) || []).map((cmd) => `  ${cmd}`).join('\n')
 
 const findingsHistoryBlock = (findingsHistory) => {
   if (findingsHistory.length === 0) return ''
@@ -518,7 +604,7 @@ returning a path you did not actually write is a failed attempt.
 An Inspector will read that report and write its verdict to: ${verdictPath}
 
 Verification gate — run every command, paste the real output as evidence:
-${gateBlock()}
+${gateBlock(item)}
 ${findingsHistoryBlock(findingsHistory)}
 ${ledgerBlock(item, attemptIndex)}
 THE PACKET (your entire contract):
@@ -550,7 +636,7 @@ When you return, put the exact full text of the verdict file you wrote (or tried
 write), frontmatter included, in verdictDoc.
 
 Verification gate the cook should have run — check the evidence is real, not paraphrased:
-${gateBlock()}
+${gateBlock(item)}
 
 ${ledgered ? `Working-memory ledger — audit it: ${ledgerPath(item)}. Canon must match the packet; a missing, stale (updated: predates the final commit), or Canon-edited ledger is a finding.\n` : ''}
 Rule PASS or FAIL with severity-ranked findings. Your report is information for the
@@ -589,7 +675,7 @@ const reportReconstructionBlock = (item, branch, cookResult) => {
   const files = (cookResult.filesChanged && cookResult.filesChanged.length)
     ? cookResult.filesChanged.map((p) => `  - { path: ${yamlQuote(p)}, change: reconstructed — original change note not preserved }`).join('\n')
     : '  - { path: unknown, change: reconstructed — no files_changed recorded in the return }'
-  const commands = (A.gate || []).map((cmd) => `  - ${cmd}`).join('\n') || '  []'
+  const commands = (routeFor(item).gate || []).map((cmd) => `  - ${cmd}`).join('\n') || '  []'
   return `---
 doc: report
 schema: 1
@@ -814,7 +900,7 @@ order and stop at the first failure.
      git -C ${worktreePath} rebase ${A.deliveryBranch}
 
 3. Fast-forward the delivery worktree onto the item branch:
-     git -C ${A.repoRoot}/.brigade/worktrees/${A.deliverySlug} merge --ff-only ${branch}
+     git -C ${deliveryWorktree()} merge --ff-only ${branch}
 
 4. Capture the landed SHA range from step 3 (the tip before and after) — you'll
    return it.
@@ -829,7 +915,7 @@ order and stop at the first failure.
    repoRoot's HEAD is unrelated to the delivery branch, so a check (or \`branch -d\`)
    run with \`-C ${A.repoRoot}\` can report "not fully merged" even when step 3 already
    fast-forwarded the branch into delivery. Run:
-     git -C ${A.repoRoot}/.brigade/worktrees/${A.deliverySlug} merge-base --is-ancestor ${branch} ${A.deliveryBranch}
+     git -C ${deliveryWorktree()} merge-base --is-ancestor ${branch} ${A.deliveryBranch}
    If the \`--is-ancestor\` check exits non-zero, the branch is genuinely NOT merged —
    a real "didn't land" case. Do NOT delete the branch (never fall back to \`-D\`) and
    do NOT remove the worktree. Return ok: false with detail naming the branch and
@@ -845,7 +931,7 @@ order and stop at the first failure.
      ${teardownRefusal(branch, worktreePath)}
    Only when it prints nothing, tear down, worktree first then branch:
      git -C ${A.repoRoot} worktree remove ${worktreePath}
-     git -C ${A.repoRoot}/.brigade/worktrees/${A.deliverySlug} branch -d ${branch}
+     git -C ${deliveryWorktree()} branch -d ${branch}
    The delete is run at the delivery worktree so its merge-check passes; it is safe
    because the ancestor check already proved the commits are in delivery.
 
@@ -976,14 +1062,16 @@ ok: false and change nothing. Write no other file.
 const redoInspectorSentence = (verdictPath) => `A previous inspector returned a verdict without writing ${verdictPath}. Review the diff yourself and write the file with your Write tool before returning; nothing lands without it.`
 
 // Every steward call after worktree creation goes through here: the staged-work commit,
-// landing, the verdict probe and the transcriber.
-const stewardAgent = (label, phase, prompt, schema) => guarded(label, () => structuredAgent(prompt, {
+// landing, the verdict probe and the transcriber. The busser at handoff goes through it too,
+// with its own agent type: it is the same kind of mechanical shell work. Only the steward
+// gets the pinned model; the busser's model is set in its own agent file.
+const stewardAgent = (label, phase, prompt, schema, agentType = POLICY.agents.steward) => guarded(label, () => structuredAgent(prompt, {
   label,
   phase,
   schema,
-  agentType: POLICY.agents.steward,
+  agentType,
   effort: STEWARD.effort,
-  model: POLICY.stewardModel,
+  model: agentType === POLICY.agents.steward ? POLICY.stewardModel : undefined,
 }))
 
 // Cook attempts share a semaphore sized to the tier's parallelism budget.
@@ -1131,11 +1219,11 @@ async function runItem(item, promises) {
     return emptyLedgerEntry(item.slug, 'blocked', `circuit breaker: ${breakerReason}`)
   }
 
-  const worktreePath = `${A.repoRoot}/.brigade/worktrees/${A.deliverySlug}--${item.slug}`
+  const worktreePath = itemWorktree(item)
   const branch = `wip/${A.deliverySlug}/${item.slug}`
   const reportPath = `${A.dishDir}/reports/${item.slug}-cook.md`
   const verdictPath = `${A.dishDir}/reports/${item.slug}-verdict.md`
-  const ladder = item.heavy ? POLICY.heavyAttempts : POLICY.attempts
+  const { ladder } = routeFor(item)
 
   const attempts = []
   const findingsHistory = []
@@ -1390,13 +1478,63 @@ async function runItem(item, promises) {
   }
 }
 
+// Stops the run before any dispatch when the worktree root or an item's kind is unusable.
+function refuseRoute(errors) {
+  for (const error of errors) blog('blocked', error)
+  return { items: [], stoppedEarly: true, reason: errors.join('; ') }
+}
+
+// The busser script sits next to the validator the planner passed, or in the plugin.
+const BUSSER = A.validator
+  ? `'${String(A.validator).replace(/\/[^/]*$/, '')}/brigade-busser'`
+  : '${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser'
+
+// Handoff is the human's checkpoint, so the busser runs in a limited mode here: a dry run,
+// then removal of item worktrees and branches the delivery branch already contains. Dish
+// scratch, the store and anything else that could lose data wait for the full busser run
+// after the PR lands.
+const busserPrompt = () => `
+You are the busser, run once at handoff after this dish's items have landed. Clean up in
+limited mode only: item worktrees and item branches the delivery branch already contains.
+
+1. Dry run first. It changes nothing:
+     ${BUSSER} --dish ${dishSlug()} --items-only
+   It prints JSON with would_remove, kept and refused rows.
+2. If would_remove is empty, change nothing and return ok: true, detail "nothing to remove".
+3. Otherwise apply exactly what the dry run allowed, nothing more:
+     ${BUSSER} --dish ${dishSlug()} --items-only --apply --record
+
+Never pass --force. Never delete a branch, a worktree or a file yourself, and never touch the
+dish folder, its scratch or any stored output: the script decides what is removable, you only
+run it. If CLAUDE_PLUGIN_ROOT is empty in your shell, use ${A.repoRoot}/scripts/brigade-busser
+when that exists. If the script is missing or fails, return ok: false with its error in detail
+and do not work around it.
+
+Return ok and a one-line detail with how many worktrees and branches were removed, kept and refused.
+`
+
+// One busser run after the last item lands, when the planner asks for it with busser: true.
+// A failed or missing busser is logged and never changes the dish's result.
+async function runBusser(results) {
+  if (A.busser !== true) return null
+  if (!results.some((r) => r && r.status === 'done')) return null
+  blog('busser', `dispatch busser at handoff (${POLICY.agents.busser}, items only)`)
+  const out = await stewardAgent('busser:handoff', 'Land', busserPrompt(), SCHEMA_STEWARD_RETURN, POLICY.agents.busser)
+  if (!out || !out.ok) blog('busser', `busser did not finish cleanup: ${out ? out.detail : 'no result'}; the dish is unaffected`)
+  else blog('busser', `busser: ${out.detail}`)
+  return out ? { ok: !!out.ok, detail: out.detail } : { ok: false, detail: 'no result' }
+}
+
 async function runAll(items) {
   if (!ARGS_CHECK.ok) return invalidArgs()
+  const routeErrors = [...(WORKTREES.error ? [WORKTREES.error] : []), ...KIND_ERRORS]
+  if (routeErrors.length) return refuseRoute(routeErrors)
   const promises = {}
   for (const item of items) {
     promises[item.slug] = runItem(item, promises)
   }
   const results = await Promise.all(items.map((item) => promises[item.slug]))
+  await runBusser(results)
   return {
     items: results,
     stoppedEarly: breakerTripped,
