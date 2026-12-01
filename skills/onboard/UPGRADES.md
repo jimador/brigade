@@ -76,87 +76,55 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
-### Unreleased
+### 0.55.0
 
-- touches: none
-- what: a station is a named config profile. `brigade-config` reads `config-<id>.json` beside each
-  config file it already reads (the plugin's `config/`, `~/.brigade/`, `brigade.config-<id>.json`
-  at the repo root for a team, `.brigade/config.local-<id>.json`), merged after that location's
-  base file, with optional guidance in `config-<id>.md`. The station is picked by `--station`,
-  `BRIGADE_STATION`, the `station` key, or the plugin's /config menu, which the hooks module
-  passes to scripts as `BRIGADE_USER_STATION`; the default is `code`, which changes nothing, so
-  open work needs no edit. `brigade-config stations`, `station show <id>` and
-  `resolve --origins` show what is defined and where each value came from.
-- what (onboarding and upgrade): the upgrade check runs first at session start, so its notice is
-  the first line the hook prints, and a session with nothing to upgrade sees the same output as
-  before. `brigade-onboard detect` reports `is_git_repo` and the `stations` you can pick. The
-  onboarding interview asks for the station in its own first round, writes `- station: <id>` to
-  `config.md`, and with your consent runs `brigade-onboard git-init` (a new repo with one empty
-  commit, for a folder outside git) and `brigade-onboard store-block` (the station's
-  `storage.patterns` as a `# brigade store` block in `.gitignore`). `touches` gains the word
-  `stations` for later entries that change team or personal stations.
-- what (agent rows): Brigade's rows in the agent panel are drawn by the plugin's hooks module
-  instead of the `subagentStatusLine` setting, so the startup deprecation warning is gone. The
-  plugin no longer ships `settings.json` or `scripts/brigade-subagent-line`.
-- what: `brigade-config` resolves a station profile as a config layer that sits right after the
-  defaults, picked by the `station` setting (default `code`) from `config.md`, any JSON layer,
-  `--station` or `BRIGADE_STATION`. Profile files merge from the plugin's `stations/`,
-  `~/.brigade/stations/` and the repo's `.brigade-stations/`. The plugin ships `code` as
-  `{ "id": "code" }`, so the default station changes nothing and open work needs no edit.
-- what (station docs and guidance): `skills/brigade/STATIONS.md` and `docs/stations.md` explain
-  stations: profiles, picking one per dish or per plan item, kinds and routing, packets, the
-  handoff form, `worktreeRoot`, onboarding and the busser. Each P and D rule and each haiku-bar
-  bullet carries a `(universal)` or `(code)` tag (ids unchanged); `TIERS.md` adds station floors
-  and triggers; `HANDOFF.md` § 4 adds the station handoff (the fleet never runs an apply step);
-  the packet template and the cook and inspector agents mark their code-only parts `(code)`; skill
-  text names the `worktreeRoot` setting instead of a fixed `.brigade/worktrees`. The plugin ships
-  example `java` and `python` stations in `config/`. Wording only for open work: no edit needed.
-- what (routing and cleanup): `brigade-execute` sends each plan item with a `kind` to its
-  station kind's agent and gate, and refuses a kind the station does not define before any
-  dispatch. The `worktreeRoot` setting now works: `brigade-config get worktreeRoot` prints it as
-  an absolute path, `doctor` refuses a root inside `.git` or at the repo root, and execute, the
-  git guard, `brigade-status`, the board and the board demo all use it. With `busser: true`,
-  execute runs the busser once at handoff to remove landed item worktrees and branches only.
-  An item can run in its own station, and with `eventLog: true` execute appends one line per
-  item or attempt change to the dish's `events.jsonl` and to `events.sink` when one is set. Unset, every path and prompt is the same as before.
-- what (station profile files): station profiles are not folders any more. Each config location
-  holds a base file and station files beside it: `config/config.json` and `config-<id>.json` in
-  the plugin (the built-in defaults moved there, and `config-code.json` is empty), `~/.brigade/config-<id>.json`,
-  `brigade.config-<id>.json` at the repo root, and `.brigade/config.local-<id>.json`, each with an
-  optional `.md` guidance file. The plugin menu's station (`BRIGADE_USER_STATION`) ranks after the
-  global file and before team. `brigade-config stations`, `station show`, `station guidance` and
-  `resolve --origins` are new, and `resolve --json` adds `origins`, `station`, `valid` and
-  `problems`. A plan item may name its own `station`, which must be defined somewhere, and any
-  layer may set `events.sink`.
-- what (typed config): `types/config.d.ts` is the config contract and
-  `schemas/brigade-config.schema.json` is generated from it. `brigade-config doctor` checks every
-  file and the whole resolved config against it, naming the source, key path and file, so a
-  config with a wrong type or an unknown key that passed before now fails doctor.
-  `BRIGADE_<PATH>` variables and `--set key=value` override single keys. Station asset paths
-  resolve against the file that set them. Kinds may carry `enabled` and a `ladder`, and
-  `events.sink` is a file or an argv command (personal sources only).
-- what (plans and station checks): a plan may name its station with a top-level `station:` and
-  each item may name a work-item `kind:`, both lowercase kebab-case and both optional, so
-  existing plans validate unchanged. `brigade-config doctor` checks the resolved station profile
-  as a whole (kinds, evidence, packet, handoff, resources, storage, review, knowledge,
-  corrections, settings and overrides), `brigade-config profile-fields` lists the accepted
-  fields, and `brigade-config get stationSettings.<id>.<name>` reads a station's own setting.
-  `brigade-evidence` and `brigade-rehearse` take `--station <id>`: evidence is classified by the
-  station's evidence kinds too, and rehearsal flags a station kind whose Verify cannot run.
-  Contributors: regression pins now live in `test/regression.d/*.sh`, and the gate syntax-checks
-  every node script under `scripts/` by glob.
-
-Busser (cleanup role):
-
-- what: a new `brigade-busser` script, `brigade:brigade-busser` agent and `/brigade:busser`
-  command clean up after finished dishes: merged and clean item worktrees and branches the dish
-  recorded, the dish folder's scratch, and the dish's own stale coordination lease. It is a dry
-  run unless told to apply, never forces anything, and writes a `cleanup_report` the validator
-  checks. New config keys: `models.busser` and `busser` (`warnScratchMb`, `keepScratchDays`,
-  `diskBudgetGb`, `staleLeaseHours`). `brigade-status` hints at a sweep once finished dishes
-  hold more scratch than `busser.warnScratchMb`. A dish can be marked abandoned with an
-  `ABANDONED` file. The upgrade pass ends with a first busser sweep, a dry run the operator
-  approves per dish (step 7 of the pass).
+- touches: dishes
+- what (stations): a station is a named config profile, in the spirit of Spring profiles. Beside
+  each config file Brigade already reads, a `config-<id>.json` holds that station's values,
+  merged after the location's base file: the plugin's `config/` (the built-in defaults moved to
+  `config/config.json`; `config-code.json` is empty), `~/.brigade/`, `brigade.config-<id>.json`
+  at the repo root for a team, and `.brigade/config.local-<id>.json`. Each may have a
+  `config-<id>.md` guidance file. The station comes from `--station`, `BRIGADE_STATION`, the
+  `station` key or the plugin's /config menu (handed to scripts as `BRIGADE_USER_STATION`,
+  ranked after the global file and before team); the default `code` reproduces the fleet
+  exactly. The plugin ships example `java` and `python` stations. New commands:
+  `brigade-config stations`, `station show`, `station guidance` and `resolve --origins`;
+  `resolve --json` adds `origins`, `station`, `valid` and `problems`.
+- what (typed config): `types/config.d.ts` is the config contract, and
+  `schemas/brigade-config.schema.json` is generated from it (`scripts/brigade-schema`).
+  `brigade-config doctor` checks every file and the whole resolved config against it, naming
+  the source, key path and file, so a config with a wrong type or an unknown key that passed
+  before now fails doctor. `BRIGADE_<PATH>` variables and `--set key=value` override single
+  keys. Station asset paths resolve against the file that set them.
+- what (plans, kinds and routing): a plan may name a `station:`, and each item a `kind:` and
+  its own `station:`, all optional, so existing plans validate unchanged. `brigade-execute`
+  sends each item to its station kind's agent and gate (the kind's gate, then the item
+  station's, then the dish's) with that station's cook guidance, and refuses an unknown kind
+  before any dispatch. `brigade-evidence` and `brigade-rehearse` take `--station <id>`.
+  The `worktreeRoot` setting now works in execute, the git guard, `brigade-status` and the
+  board. With `eventLog: true`, execute appends one versioned line per item or attempt change to
+  the dish's `events.jsonl` (seq continues across resumes) and to `events.sink` when set
+  (`{ file }` or `{ command: [argv] }`, personal sources only, never blocking).
+- what (docs and rules): `skills/brigade/STATIONS.md` and `docs/stations.md` explain stations.
+  Each P and D rule and haiku-bar bullet is tagged `(universal)` or `(code)`; `TIERS.md` adds
+  station floors and triggers; `HANDOFF.md` adds the station handoff form; the packet template
+  and the cook and inspector agents mark their code-only parts. Wording only for open work.
+- what (onboarding): the upgrade check runs first at session start. `brigade-onboard detect`
+  reports `is_git_repo` and the stations you can pick, and the interview asks for the station
+  first and, with consent, runs `git-init` and `store-block`. `touches` accepts `stations`.
+- what (agent rows): Brigade's agent-panel rows are drawn by the plugin's hooks module, so the
+  "subagentStatusLine is deprecated" warning is gone. The plugin no longer ships `settings.json`
+  or `scripts/brigade-subagent-line`. plugin.json declares the Claude Code versions it needs.
+- what (busser): the new `brigade-busser` script, `brigade:brigade-busser` agent (`models.busser`,
+  haiku) and `/brigade:busser` command clean up after finished dishes: merged, clean item
+  worktrees and branches, dish scratch, and the dish's own stale lease. It is a dry run unless
+  told to apply, refuses dirty, unmerged or checked-out work, accepts `--manifest <file>`, and
+  writes a `cleanup_report`. Settings: `busser` (`warnScratchMb`, `keepScratchDays`,
+  `diskBudgetGb`, `staleLeaseHours`). With `busser: true`, execute runs it once at handoff.
+- find: dish folders that have handed off or are marked `ABANDONED` and have no
+  `reports/cleanup-*.md`.
+- change: run the busser sweep, step 7 of the pass: `brigade-busser --all` as a dry run, show the
+  rows per dish, and apply only the dishes the operator approves.
 
 ### 0.54.0
 

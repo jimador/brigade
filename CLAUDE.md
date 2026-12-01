@@ -6,7 +6,8 @@
   agents, hooks, commands, workflows, output styles, `settings.json`, `scripts/`): bump `version`
   in `.claude-plugin/plugin.json`, then run `claude plugin update brigade@brigade`. Until then,
   sessions keep running the old copy — the most common reason a change appears to do nothing.
-- Every version bump adds a `### <version>` entry at the top of the ledger in
+- Between releases, changes collect under an `### Unreleased` entry at the top of the ledger, and
+  the version bump renames it to the new version. Every version bump leaves a `### <version>` entry at the top of the ledger in
   `skills/onboard/UPGRADES.md`, with `touches: none` when open tickets and dishes need no edit,
   or a content-based `find` and a `change` when they do. `test/regression.sh` fails when the
   newest entry is not the manifest's version.

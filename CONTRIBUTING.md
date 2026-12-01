@@ -165,7 +165,9 @@ word, and colliding vocabulary between installed tools confuses sessions.
 Marketplace installs are **cached copies**. After changing anything the plugin ships:
 
 1. Bump `version` in `.claude-plugin/plugin.json`.
-2. `claude plugin update brigade@brigade`.
+2. Rename the `### Unreleased` entry in `skills/onboard/UPGRADES.md` to that version. Changes
+   collect under `### Unreleased` between releases, so the bump turns them into one versioned entry.
+3. `claude plugin update brigade@brigade`.
 
 Until you do, sessions keep running the old cached version — which is the single most
 common way a change appears to do nothing.
