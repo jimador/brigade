@@ -11,7 +11,7 @@
 //
 // parsePlan(text) -> {
 //   frontmatter: { [key]: string },   // top-level scalar keys, unquoted
-//   items: [{ slug, status, depends_on, files, heavy, contract,
+//   items: [{ slug, status, depends_on, files, heavy, contract, kind?,   // kind only when written
 //             attempts: [{ model, trigger, result, cause, reason }] }],
 //   parked: [{ id, question, reopensAt, raised }],
 //   packets: [slug],                  // every `## Packet: <slug>` heading
@@ -313,7 +313,7 @@ function normaliseItem(raw, errors, n, at) {
   const attempts = Array.isArray(raw.attempts)
     ? raw.attempts.map((a, k) => normaliseAttempt(a, errors, `items[${n}] attempts[${k}]${lineOf(raw.attempts, k)}`))
     : []
-  return withRaw({
+  const item = {
     slug,
     status: str(raw.status),
     depends_on: strList(raw.depends_on),
@@ -321,7 +321,10 @@ function normaliseItem(raw, errors, n, at) {
     heavy: bool(raw.heavy),
     contract: bool(raw.contract),
     attempts,
-  }, raw)
+  }
+  // Only set when the item writes one, so a plan without kinds parses exactly as before.
+  if (typeof raw.kind === 'string' && raw.kind.trim() !== '') item.kind = raw.kind.trim()
+  return withRaw(item, raw)
 }
 
 // Rows of the `## Parked` table; header and separator rows are skipped.

@@ -1527,6 +1527,12 @@ function validateFile(file, ticketPath = null) {
       if (stationText !== '' && !STATION_ID_PATTERN.test(stationText)) {
         problems.push(`invalid plan station: ${stationText} (key 'station' must match ${STATION_ID_PATTERN.source}; leave it out for the code station)`)
       }
+      for (const item of plan.items) {
+        const itemKind = item.raw && item.raw.kind !== undefined ? String(item.raw.kind).trim() : ''
+        if (itemKind !== '' && !STATION_ID_PATTERN.test(itemKind)) {
+          problems.push(`invalid item kind on '${item.slug}': ${itemKind} (key 'kind' must match ${STATION_ID_PATTERN.source}; leave it out for a build item)`)
+        }
+      }
       if (kind !== 'research') {
         for (const s of seen) {
           if (!body.some((l) => l.startsWith(`## Packet: ${s}`))) {

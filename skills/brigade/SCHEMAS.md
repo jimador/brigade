@@ -146,6 +146,11 @@ Optional additions (schema stays 1; a plan without them validates as before):
   matching `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. A plan without it runs in the `code` station, so every
   existing plan validates unchanged. `brigade-validate` checks the shape only, not that the
   station exists.
+- `kind` on an item (optional, lowercase kebab-case, same shape as `station`) — which work-item kind
+  of the dish's station the item is. An item with no `kind` is a build item. It is not the
+  plan-level `kind: build|research` above. `brigade-validate` checks the shape only, not that the
+  station defines the kind; `scripts/lib/plan.mjs` exposes it as `item.kind`, `undefined` when
+  the item does not write one.
 - `cause` on an attempt — why it ended, when `result` is not `done`.
 - `reason` on an attempt — only when `trigger: escalation`: why the ladder moved up.
 - `trigger: answer-retry` — re-dispatch on the same rung after the Planner answered a
