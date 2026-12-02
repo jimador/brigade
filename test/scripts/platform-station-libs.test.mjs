@@ -46,22 +46,21 @@ test('the code station leaves the skill text byte for byte as it was', () => {
   assert.equal(withStationGuide(SKILL_TEXT, 'java', ''), SKILL_TEXT)
 })
 
-// A made-up station, since the plugin ships its own media station with a guidance file.
-test('a made-up station fixture appends its guide, as brigade-config prints it, after the skill text', () => {
+test('a made-up studio station fixture appends its guide, as brigade-config prints it, after the skill text', () => {
   const fx = stationRepo({
-    'brigade.config.json': JSON.stringify({ station: 'reel' }),
-    'brigade.config-reel.json': JSON.stringify({ maxParallel: 2 }),
-    'brigade.config-reel.md': '# Reel station\n\nCut on the beat. Never read frames into a hosted model.\n',
+    'brigade.config.json': JSON.stringify({ station: 'studio' }),
+    'brigade.config-studio.json': JSON.stringify({ maxParallel: 2 }),
+    'brigade.config-studio.md': '# Studio station\n\nCut on the beat. Never read frames into a hosted model.\n',
   })
   const resolved = JSON.parse(fx.config('resolve', '--json').stdout)
-  assert.equal(resolved.station.id, 'reel')
+  assert.equal(resolved.station.id, 'studio')
   assert.equal(resolved.station.guidance.length, 1)
-  const printed = fx.config('station', 'guidance', 'reel').stdout
-  const text = withStationGuide(SKILL_TEXT, 'reel', printed)
+  const printed = fx.config('station', 'guidance', 'studio').stdout
+  const text = withStationGuide(SKILL_TEXT, 'studio', printed)
   assert.ok(text.startsWith(SKILL_TEXT))
   const added = text.slice(SKILL_TEXT.length)
   assert.ok(added.startsWith('\n\n' + GUIDE_HEADING + '\n'))
-  assert.match(added, /brigade-config station guidance reel/)
+  assert.match(added, /brigade-config station guidance studio/)
   assert.match(added, /Cut on the beat\./)
   assert.doesNotMatch(added, /<!-- brigade station guidance/)
   assert.ok(!added.includes(fx.root))
