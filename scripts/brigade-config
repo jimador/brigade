@@ -175,6 +175,9 @@ const STATION_FIELDS = {
     unit: T.string,
   }), 'name'),
   storage: T.fields({ classes: T.any, budgetGb: T.positive, minFreeGb: T.atLeastZero, patterns: T.any }),
+  // Tool calls a station refuses for subagents while it is active: reads of matching files and
+  // tools with matching names. The hooks module enforces it; the main session is never guarded.
+  toolGuard: T.fields({ reason: req(T.string), denyReads: T.regexes, denyTools: T.regexes }),
   // review is shared with the core review settings (dimensions, redTeam), so other keys pass.
   review: T.fields({
     lenses: T.list(T.fields({ id: req(T.string), title: req(T.string), lens: req(T.string) }), 'id'),
@@ -740,6 +743,7 @@ function withAbsolutePaths(data, file) {
       return kind
     })
   }
+  if (isPlainObject(out.review) && typeof out.review.bar === 'string') out.review = { ...out.review, bar: abs(out.review.bar) }
   return out
 }
 

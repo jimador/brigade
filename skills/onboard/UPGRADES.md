@@ -112,6 +112,31 @@ only versioned headings, so it is never applied before then.
   `schemas/brigade-stations.schema.json` describes the output. The /config menu's default
   station, `code`, no longer beats a `station` named in `.brigade/config.md` or a base file.
   The eval judge reasons before it rules, so it no longer contradicts its own reasoning.
+#### Media
+
+- touches: none
+- what (media station): the plugin ships a `media` station (`config/config-media.json` and its
+  guidance `config/config-media.md`) for short video. Twelve kinds: identity, keyframe, i2v,
+  v2v-insert, restore and audio run on the proxies with champion review; plate, asset3d, layout,
+  comp, assembly and qa run on the new `brigade:brigade-media-cook`, and
+  `brigade:brigade-media-critic` judges two packs labelled only A and B. It brings a media packet
+  template, rules V1 to V6, seed notes, kind overlays, a seven-dimension quality bar template,
+  media review lenses, a `gpu` capacity, a `blender` mutex, a `disk` budget and storage classes.
+  Nothing changes for a repo that does not pick it.
+- what (media privacy): the station's own setting `privacy.hostedJudging` (`local-only` by
+  default, `people-free-only`, `allowed`) decides whether pictures may reach a hosted judge.
+  `local-only` judges with a local runner (`judge.localCommand`; Brigade ships no model), reads
+  metadata only in review, turns the qa rubric off, and sets the station's new `toolGuard`.
+- what (tool guard): any station may set `toolGuard: { reason, denyReads, denyTools }` to have
+  subagent reads of matching files and calls of matching tools refused while it is active. The
+  main session is never guarded. A string `review.bar` in a station file now resolves against
+  that file's folder.
+- what (media checks): `scripts/brigade-media-check` measures clips with ffmpeg only (`qa`:
+  size, fps, frames, duration, black and frozen frames, cuts, loudness, true peak, and a
+  frame-rate chain with no minterpolate), runs optional local adapters (`wer`, `syncnet`,
+  `identity`, each exit 3 when its tool is missing), the local judge (`judge`), and two bounded
+  corrections (`sync-offset`, `beat-align`, exit 2 past their bound). No network, no model.
+- what (legacy install): `install.sh --legacy` copies the two media agents.
 #### Store
 
 - touches: none

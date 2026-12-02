@@ -64,11 +64,11 @@ test_profiles_doctor_names_file_and_key() {
 
 test_profiles_station_ids_match_file_names_exactly() {
   base="$(stations_setup case)"
-  printf '{}\n' >"$base/repo/brigade.config-Media.json"
-  if stations_cfg "$base" doctor --station media >"$base/out" 2>&1; then
-    fail "doctor matched config-Media.json for station media"
+  printf '{}\n' >"$base/repo/brigade.config-Studio.json"
+  if stations_cfg "$base" doctor --station studio >"$base/out" 2>&1; then
+    fail "doctor matched config-Studio.json for station studio"
   fi
-  grep -Fq 'unknown station "media"' "$base/out" || fail "doctor did not call media unknown: $(cat "$base/out")"
+  grep -Fq 'unknown station "studio"' "$base/out" || fail "doctor did not call studio unknown: $(cat "$base/out")"
 }
 
 test_profiles_stations_listing() {

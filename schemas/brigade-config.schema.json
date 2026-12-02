@@ -839,6 +839,31 @@
             "patterns": {}
           },
           "type": "object"
+        },
+        "toolGuard": {
+          "additionalProperties": false,
+          "description": "Tool calls refused for subagents while this station is active: a Read of a file whose path matches denyReads, or any tool whose name matches denyTools. Patterns are case-insensitive regular expressions. The main session is never guarded.",
+          "properties": {
+            "denyReads": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "denyTools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
         }
       },
       "type": "object"
@@ -1429,6 +1454,31 @@
     },
     "tier": {
       "$ref": "#/definitions/Tier"
+    },
+    "toolGuard": {
+      "additionalProperties": false,
+      "description": "Tool calls refused for subagents while this station is active: a Read of a file whose path matches denyReads, or any tool whose name matches denyTools. Patterns are case-insensitive regular expressions. The main session is never guarded.",
+      "properties": {
+        "denyReads": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "denyTools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
     },
     "workingMemory": {
       "type": "boolean"

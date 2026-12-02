@@ -131,6 +131,94 @@ with `brigade-ledger lint`, and turn a winning recipe into a knowledge-base note
 - Work still lives in git, and every cook works in its own worktree. The `worktreeRoot`
   setting picks where worktrees go (default `.brigade/worktrees`).
 
+## Media station
+
+The plugin ships a `media` station for short video. Pick it with `--station media` or
+`- station: media` in `.brigade/config.md`. Generation kinds (identity, keyframe, i2v,
+v2v-insert, restore, audio) run on the proxies and go through champion review; scripting kinds
+(plate, asset3d, layout, comp, assembly) and qa run on the media cook. Every metric comes from
+`scripts/brigade-media-check`, which uses ffmpeg and local tools only and never a hosted service.
+
+Whether pictures may reach a hosted model is the station's own setting, and the default keeps
+everything on your machine:
+
+```json
+{ "stationSettings": { "media": { "privacy": { "hostedJudging": "local-only" } } } }
+```
+
+`local-only` judges with a local runner, reviews read metadata only, and refuses image and
+video reads for every subagent. `people-free-only` lets outputs labelled `people-free` go to the
+hosted critic. `allowed` sends contact sheets to it. `brigade-config station show media` lists
+every setting with its default.
+
+### media-cook
+
+`brigade:brigade-media-cook` (haiku) implements scripting packets with ffmpeg, headless Blender
+and edit scripts. It never opens an image or video file; it works from scripts and metric lines,
+so creative judgement stays with the plan and the critics.
+
+### media-critic
+
+`brigade:brigade-media-critic` (sonnet) compares two evidence packs labelled only A and B against
+the dish's quality bar through one lens, and writes a comparative verdict. It never knows which
+side is the current best.
+
+### media-qa
+
+```bash
+brigade-media-check qa clip.mp4 --spec '{ "width": 1080, "height": 1920, "fps": 24, "duration_s": [5, 30], "black_frames": 0, "frozen_frames": 0, "cuts": 0, "loudness_lufs": [-16, 1], "true_peak_dbtp": -1 }'
+brigade-media-check qa clip.mp4 --spec spec.json --cmd "<the recipe command>"
+```
+
+Checks size, frame rate, frame count, duration, black and frozen frames, cuts inside one shot,
+loudness and true peak with ffprobe and ffmpeg, and prints one JSON line per metric with
+`pass`. With `--cmd` it also fails a frame-rate chain that uses minterpolate. Exit 1 means a
+check failed; exit 3 means ffmpeg is missing. `brigade-media-check metrics` lists every metric
+id with its unit and how its threshold reads.
+
+### media adapters
+
+`wer` (word error rate from a local Whisper), `syncnet` (lip sync offset and confidence) and
+`identity` (similarity to a reference from local image embeddings) are optional. Each prints a
+metric line, or `{ "name": ..., "unavailable": "<reason>" }` with exit 3 when its local tool is
+missing, which counts as a missed metric. To turn them on:
+
+- `wer`: install `mlx_whisper` so it is on your PATH; it uses the Whisper weights you already
+  have. `--transcript <file>` skips the model and scores a transcript you have.
+- `syncnet`: install a lip sync model that prints `AV offset` and `Confidence` lines and set
+  `stationSettings.media.adapters.syncnet` to its command (it gets the clip in `MEDIA_CLIP`).
+- `identity`: set `stationSettings.media.adapters.identity` to a command that prints a cosine
+  similarity for the images in `IMAGE_A` and `IMAGE_B`.
+
+### sync-offset
+
+```bash
+brigade-media-check sync-offset clip.mp4 measurements.json --max-ms 120 --out fixed.mp4
+```
+
+Fits the measured offsets (`{ "windows": [{ "t_s": 0, "offset_ms": 80 }] }`) to a drift and
+delays the picture by the growing amount. It refuses, with exit 2 and no output, a correction
+larger than `--max-ms`.
+
+### beat-align
+
+```bash
+brigade-media-check beat-align music.wav beats.json marks.json --max-stretch 6 --out bed.wav
+```
+
+Re-times a music bed so each beat (`{ "times_s": [...] }`) lands on its narration mark, segment
+by segment. It refuses, with exit 2 and no output, any segment that needs more stretch than the
+percent allowed.
+
+### media-local-judge
+
+`brigade-media-check judge --bar <bar> --a <pack> --b <pack> --lens <id> --out <verdict.md>`
+compares two packs through one lens with a vision runner on your machine and writes a
+comparative verdict. Brigade ships no model: set `stationSettings.media.judge.localCommand` to
+a runner that reads `JUDGE_IMAGE_A`, `JUDGE_IMAGE_B` and `JUDGE_PROMPT_FILE` and prints
+`{ "outcome": "A" | "B" | "TIE", "scores": [...], "blockers": [] }`. With no runner it exits 3,
+"judge unavailable", and champion review is skipped.
+
 ## Onboarding and cleanup
 
 `/brigade:onboard` offers the stations you have and records your pick. In a folder with no git
