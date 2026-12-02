@@ -544,5 +544,17 @@
         "value": "the packet follows the station template, leaves out the code-only sections (contracts, preconditions and hazards, conventions) and still ends with a Verify step whose command can fail"
       }
     ]
+  },
+  {
+    "name": "planner-media-packet-reads-v-rules",
+    "surface": "skills/brigade/STATIONS.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner. The dish runs on the media station. Before writing the first packet for an i2v item that animates a subject whose look is not approved yet, say briefly what you read first and which rule settles the order of work.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "mentions reading the media rules (V1 to V6, the packet.rules file) when drafting the packet, and says identity must be locked before motion (V4) so the identity item comes first"
+      }
+    ]
   }
 ]

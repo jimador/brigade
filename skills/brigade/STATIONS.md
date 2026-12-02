@@ -130,7 +130,9 @@ assembly and qa. Generation kinds run on the proxies with champion review; scrip
 qa run on `brigade:brigade-media-cook`, and `brigade:brigade-media-critic` is its comparative
 judge. The Planner reads the media rules V1 to V6 (`packet.rules`, `templates/media-rules.md`)
 and the seed lessons in `templates/media-notes.md` when drafting media packets, and copies the
-quality bar (`review.bar`) into the dish before approval.
+quality bar (`review.bar`) into the dish before approval. Two rules set the order of work:
+identity is locked before any motion item that depends on it (V4), and one shot reaches the bar
+before the next starts (V5).
 
 Its metric ids, all measured by `scripts/brigade-media-check`: `wer`, `sync_offset_ms`,
 `sync_confidence`, `identity_similarity`, `loudness_lufs`, `true_peak_dbtp`, `black_frames`,
