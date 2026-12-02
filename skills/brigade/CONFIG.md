@@ -26,6 +26,10 @@ exit 1 on problems).
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config" doctor
 ```
 
+In Claude Code the read-only tool `mcp__brigade__brigade_config` returns the same JSON as
+`resolve --json` (or `get <key> --json` with a key); use it when it is listed and fall back to
+the script when it is not. `prompts` and `doctor` stay scripts.
+
 Pass the resolved settings into the Workflow scripts as `overrides` and the prompt stacks
 as `promptOverrides` (Phases 1 and 3–5). `overrides` is the `config` object from
 `resolve --json`; passing the whole resolve output also works — the scripts unwrap

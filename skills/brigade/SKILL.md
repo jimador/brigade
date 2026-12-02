@@ -189,6 +189,11 @@ Resolve once per dish (zero model tokens):
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config" writing --json     # writing preset, rules, and checks, by artifact
 ```
 
+When `mcp__brigade__brigade_config`, `mcp__brigade__brigade_station` or `mcp__brigade__busser_dry_run`
+is listed, use it instead of the script it wraps (`resolve --json` or `get`, `station show`, the
+busser's `--json` dry run): same JSON, read-only. Otherwise run the script. A skill text that
+ends in `## Active station guide` already holds the repo station's guidance; do not read it again.
+
 Settings come from five layers, later winning key by key: the built-in defaults,
 `.brigade/config.md` (its `tier` and `verification_gate` only), then the global, team and
 local JSON files.
