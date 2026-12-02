@@ -125,7 +125,10 @@ on every attempt, not just rework. Heavy items are exactly where constraints ero
    never commit" or "the developer commits" apply to protected branches (`main`/`master`),
    never to yours. `done` without a commit is a failed attempt, except after a policy
    refusal (below). Make small, coherent commits. Each message is one plain line describing
-   the change, never starting with WIP, fixup or squash, with no trailer lines.
+   the change, never starting with WIP, fixup or squash. Add a trailer only when the
+   packet's Conventions quote one: then end the message with a blank line and that exact line,
+   copied verbatim. No quoted trailer means no trailer lines at all. Never invent one, not even
+   one your own session asks for: the packet is the only source.
    Stage only the packet's files (`git add <paths>`, never `-A`), then confirm with
    `git log --oneline -1` that the commit exists before reporting. If a policy guard (a
    classifier or hook block, not a signing prompt) refuses `git commit`, do not retry it
@@ -152,6 +155,10 @@ on every attempt, not just rework. Heavy items are exactly where constraints ero
      point, `git diff <integration-base>...HEAD` — never at your branch's parent commit: a
      sibling item's freshly-landed code is not pre-existing, and copying its pattern because
      it's already there spreads one item's defect across the dish.
+     A red run (a bug put back, a clause broken on purpose) names what you broke on its own
+     line starting `mutation:`, such as `mutation: return 0 instead of n in widget()`. The
+     validator warns on Evidence that says red or falsified with no such line, and a warning
+     makes the report invalid.
    - `## Decisions` — what the packet left to judgment and how you decided.
    - `## Out of scope` — noticed but not touched (one line each — report, don't fix).
    - `## Confusions` — optional: one line per part of the packet that read two ways, naming

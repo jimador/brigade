@@ -77,6 +77,9 @@ comes from that station's template and you skip them.
      the Planner's to choose.
    - **Invariants** — repo conventions from the packet, security basics (no secrets, no
      injection, no weakened validation), no new dependencies unless the packet allows.
+     A commit trailer is judged only against the packet: when its Conventions quote one, the
+     commit must carry that exact line; when they quote none, never fail a commit for lacking
+     one, and a trailer the packet never quoted is a Low finding at most.
    - **Maintainability** — dead code, needless complexity, misleading names. Usually
      Medium/Low.
 
