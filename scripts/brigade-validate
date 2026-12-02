@@ -27,6 +27,11 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
 import { SEVERITIES, VERDICT_VALUES, VERDICT } from './lib/schemas.mjs'
+// The artifact store's helpers, used only to check a report's artifacts list. They load here
+// rather than in a static import so that a copy of this script carried somewhere without
+// lib/store.mjs still checks everything else; a report that lists artifacts then fails with
+// the load error instead of passing unchecked.
+const store = await import('./lib/store.mjs').catch((err) => ({ loadError: err }))
 
 // The station ids the config defines, as seen from a folder inside the repo, or null when
 // brigade-config cannot be run.
@@ -1464,6 +1469,40 @@ function checkRoadmapBatch(fm, body, problems) {
   checkSectionOrder(body, 'roadmap_batch', BATCH_SECTIONS, problems)
 }
 
+// A cook report may list the outputs it put in the artifact store, one entry per stored item:
+// { id, name, sha256, class }. Each entry has to point at a real store row, so we check the id
+// and hash shapes the store writes and that the class is one the store knows.
+function readReportArtifacts(fm) {
+  if (!store.loadError) return store.parseReportArtifacts(fm)
+  const present = fm.some((l) => /^artifacts:/.test(l))
+  return { present, entries: [], errors: present ? [`cannot check it, lib/store.mjs did not load: ${store.loadError.message}`] : [] }
+}
+
+function reportArtifactProblems(artifacts, problems) {
+  for (const err of artifacts.errors) problems.push(`report artifacts: ${err}`)
+  artifacts.entries.forEach((entry, n) => {
+    const where = `report artifacts[${n}]`
+    const value = (key) => (typeof entry[key] === 'string' ? entry[key].trim() : '')
+    for (const key of ['id', 'name', 'sha256', 'class']) {
+      if (value(key) === '') problems.push(`${where}: missing ${key}`)
+    }
+    const id = value('id')
+    if (id !== '' && !store.ROW_ID.test(id)) problems.push(`${where}: invalid id: ${id} (want 16 lowercase hex characters)`)
+    const sha = value('sha256')
+    if (sha !== '' && !store.SHA256.test(sha)) problems.push(`${where}: invalid sha256: ${sha} (want 64 lowercase hex characters)`)
+    const cls = value('class')
+    if (cls !== '' && !store.CLASSES.includes(store.normalClass(cls))) {
+      problems.push(`${where}: unknown class: ${cls} (allowed: ${store.CLASSES.join('|')})`)
+    }
+  })
+}
+
+// A report that stored its outputs as artifacts may have no branch to point at, because the
+// work lives in the store rather than in git. Every other required key stays required.
+function optionalKeys(doc, artifacts) {
+  return doc === 'report' && artifacts && artifacts.entries.length > 0 ? new Set(['branch']) : new Set()
+}
+
 function validateFile(file, ticketPath = null) {
   const problems = []
   const warnings = []
@@ -1491,7 +1530,9 @@ function validateFile(file, ticketPath = null) {
     return { file, problems, warnings, doc }
   }
 
-  for (const k of contract.keys) if (!keys.has(k)) problems.push(`missing ${doc} key: ${k}`)
+  const artifacts = doc === 'report' ? readReportArtifacts(fm) : null
+  const optional = optionalKeys(doc, artifacts)
+  for (const k of contract.keys) if (!keys.has(k) && !optional.has(k)) problems.push(`missing ${doc} key: ${k}`)
   if (['report', 'verdict', 'plan_check', 'brief', 'analyst', 'roadmap', 'roadmap_node', 'roadmap_batch'].includes(doc)) {
     checkPlaceholderModel(fm, warnings)
   }
@@ -1713,6 +1754,7 @@ function validateFile(file, ticketPath = null) {
           }
         }
       }
+      if (artifacts.present) reportArtifactProblems(artifacts, problems)
       checkRedRun(body, warnings)
       break
     }

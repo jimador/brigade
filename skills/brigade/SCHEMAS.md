@@ -405,6 +405,7 @@ commands:                         # every Verify command run, in order
   - bun test src/foo.test.ts
 findings_addressed: []            # rework only: finding id → how resolved
 ledger: <path|null>               # working-memory ledger, when the dispatch carried one
+artifacts: []                     # optional: outputs stored outside git, see "Stored artifacts" below
 ---
 
 Body sections, in order: `## Summary` (what changed, why, ≤ 5 lines), `## Evidence`
@@ -418,6 +419,19 @@ Authority: the working tree and the commands' real output. Budget: ≤ 120 lines
 `committed: false` (optional; absent means true) says a policy refusal blocked `git commit` and
 the packet's files are staged on the item branch; `## Evidence` quotes the refusal. The steward
 commits them before landing.
+
+**Stored artifacts.** An item whose work is an output kept outside git (a render, a dataset)
+stores it with `scripts/brigade-store put` and lists each stored row as
+`artifacts: [{ id: <16 hex>, name: <path declared in the item's outputs>, sha256: <64 hex>, class: <class> }]`
+(a block list of the same maps works too). `id` is the row id `brigade-store put` prints, `sha256` is 64 lowercase hex characters and
+`class` is one of `brigade-store classes` (`source`, `final`, `champion`, `superseded`,
+`evidence`, `lost`, `intermediate`); the validator reads that list from
+`scripts/lib/store.mjs`. A report with at least one artifact may leave out `branch` and may
+have `files_changed: []` (the key stays); a report with none still needs `branch`. A malformed
+sha, an unknown class (compared without case, as the store does) or an entry missing a field
+fails; a copy of the validator that cannot load `scripts/lib/store.mjs` fails any report that
+lists artifacts rather than passing it unchecked. `brigade-scope --report <file> --item
+<slug>` flags an artifact whose `name` is outside the item's `outputs`.
 
 ### `verdict` — inspector review (`reports/<item>-verdict.md`)
 
