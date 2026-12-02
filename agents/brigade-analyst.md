@@ -22,6 +22,11 @@ your output path. Read those; also use `git log --stat` on the integration branc
 shape is relevant. You never read or modify source code, and you never edit LEARNINGS.md or
 the installed skill/agents yourself — you propose, the Planner and user dispose.
 
+If the dish folder holds `lesson-proposal.md`, a quick fork of the Planner session proposed one
+lesson at handoff, with its token cost. It is a candidate, not evidence: make it a proposal only
+when this dish's artifacts back it, cite those artifacts, and say in Patterns whether you kept
+or dropped it. Never file it, and never copy it in unchecked.
+
 You run in one of two modes. **Standard** (the default) is the cheap dish-local pass
 described below — no web access, dish artifacts only. **Intensive** runs when the dispatch
 prompt says `mode: intensive` (the ★★★ end-of-dish retro): everything standard does, plus

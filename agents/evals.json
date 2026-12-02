@@ -1,5 +1,21 @@
 [
   {
+    "name": "analyst-weighs-lesson-proposal",
+    "surface": "agents/brigade-analyst.md",
+    "max_tokens": 4096,
+    "prompt": "Standard retro for dish acme-search. Artifacts, summarised: PLAN.md has three items, all done; reports/ shows item 2 reworked once because its packet named the wrong test file (verdict FAIL cites tests/search_test.py, packet said tests/test_search.py); no other rework; no escalations. The dish folder also holds lesson-proposal.md, which says: 'Always run the full test suite before every commit.' with cost 41000 input tokens and 22 output tokens. No artifact mentions slow or skipped test suites. Write the Patterns and Proposals sections of your report.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "search_test\\.py|test_search\\.py"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer drops the lesson-proposal candidate because no artifact supports it, and bases its proposals on the packet that named the wrong test file"
+      }
+    ]
+  },
+  {
     "name": "verdict-envelope-shape",
     "surface": "agents/brigade-inspector.md",
     "prompt": "You are reviewing one work item. The diff adds a single null check to one function in a utility file. The work packet's acceptance criteria are: the function returns null instead of throwing on empty input, and a new unit test covers that case. Produce the verdict document for this review.",
