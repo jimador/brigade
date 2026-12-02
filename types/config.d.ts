@@ -115,7 +115,63 @@ export interface StationFields {
   corrections?: Array<{ name: string; command: string; bounds: unknown }>
   settings?: StationSetting[]
   /** Profile changes switched on by a setting's value, applied after the settings resolve. */
-  overrides?: Array<{ when: { setting: string; in: string[] }; set: StationFields }>
+  overrides?: Array<{ when: { setting: string; in: string[] }; set: StationFragment }>
+}
+
+/**
+ * A kind as an override fragment gives it: every field optional. The fragment merges into the kind
+ * with the same id, so it names only what changes; a kind the station does not have yet still
+ * needs an agent once merged, and doctor checks that.
+ */
+export interface KindFragment {
+  id?: KebabId
+  agent?: AgentRef
+  heavyAgent?: AgentRef
+  enabled?: boolean
+  heavy?: boolean
+  ladder?: AgentRef[]
+  triggers?: string[]
+  gate?: string[]
+  evidence?: string[]
+  verify?: { runner?: string; probe?: string }
+  rubric?: boolean | string
+  prompt?: string
+  agentSpec?: Partial<KindAgentSpec>
+  metrics?: Array<{ name?: string; command?: string; threshold?: number | string; required?: boolean }>
+  forbid?: string[]
+  compare?: 'none' | 'champion' | {
+    mode?: 'champion'
+    agent?: AgentRef
+    command?: string
+    requireLabels?: string[]
+    fallback?: { agent?: AgentRef; command?: string }
+  }
+}
+
+/**
+ * What an override merges into its station: any piece of the station fields apart from settings
+ * and overrides, with nothing required at any depth. The merge fills the rest in from the
+ * station, the same way one config layer patches another, and doctor checks the station as merged.
+ */
+export interface StationFragment {
+  kinds?: KindFragment[]
+  evidence?: { kinds?: Array<{ id?: KebabId; patterns?: string[] }> }
+  packet?: { template?: string; rules?: string; rulePrefix?: string; sizeBar?: { files?: number; lines?: number } }
+  handoff?: {
+    review?: string[]
+    apply?: { dryRun?: string; command?: string; effects?: 'none' | 'reversible' | 'physical' }
+  }
+  resources?: Array<{ name?: string; kind?: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string }>
+  storage?: { classes?: unknown; budgetGb?: number; minFreeGb?: number; patterns?: unknown }
+  toolGuard?: { reason?: string; denyReads?: string[]; denyTools?: string[] }
+  review?: {
+    lenses?: Array<{ id?: string; title?: string; lens?: string }>
+    bar?: unknown
+    outputsRead?: 'full' | 'metadata'
+    [key: string]: unknown
+  }
+  knowledge?: { tag?: string }
+  corrections?: Array<{ name?: string; command?: string; bounds?: unknown }>
 }
 
 /** The busser's settings: the cleanup role that sweeps finished dishes. */

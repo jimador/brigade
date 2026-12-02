@@ -1,6 +1,6 @@
 // Small configs that must satisfy the types: the shipped defaults, the empty code station, and
 // two language stations. tsc checks them in the gate.
-import type { BrigadeConfigFile } from './config'
+import type { BrigadeConfigFile, Kind, KindFragment, StationFields, StationFragment } from './config'
 
 // tsc reads JSON strings as plain string, so config/config.json itself is checked against the
 // generated schema instead (brigade-config doctor --file config/config.json --full). This
@@ -52,3 +52,23 @@ export const lab = {
     },
   }],
 } satisfies BrigadeConfigFile
+
+// A made-up lights station whose override tightens one kind's gate. The fragment names the kind
+// by id and leaves its agent out, since the merge keeps the agent the station already gave it.
+export const lights = {
+  kinds: [{ id: 'show', agent: 'brigade:brigade-cook', gate: ['./scripts/check-show'] }],
+  settings: [{ name: 'preview.target', type: 'enum', values: ['simulator', 'controller'], default: 'simulator', description: 'Where a show plays.' }],
+  overrides: [{
+    when: { setting: 'preview.target', in: ['controller'] },
+    set: { kinds: [{ id: 'show', gate: ['./scripts/check-show --strict'] }], packet: { sizeBar: { files: 4 } } },
+  }],
+} satisfies BrigadeConfigFile
+
+// The fragment types are written out by hand, so these keep them in step with the full ones:
+// the same keys, and any whole kind or profile is also a valid fragment.
+type SameKeys<A, B> = [Exclude<A, B> | Exclude<B, A>] extends [never] ? true : false
+type OverridableFields = Omit<StationFields, 'settings' | 'overrides'>
+export const fragmentKeys: SameKeys<keyof StationFragment, keyof OverridableFields> = true
+export const kindFragmentKeys: SameKeys<keyof KindFragment, keyof Kind> = true
+export const wholeKindIsAFragment = (kind: Kind): KindFragment => kind
+export const wholeProfileIsAFragment = (fields: OverridableFields): StationFragment => fields

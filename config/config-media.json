@@ -557,7 +557,6 @@
         "kinds": [
           {
             "id": "identity",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
@@ -565,7 +564,6 @@
           },
           {
             "id": "keyframe",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
@@ -573,7 +571,6 @@
           },
           {
             "id": "i2v",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
@@ -581,7 +578,6 @@
           },
           {
             "id": "v2v-insert",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
@@ -589,7 +585,6 @@
           },
           {
             "id": "restore",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
@@ -597,7 +592,6 @@
           },
           {
             "id": "audio",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
@@ -605,7 +599,6 @@
           },
           {
             "id": "qa",
-            "agent": "brigade:brigade-media-cook",
             "rubric": false
           }
         ],
@@ -635,7 +628,6 @@
         "kinds": [
           {
             "id": "identity",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic",
@@ -649,7 +641,6 @@
           },
           {
             "id": "keyframe",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic",
@@ -663,7 +654,6 @@
           },
           {
             "id": "i2v",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic",
@@ -677,7 +667,6 @@
           },
           {
             "id": "v2v-insert",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic",
@@ -691,7 +680,6 @@
           },
           {
             "id": "restore",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic",
@@ -705,7 +693,6 @@
           },
           {
             "id": "audio",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic",
@@ -719,7 +706,6 @@
           },
           {
             "id": "qa",
-            "agent": "brigade:brigade-media-cook",
             "rubric": false
           }
         ],
@@ -739,7 +725,6 @@
         "kinds": [
           {
             "id": "identity",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic"
@@ -747,7 +732,6 @@
           },
           {
             "id": "keyframe",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic"
@@ -755,7 +739,6 @@
           },
           {
             "id": "i2v",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic"
@@ -763,7 +746,6 @@
           },
           {
             "id": "v2v-insert",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic"
@@ -771,7 +753,6 @@
           },
           {
             "id": "restore",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic"
@@ -779,7 +760,6 @@
           },
           {
             "id": "audio",
-            "agent": "brigade:brigade-proxy",
             "compare": {
               "mode": "champion",
               "agent": "brigade:brigade-media-critic"

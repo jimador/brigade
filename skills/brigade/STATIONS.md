@@ -268,7 +268,7 @@ field name, one per line.
 | `overrides.when` | The condition: a setting and the values that switch the override on. |
 | `overrides.when.setting` | The setting the condition reads. |
 | `overrides.when.in` | The values that switch it on. |
-| `overrides.set` | The profile fields merged in when it is on. |
+| `overrides.set` | A piece of the profile merged in when it is on; nothing in it is required. |
 | `stationSettings` | The values you chose for a station's settings, under the station's id. |
 | `events` | Where execute reports item transitions; any layer except a committed team file may set it. |
 | `events.sink` | `{ "file": <path> }` or `{ "command": [argv] }`; gets one JSON line per transition and never blocks the dish. |
@@ -320,7 +320,8 @@ station, and Brigade itself declares none. Three fields work together:
 - `settings` declares each setting: a dotted `name`, an optional `type` (`enum` or
   `string`) and `values`, a `default` and a one-line `description`.
 - `overrides` lists profile changes: `when` a setting's value is `in` a list, `set` merges a
-  fragment into the station's fields.
+  fragment into the station's fields. Kinds merge by `id` and resources by `name`, so a fragment
+  names only what changes: a kind's `id` and its new `gate`, without restating its `agent`.
 - `stationSettings` holds the values you pick, in any layer, under the station id. A dotted
   name maps onto nested JSON.
 
@@ -349,7 +350,11 @@ The value, in `.brigade/config.local.json` or any other layer:
 
 `brigade-config get stationSettings.lights.preview.target` prints the value and the layer it
 came from, or the declared default. `doctor` fails an undeclared setting, a value outside
-`values`, and an override that names an unknown setting.
+`values`, and an override that names an unknown setting. It checks an override's `set` on its
+own only for types and unknown keys, then checks the station as it would be with the override
+merged in, so a fragment that adds a kind with no `agent` fails. When an override is on,
+`brigade-config get kinds --json` names it as the source, like
+`override:preview.target=controller`.
 
 ## Kinds and routing
 
