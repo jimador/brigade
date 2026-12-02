@@ -311,8 +311,8 @@ Both off by default. See [`skills/brigade/GRAPHITE.md`](../skills/brigade/GRAPHI
   "kb": {
     "enabled": true,
     "cli": "your-kb-cli",
-    "search_args": ["search", "--tags", "brigade,heuristic,active", "--json", "--limit", "50"],
-    "ingest_args": ["ingest"]
+    "search_args": ["search", "--tags", "brigade,heuristic,active,station-{station}", "--json", "--limit", "50"],
+    "ingest_args": ["ingest", "--tags", "brigade,heuristic,active,station-{station}"]
   }
 }
 ```
@@ -322,6 +322,15 @@ cross-repo heuristics at dish start and to file new ones at retro. When the CLI 
 Brigade skips it silently, so no vendor is ever required. Without a knowledge base,
 heuristics collect in `.brigade/LEARNINGS.md`, and a team may commit them to
 `skills/brigade/policies/heuristics.md`.
+
+A comma-separated tag segment that holds `{station}` keeps a station's lessons apart from code
+lessons. `brigade-config` fills it in for the active station: the station's `knowledge.tag`
+when it sets one, otherwise the segment with the station id in place of `{station}`, so
+`station-{station}` becomes `station-lights` on a `lights` station. On the code station the
+segment is dropped with its comma, leaving `brigade,heuristic,active`. It works the same in a
+joined `--tags=...` argument. An unknown station is an error (`resolve --json` reports
+`valid: false`), and arguments with no placeholder are passed as written. Every reader gets the
+expanded arguments from `brigade-config resolve --station <id> --json` or `get kb.search_args`.
 
 ## Context sources
 
