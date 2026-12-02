@@ -284,6 +284,15 @@ brigade-busser --dish rate-limit --items-only --apply --record
 
 The second line runs only when the first lists something under `would_remove`.
 
+## Champion review at handoff
+
+When execute's ledger carries `champion_review`, the handoff lists that block: each target,
+its outcome, the new champion and the previous one, and the judge. It shows only champions: a
+losing or skipped output is never shown as a result, only counted. While
+`review.compare.gating` is false, mark every promotion "judge unvalidated". The previous
+champion stays in the store as `superseded`, so the human can revert a promotion at this
+checkpoint; there is no extra pause for it.
+
 ## Fresh inspector pass for paths that skip the gate
 
 Four paths skip the gate quietly: a commit you made directly to the integration branch, a

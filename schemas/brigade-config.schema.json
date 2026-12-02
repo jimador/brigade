@@ -497,6 +497,10 @@
       "additionalProperties": {},
       "properties": {
         "bar": {},
+        "compare": {
+          "$ref": "#/definitions/ReviewCompare",
+          "description": "Champion review settings."
+        },
         "dimensions": {
           "items": {
             "$ref": "#/definitions/IdEntry"
@@ -629,8 +633,39 @@
         }
       },
       "required": [
+        "compare",
         "dimensions",
         "redTeam"
+      ],
+      "type": "object"
+    },
+    "ReviewCompare": {
+      "additionalProperties": {},
+      "description": "Champion review: how many comparative critics run, whether the judge's outcome gates a promotion, and the saved benchmark score that earns that right. Only the operator turns gating on, and only after brigade-judge-score passes on the judge.",
+      "properties": {
+        "critics": {
+          "description": "How many comparative critics run; null means one per station review lens. A whole number, 1 or more.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "gating": {
+          "description": "true lets the judge's outcome gate promotions; while false each promotion is marked judge unvalidated.",
+          "type": "boolean"
+        },
+        "scoreRecord": {
+          "description": "Path to a saved passing brigade-judge-score output; null when there is none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "critics",
+        "gating",
+        "scoreRecord"
       ],
       "type": "object"
     },
@@ -843,6 +878,30 @@
           "additionalProperties": {},
           "properties": {
             "bar": {},
+            "compare": {
+              "additionalProperties": {},
+              "properties": {
+                "critics": {
+                  "description": "How many comparative critics run; null means one per station review lens. A whole number, 1 or more.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "gating": {
+                  "description": "true lets the judge's outcome gate promotions; while false each promotion is marked judge unvalidated.",
+                  "type": "boolean"
+                },
+                "scoreRecord": {
+                  "description": "Path to a saved passing brigade-judge-score output; null when there is none.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
             "lenses": {
               "items": {
                 "additionalProperties": false,

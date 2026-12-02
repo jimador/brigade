@@ -1,0 +1,437 @@
+#!/usr/bin/env node
+// brigade-champion: keeps the best output so far for one quality dimension (the champion) and
+// decides whether new work (the challenger) takes its place. Execute calls it in three steps:
+//
+//   prepare  checks the metric gates, then writes the pairing file: which recipe a blind judge
+//            sees as A and which as B. The side is picked by a seeded random number, so the
+//            same seed gives the same sides. Each pack is linked into the pairing folder under
+//            a neutral name (packs/<pair>-A, packs/<pair>-B) so even a path cannot tell a judge
+//            which side is which. What it prints never says which side is the champion.
+//   decide   reads the judges' verdicts back through the pairing file and rules WIN, LOSE or TIE.
+//   record   promotes a WIN: writes champions/<target>.md and asks the store to keep the new
+//            champion and mark the old one superseded. The old one is never deleted, so the
+//            human can revert at handoff.
+//
+// Usage:
+//   brigade-champion prepare --dish-dir <dir> --item <slug> --target <dimension>
+//       --challenger <recipe id> --challenger-pack <path> --bar <path> --metrics <file>
+//       --seed <n> --out <pairing file> [--require-labels l1,l2] [--json]
+//   brigade-champion decide --pairing <file> --verdicts <dir> --bar <path> --metrics <file>
+//       --target <dimension> [--json]
+//   brigade-champion record --dish-dir <dir> --decision <decide --json output file>
+//       [--judge <agent name or command>] [--judge-validated true|false] [--json]
+//   brigade-champion current --dish-dir <dir> --target <dimension> [--json]
+//
+// The store is BRIGADE_STORE when set, else brigade-store beside this script. It answers
+// "<store> labels <id>" (one label per line) and "<store> reclass <id> <class>".
+//
+// Exit codes: 0 done (any outcome), 1 record could not finish its store calls,
+// 2 usage error or unreadable input.
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import {
+  barDimensions, checkMetricGates, comparisonProblems, parseBlocker, readDocFile, readMetricsReport, readQualityBar,
+} from './lib/quality.mjs'
+
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
+const TARGET = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+// A mean drop this large on any dimension loses outright, whatever the target did.
+const MAX_DROP = -1.0
+const EPSILON = 1e-9
+
+function die(message) {
+  console.error('brigade-champion: ' + message)
+  process.exit(2)
+}
+
+function args(argv, options, required) {
+  let parsed
+  try {
+    parsed = parseArgs({ args: argv, options: { ...options, json: { type: 'boolean' } }, strict: true, allowPositionals: false })
+  } catch (err) {
+    die(err.message)
+  }
+  for (const k of required) if (parsed.values[k] === undefined || parsed.values[k] === '') die('--' + k + ' is required')
+  return parsed.values
+}
+
+function readJson(file, what) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (err) {
+    die('cannot read the ' + what + ' ' + file + ': ' + err.message)
+  }
+}
+
+function bar(file, target) {
+  let fm
+  try {
+    fm = readQualityBar(file).fm
+  } catch (err) {
+    die('cannot read the quality bar ' + file + ': ' + err.message)
+  }
+  if (target !== undefined && !barDimensions(fm).has(target)) {
+    die('target ' + target + ' is not a dimension of the bar (dimensions: ' + [...barDimensions(fm)].join(', ') + ')')
+  }
+  return fm
+}
+
+function gates(barFm, metricsFile) {
+  let metrics
+  try {
+    metrics = readMetricsReport(metricsFile)
+  } catch (err) {
+    die('cannot read the metrics report ' + metricsFile + ': ' + err.message)
+  }
+  return checkMetricGates(barFm.metric_gates, metrics)
+}
+
+function checkTarget(target) {
+  if (!TARGET.test(target)) die('--target must be letters, digits, dashes or underscores (got ' + JSON.stringify(target) + ')')
+}
+
+function championFile(dishDir, target) {
+  return path.join(dishDir, 'champions', target + '.md')
+}
+
+// The current champion for a target, from its record, or nulls when there is none.
+function currentChampion(dishDir, target) {
+  const file = championFile(dishDir, target)
+  if (!fs.existsSync(file)) return { champion: null, champion_pack: null, previous: null, previous_pack: null, file }
+  let fm
+  try {
+    fm = readDocFile(file).fm
+  } catch (err) {
+    die('cannot read the champion record ' + file + ': ' + err.message)
+  }
+  const text = (v) => (typeof v === 'string' && v.trim() !== '' ? v : null)
+  return { champion: text(fm.champion), champion_pack: text(fm.champion_pack), previous: text(fm.previous), previous_pack: text(fm.previous_pack), file }
+}
+
+// mulberry32: a small seeded random number generator, so a seed always gives the same sides.
+export function mulberry32(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+export function championSide(seed) {
+  return mulberry32(seed)() < 0.5 ? 'A' : 'B'
+}
+
+function writeAtomic(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = path.join(path.dirname(file), '.' + path.basename(file) + '.' + process.pid + '.tmp')
+  fs.writeFileSync(tmp, text)
+  fs.renameSync(tmp, file)
+}
+
+function storeBin() {
+  return process.env.BRIGADE_STORE || path.join(SELF_DIR, 'brigade-store')
+}
+
+// Runs one store command. missing is true when there is no store to run at all.
+function runStore(argv) {
+  try {
+    const out = execFileSync(storeBin(), argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    return { ok: true, out }
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'EACCES') return { ok: false, missing: true, error: 'store not available' }
+    const said = String(err.stderr || '').trim().split('\n')[0]
+    return { ok: false, missing: false, error: said || 'exit ' + err.status }
+  }
+}
+
+// The first required label either side lacks, or null when both carry them all.
+function missingLabel(required, ids) {
+  for (const id of ids) {
+    const r = runStore(['labels', id])
+    if (!r.ok) return required[0] + (r.missing ? ' (store not available)' : ' (store labels failed for ' + id + ': ' + r.error + ')')
+    const have = new Set(r.out.split('\n').map((l) => l.trim()).filter(Boolean))
+    for (const label of required) if (!have.has(label)) return label
+  }
+  return null
+}
+
+// Links a pack into the pairing folder under a neutral name. Replaces an old link, never a
+// real file or folder.
+function linkPack(link, target) {
+  let st = null
+  try {
+    st = fs.lstatSync(link)
+  } catch { /* nothing there yet */ }
+  if (st && !st.isSymbolicLink()) die('refusing to replace ' + link + ': it is not a link')
+  if (st) fs.unlinkSync(link)
+  fs.mkdirSync(path.dirname(link), { recursive: true })
+  fs.symlinkSync(target, link)
+}
+
+// One line on the gates, for the steward to pass on: the failing gates and why, or that all passed.
+function gateSummary(gate) {
+  if (!gate.gates.length) return 'no metric gates'
+  const failed = gate.gates.filter((g) => !g.pass)
+  if (!failed.length) return 'all gates pass: ' + gate.gates.map((g) => g.name).join(', ')
+  return failed.map((g) => g.name + ': ' + g.reason).join('; ')
+}
+
+function prepare(argv) {
+  const o = args(argv, {
+    'dish-dir': { type: 'string' }, item: { type: 'string' }, target: { type: 'string' },
+    challenger: { type: 'string' }, 'challenger-pack': { type: 'string' }, bar: { type: 'string' },
+    metrics: { type: 'string' }, seed: { type: 'string' }, out: { type: 'string' }, 'require-labels': { type: 'string' },
+  }, ['dish-dir', 'item', 'target', 'challenger', 'challenger-pack', 'bar', 'metrics', 'seed', 'out'])
+  checkTarget(o.target)
+  if (!/^-?\d+$/.test(o.seed)) die('--seed must be a whole number (got ' + o.seed + ')')
+  const seed = Number(o.seed)
+  const barFm = bar(o.bar, o.target)
+  const gate = gates(barFm, o.metrics)
+  const cur = currentChampion(o['dish-dir'], o.target)
+  const result = { gates: gate.pass ? 'pass' : 'fail', gateDetail: gateSummary(gate), champion: cur.champion, pairing: null, pairs: [], missingLabel: null }
+  if (gate.pass) {
+    const out = path.resolve(o.out)
+    const challengerPack = path.resolve(o['challenger-pack'])
+    if (!fs.existsSync(challengerPack)) die('the challenger pack ' + challengerPack + ' does not exist')
+    const pairing = {
+      item: o.item, target: o.target, seed, champion: cur.champion, challenger: o.challenger,
+      challenger_pack: challengerPack, champion_pack: cur.champion_pack, pairs: [],
+    }
+    if (cur.champion) {
+      if (!cur.champion_pack || !fs.existsSync(cur.champion_pack)) die('the champion pack ' + cur.champion_pack + ' named in ' + cur.file + ' does not exist')
+      if (cur.champion === o.challenger) die('the challenger ' + o.challenger + ' is already the champion for ' + o.target)
+      const side = championSide(seed)
+      const sides = side === 'A'
+        ? { a: cur.champion, b: o.challenger, aSrc: cur.champion_pack, bSrc: challengerPack }
+        : { a: o.challenger, b: cur.champion, aSrc: challengerPack, bSrc: cur.champion_pack }
+      const id = 'q1'
+      const aPack = path.join(path.dirname(out), 'packs', id + '-A')
+      const bPack = path.join(path.dirname(out), 'packs', id + '-B')
+      linkPack(aPack, sides.aSrc)
+      linkPack(bPack, sides.bSrc)
+      pairing.pairs.push({
+        pair_id: id, a: sides.a, b: sides.b, a_pack: aPack, b_pack: bPack,
+        a_pack_source: sides.aSrc, b_pack_source: sides.bSrc, champion_side: side,
+      })
+      result.pairs.push({ pair_id: id, a_pack: aPack, b_pack: bPack })
+    }
+    writeAtomic(out, JSON.stringify(pairing, null, 2) + '\n')
+    result.pairing = out
+    const required = (o['require-labels'] || '').split(',').map((l) => l.trim()).filter(Boolean)
+    if (required.length) result.missingLabel = missingLabel(required, [o.challenger, ...(cur.champion ? [cur.champion] : [])])
+  }
+  if (o.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+  else {
+    const lines = ['gates: ' + result.gates]
+    for (const g of gate.gates) if (!g.pass) lines.push('  ' + g.name + ': ' + g.reason)
+    lines.push('champion: ' + (result.champion || 'none'))
+    if (result.pairing) lines.push('pairing: ' + result.pairing)
+    for (const p of result.pairs) lines.push('pair ' + p.pair_id + ': A ' + p.a_pack + ', B ' + p.b_pack)
+    if (result.missingLabel) lines.push('missing label: ' + result.missingLabel)
+    process.stdout.write(lines.join('\n') + '\n')
+  }
+}
+
+// Verdict files for one pair: <pair_id>.md or <pair_id>--<lens>.md.
+function verdictFiles(dir, id) {
+  return fs.readdirSync(dir).filter((n) => n === id + '.md' || (n.startsWith(id + '--') && n.endsWith('.md'))).sort().map((n) => path.join(dir, n))
+}
+
+const round = (x) => Math.round(x * 10000) / 10000
+const signed = (x) => (x > 0 ? '+' : '') + x.toFixed(2)
+
+function decide(argv) {
+  const o = args(argv, {
+    pairing: { type: 'string' }, verdicts: { type: 'string' }, bar: { type: 'string' },
+    metrics: { type: 'string' }, target: { type: 'string' },
+  }, ['pairing', 'verdicts', 'bar', 'metrics', 'target'])
+  const pairing = readJson(o.pairing, 'pairing file')
+  if (!pairing || typeof pairing !== 'object' || !Array.isArray(pairing.pairs) || typeof pairing.challenger !== 'string') {
+    die(o.pairing + ' is not a pairing file (it needs challenger and pairs)')
+  }
+  const barFm = bar(o.bar, o.target)
+  const dims = barDimensions(barFm)
+  const gate = gates(barFm, o.metrics)
+  if (pairing.pairs.length && !fs.existsSync(o.verdicts)) die('cannot read the verdicts folder ' + o.verdicts)
+
+  const diffs = {}
+  const blockers = { challenger: new Set(), champion: new Set() }
+  let count = 0
+  for (const pair of pairing.pairs) {
+    if (!pair || !['A', 'B'].includes(pair.champion_side) || typeof pair.pair_id !== 'string') die('a pair in ' + o.pairing + ' needs pair_id and champion_side A or B')
+    const files = verdictFiles(o.verdicts, pair.pair_id)
+    if (!files.length) die('pair ' + pair.pair_id + ' has no verdict in ' + o.verdicts)
+    for (const file of files) {
+      let cmp
+      try {
+        cmp = readDocFile(file).fm.comparison
+      } catch (err) {
+        die('cannot read the verdict ' + file + ': ' + err.message)
+      }
+      const problems = comparisonProblems(cmp, { dimensions: dims })
+      if (problems.length) die(file + ': ' + problems.join('; '))
+      count++
+      const champ = pair.champion_side === 'A' ? 'a' : 'b'
+      const chall = champ === 'a' ? 'b' : 'a'
+      for (const s of cmp.scores) (diffs[s.dimension] ||= []).push(s[chall] - s[champ])
+      for (const entry of cmp.blockers) {
+        const b = parseBlocker(entry)
+        const who = b.side === pair.champion_side ? 'champion' : 'challenger'
+        blockers[who].add(b.text.trim().toLowerCase())
+      }
+    }
+  }
+
+  const means = {}
+  for (const d of dims) if (diffs[d]) means[d] = diffs[d].reduce((x, y) => x + y, 0) / diffs[d].length
+  let outcome
+  let reason
+  const failed = gate.gates.filter((g) => !g.pass)
+  const drop = Object.entries(means).find(([, m]) => m <= MAX_DROP + EPSILON)
+  const newBlocker = [...blockers.challenger].find((b) => !blockers.champion.has(b))
+  const t = means[o.target]
+  if (failed.length) {
+    outcome = 'LOSE'
+    reason = 'metric gate failed: ' + failed.map((g) => g.name + ' (' + g.reason + ')').join(', ')
+  } else if (!pairing.pairs.length) {
+    outcome = 'WIN'
+    reason = 'first champion'
+  } else if (drop) {
+    outcome = 'LOSE'
+    reason = drop[0] + ' fell by ' + Math.abs(drop[1]).toFixed(2) + ' on average; a drop of 1.0 or more on any dimension loses'
+  } else if (newBlocker) {
+    outcome = 'LOSE'
+    reason = 'the challenger shows a blocker the champion does not: ' + newBlocker
+  } else if (t !== undefined && t > EPSILON) {
+    outcome = 'WIN'
+    reason = o.target + ' rose by ' + t.toFixed(2) + ' on average'
+  } else if (t !== undefined && t < -EPSILON) {
+    outcome = 'LOSE'
+    reason = o.target + ' fell by ' + Math.abs(t).toFixed(2) + ' on average'
+  } else {
+    outcome = 'TIE'
+    reason = (t === undefined ? 'no verdict scored ' + o.target : o.target + ' did not move') + '; a tie keeps the champion'
+  }
+  const roundedMeans = Object.fromEntries(Object.entries(means).map(([k, v]) => [k, round(v)]))
+  const result = {
+    outcome, reason, target: o.target, challenger: pairing.challenger, champion: pairing.champion || null,
+    challenger_pack: pairing.challenger_pack || null, means: roundedMeans, verdicts: count, pairing: path.resolve(o.pairing),
+  }
+  if (o.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+  else {
+    const lines = [outcome]
+    for (const [k, v] of Object.entries(means)) lines.push(k + ': ' + signed(v) + (k === o.target ? ' (target)' : ''))
+    lines.push('reason: ' + reason)
+    process.stdout.write(lines.join('\n') + '\n')
+  }
+}
+
+const yaml = (v) => JSON.stringify(v === undefined ? null : v)
+
+function recordText(r) {
+  return [
+    '---',
+    'doc: champion',
+    'schema: 1',
+    'dish: ' + yaml(r.dish),
+    'role: steward',
+    'model: none',
+    'created: ' + r.created,
+    'target: ' + yaml(r.target),
+    'champion: ' + yaml(r.champion),
+    'champion_pack: ' + yaml(r.champion_pack),
+    'previous: ' + yaml(r.previous),
+    'previous_pack: ' + yaml(r.previous_pack),
+    'outcome: WIN',
+    'judge: ' + yaml(r.judge),
+    'judge_validated: ' + (r.judge_validated ? 'true' : 'false'),
+    'scores:' + (r.scores.length ? '' : ' []'),
+    ...r.scores.map((s) => '  - { dimension: ' + yaml(s.dimension) + ', mean: ' + s.mean + ' }'),
+    'pairing: ' + yaml(r.pairing),
+    '---',
+    '',
+    '## Why',
+    '',
+    'Planner: replace this line with one or two lines on why this recipe now holds the champion spot.',
+    '',
+  ].join('\n')
+}
+
+function record(argv) {
+  const o = args(argv, {
+    'dish-dir': { type: 'string' }, decision: { type: 'string' }, judge: { type: 'string' }, 'judge-validated': { type: 'string' },
+  }, ['dish-dir', 'decision'])
+  if (o['judge-validated'] !== undefined && !['true', 'false'].includes(o['judge-validated'])) die('--judge-validated must be true or false')
+  const d = readJson(o.decision, 'decision file')
+  if (!d || typeof d !== 'object' || !['WIN', 'LOSE', 'TIE'].includes(d.outcome)) die(o.decision + ' is not a decide --json output (outcome must be WIN, LOSE or TIE)')
+  const report = { promoted: false, outcome: d.outcome, record: null, champion: null, previous: null, reclass: [] }
+  const finish = (lines, code) => {
+    if (o.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n')
+    else process.stdout.write(lines.join('\n') + '\n')
+    process.exit(code)
+  }
+  if (d.outcome !== 'WIN') finish(['nothing promoted: ' + d.outcome], 0)
+  if (typeof d.target !== 'string') die(o.decision + ' has no target')
+  checkTarget(d.target)
+  if (typeof d.challenger !== 'string' || d.challenger.trim() === '') die(o.decision + ' has no challenger')
+  const dishDir = path.resolve(o['dish-dir'])
+  const cur = currentChampion(dishDir, d.target)
+  let previous
+  let previousPack
+  if (cur.champion === d.challenger) {
+    // A re-run after the record was written: keep the record and its previous, and redo the
+    // store calls, which are safe to repeat.
+    previous = cur.previous
+    previousPack = cur.previous_pack
+  } else {
+    if ((cur.champion || null) !== (d.champion || null)) {
+      die('the champion for ' + d.target + ' is now ' + (cur.champion || 'none') + ', not ' + (d.champion || 'none') + ' as the decision compared against; decide again')
+    }
+    previous = cur.champion
+    previousPack = cur.champion_pack
+    const scores = Object.entries(d.means || {}).filter(([, m]) => typeof m === 'number').map(([dimension, mean]) => ({ dimension, mean }))
+    writeAtomic(cur.file, recordText({
+      dish: path.basename(dishDir), created: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), target: d.target,
+      champion: d.challenger, champion_pack: d.challenger_pack || null, previous, previous_pack: previousPack,
+      judge: o.judge || 'unrecorded', judge_validated: o['judge-validated'] === 'true', scores, pairing: d.pairing || null,
+    }))
+  }
+  Object.assign(report, { promoted: true, record: cur.file, champion: d.challenger, previous })
+  const lines = ['promoted ' + d.challenger + ' to champion for ' + d.target + (previous ? ', replacing ' + previous : ''), 'record: ' + cur.file]
+  const calls = [[d.challenger, 'champion']]
+  if (previous && previous !== d.challenger) calls.push([previous, 'superseded'])
+  let failed = false
+  for (const [id, cls] of calls) {
+    const r = runStore(['reclass', id, cls])
+    report.reclass.push({ id, class: cls, ok: r.ok, error: r.ok ? null : r.error })
+    if (r.ok) lines.push('reclass ' + id + ' ' + cls + ': ok')
+    else {
+      failed = true
+      lines.push('reclass ' + id + ' ' + cls + ' failed: ' + r.error + '; the record stays, run record again once the store works')
+    }
+  }
+  finish(lines, failed ? 1 : 0)
+}
+
+function current(argv) {
+  const o = args(argv, { 'dish-dir': { type: 'string' }, target: { type: 'string' } }, ['dish-dir', 'target'])
+  checkTarget(o.target)
+  const cur = currentChampion(o['dish-dir'], o.target)
+  process.stdout.write(JSON.stringify({ champion: cur.champion, champion_pack: cur.champion_pack }) + '\n')
+}
+
+function main(argv) {
+  const cmds = { prepare, decide, record, current }
+  const cmd = cmds[argv[0]]
+  if (!cmd) die('usage: brigade-champion prepare|decide|record|current [flags] (see the header of this script)')
+  cmd(argv.slice(1))
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2))
+}

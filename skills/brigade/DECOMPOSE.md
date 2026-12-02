@@ -302,6 +302,11 @@ set `level: implementation`, write the implementation packets, and take one more
 contract item has one level and one checkpoint.
 The plan summary lists the plan's budgets, recipes (path and hash) and disposable caches when it has any.
 
+When the station scores outputs against a quality bar, write the bar (`quality_bar` in
+`SCHEMAS.md`) before the plan is approved, and record its path and hash in the plan's `bar` and
+`bar_sha256`. A bar change after approval is a plan change: bump its `version`, record the new
+hash, and take the confirmation again.
+
 ## Complete when
 
 PLAN.md validates (`brigade-validate`), every packet clears the bar above, the plan check

@@ -408,6 +408,33 @@ and nobody is asked for more budget mid-dish. `doctor` rejects a `waitMinutes` t
 number above 0. `brigade-coord res-status` shows every resource, what is left and who holds it
 (see [Scripts](scripts.md#brigade-coord)).
 
+## Review compare
+
+`review.compare` tunes champion review, where a station kind's `compare` judges new work
+against the current best (see [Stations](stations.md)).
+
+```json
+{ "review": { "compare": { "critics": null, "gating": false, "scoreRecord": null } } }
+```
+
+- `critics`: how many comparative critics run. `null` (the default) runs one per station
+  review lens; otherwise a whole number, 1 or more.
+- `gating`: whether the judge's outcome gates a promotion. `false` (the default) keeps the
+  judge advisory and marks every promotion "judge unvalidated".
+- `scoreRecord`: the path to a saved passing `brigade-judge-score` output, or `null`. A
+  relative path resolves against the folder of the file that sets it; one from the
+  environment or `--set` resolves against the repo root.
+
+Only the operator sets `gating`, and only after a scored judge benchmark passes
+(`brigade-judge-score`). Set it in `~/.brigade/config.json` or `.brigade/config.local.json`,
+never in the committed `brigade.config.json` or a station file. `doctor` prints a note,
+never a failure, when `gating` is true and `scoreRecord` is unset, missing, or not a passing
+output, and when a committed or shipped file turns `gating` on.
+
+Every comparison judge is a reviewer, so `doctor` rejects a `compare.agent` or
+`compare.fallback.agent` on a haiku-class model: by its name, its `models` entry, or the
+`model:` in its shipped agent file. A `compare.command` has no model class and passes.
+
 ## Review dimensions
 
 `review.dimensions` follows the same merge-by-`id` shape for the eight lenses of

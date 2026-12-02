@@ -47,7 +47,9 @@ Dish paths are under `.brigade/dishes/<dish>/`. Roadmap paths are under the road
 | `ticket` | people, idea intake, grooming | Planner, design | the board | via `--ticket` |
 | `plan` | Planner | Planner on resume, inspector, analyst | `PLAN.md` | yes |
 | `packet` | Planner | cook | inside `PLAN.md` | as part of the plan |
+| `quality_bar` | Planner, before plan approval | inspector in comparative mode, metric gate scripts | `bar.md`, locked by the plan | yes, and again through the plan |
 | `brief` | scout | Planner, inspector | `briefs/<n>-<topic>.md` | yes |
+| `champion` | `brigade-champion record`, in execute | the next champion review, Planner at handoff, you | `champions/<target>.md` | yes |
 | `research` | researcher | Planner, operator | `research/<item>.md` | yes |
 | `report` | cook, cook-heavy | Planner, inspector | `reports/<item>-cook.md` | yes |
 | `verdict` | inspector | Planner, analyst | `reports/<item>-verdict.md` | yes |
@@ -131,6 +133,37 @@ Body sections in order: `## Dish` (with `### Ticket test plan` when the ticket h
 
 One item's contract, embedded in `PLAN.md` as a `## Packet: <slug>` section. It must contain these `###` sections: `Goal`, `Contracts you code against`, `Current behavior (pasted anchors)`, `Steps`, `Acceptance criteria`, `Conventions`, `Out of scope`. It adds `Preconditions & hazards` when the target code guards against a named hazard or the packet comes from a review finding. Contracts and anchors are pasted verbatim, never from memory. Budget: 120 lines. The template is [`skills/brigade/templates/work-packet.md`](../skills/brigade/templates/work-packet.md).
 
+## quality_bar
+
+The rubric a station's outputs are scored against: dimensions with a written anchor for every score from 1 to 5, reference outputs, blockers that fail an output whatever it scores, and metric gates. The Planner writes it before the plan is approved. The plan locks it with `bar` (a path relative to the plan's folder) and `bar_sha256` (the sha256 of the file), and a bar changed after that fails validation until the plan is approved again. The station profile's `review.bar` is only the default path; a bar no plan names is not locked.
+
+```yaml
+---
+doc: quality_bar
+schema: 1
+dish: acme-teaser
+role: planner
+model: <model id>
+created: 2026-11-30T10:00:00Z
+version: 1
+station: acme-render
+dimensions:
+  - id: framing
+    title: Framing keeps the subject readable
+    anchors: { 1: "Subject cut off or lost.", 2: "Subject often off centre.",
+      3: "Readable, with dead space.", 4: "Clean framing, minor drift.",
+      5: "Every frame composed on purpose." }
+references:
+  - { id: r1, ref: "store:0f3a9c", note: "Reference reel" }
+blockers:
+  - "Audio out of sync by more than two frames"
+metric_gates:
+  - { name: black_frames, threshold: { max: 0 } }
+---
+```
+
+Each gate name must be a metric one of the station's kinds defines; `brigade-validate` reads them through `brigade-config resolve`. `version` goes up on every change. Body: free text. Budget: 150 lines. The template is [`skills/brigade/templates/quality-bar.md`](../skills/brigade/templates/quality-bar.md).
+
 ## brief
 
 A scout's answer to one question.
@@ -153,6 +186,35 @@ urls: []
 ```
 
 Body sections in order: `## Answer`, `## Contracts`, `## Anchors`, `## Conventions`, `## Risks`, `## Not verified`. Budget: 150 lines.
+
+## champion
+
+The current best output for one quality dimension of a station, written by `brigade-champion record` when a challenger wins a champion review. One file per target, `champions/<target>.md` in the dish folder; `previous` names the champion it replaced, which the store keeps as `superseded` so you can revert at handoff. See [Scripts](scripts.md#brigade-champion).
+
+```yaml
+---
+doc: champion
+schema: 1
+dish: acme-teaser
+role: steward
+model: none
+created: 2026-07-04T03:10:00Z
+target: motion
+champion: "recipe-b"
+champion_pack: "/path/to/packs/recipe-b"
+previous: "recipe-a"
+previous_pack: "/path/to/packs/recipe-a"
+outcome: WIN
+judge: "brigade:acme-judge"
+judge_validated: false
+scores:
+  - { dimension: motion, mean: 0.5 }
+  - { dimension: framing, mean: 0 }
+pairing: "/path/to/repo/.brigade/dishes/acme-teaser/compare/teaser-cut/pairing.json"
+---
+```
+
+`outcome` is always `WIN`: a loss or a tie writes nothing. `judge_validated` is true only when a passing `brigade-judge-score` run backs the judge. Each `scores` entry is the mean of challenger minus champion on that dimension. Body: `## Why`, one or two lines from the Planner. Budget: 40 lines.
 
 ## research
 

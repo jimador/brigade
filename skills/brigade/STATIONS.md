@@ -22,6 +22,7 @@ dish runs as the built-in `code` station, which is exactly today's fleet.
 - Station settings
 - Jobs
 - Kinds and routing
+- Champion review
 - Lessons
 - Packets
 - Handoff
@@ -383,6 +384,44 @@ starts on the heavy rung. The gate for an item is the first that is set: its kin
 its station's gate, then the dish gate. One dish can mix kinds. An item with no kind, or a station
 with no kinds, routes exactly as the code fleet does today (`EXECUTE.md`).
 
+## Champion review
+
+A kind with `compare.mode: champion` judges new work, the challenger, against the best output so
+far for one dimension of the quality bar, the champion. Execute drives it through
+`scripts/brigade-champion`; nothing here is done by hand.
+
+1. `prepare` checks the bar's metric gates against the item's metrics report. A failing gate
+   ends the review: no pairing, no judges. Otherwise it writes the pairing file and links each
+   side's pack under a neutral name, `packs/q1-A` and `packs/q1-B`, so a judge cannot tell
+   the champion from its path. A seeded random number picks the sides, so a rerun with the same
+   seed gives the same sides. With no champion yet there are no pairs.
+2. Judges score A against B through the bar, one verdict per lens, `<pair_id>.md` or
+   `<pair_id>--<lens>.md`, never seeing the pairing file.
+3. `decide` maps A and B back to challenger and champion and averages the challenger's lead on
+   each dimension.
+4. `record` promotes a win to `champions/<target>.md` (`SCHEMAS.md` § champion).
+
+The pairing file (`compare/<item>/pairing.json` in the dish) holds `item`, `target`, `seed`,
+`champion` (null for none), `challenger`, `challenger_pack`, `champion_pack` and `pairs`, each
+`{ pair_id, a, b, a_pack, b_pack, a_pack_source, b_pack_source, champion_side }`, where
+`a_pack` and `b_pack` are the neutral links and the `_source` keys the real packs. Only
+execute and `decide` read it; handing it to a judge breaks the blind.
+
+The decision, in order: the challenger loses when any metric gate fails, when any dimension drops
+by 1.0 or more on average, or when it shows a blocker the champion does not. Otherwise it wins
+when the target dimension rose on average, loses when it fell, and ties when it did not move. A
+tie keeps the champion. The first challenger with every gate passing becomes the first champion.
+
+A command judge (`compare.command`) is run as
+`<command> --bar <bar> --a <packA> --b <packB> --lens <lens id> --out <verdict path>`. Exit 0
+means the verdict was written, 3 means the judge is unavailable (try the fallback), anything
+else is a judge error. Before `review.compare.gating` is set, score the judge with
+`brigade-judge-score` on pairs with known answers.
+
+On a win the store keeps the new champion under `champion` and moves the old one to
+`superseded`, which is never pruned. The old champion stays on disk and in `previous`, so the
+human can revert at handoff.
+
 ## Lessons
 
 A station's lessons are heuristics filed under its tag: `knowledge.tag`, else `station-<id>`. A
@@ -475,5 +514,5 @@ store's budget when one is set, with `budget_warning` at 90% or more.
 ## Not acted on yet
 
 `doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
-`corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
+`corrections`, `kinds.metrics` (beyond the quality bar's gates) and `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.
