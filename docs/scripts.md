@@ -47,6 +47,8 @@ What they have in common:
 | [`brigade-eval`](#brigade-eval) | Do the skills and agents still answer their eval cases? |
 | [`brigade-bundle`](#brigade-bundle) | Are the generated workflow files up to date? |
 | [`brigade-busser`](#brigade-busser) | What can be cleared from finished dishes, and how much space is that? |
+| [`brigade-champion`](#brigade-champion) | Does new work beat the current best for a quality dimension? |
+| [`brigade-judge-score`](#brigade-judge-score) | Is this comparison judge accurate and consistent enough to trust? |
 
 ## brigade-status
 
@@ -493,6 +495,72 @@ scripts/brigade-busser --dish acme-login
     "budget_warning": false
   }
 }
+```
+
+## brigade-champion
+
+Keeps the best output so far for one quality dimension, the champion, and decides whether new work, the challenger, takes its place. Execute runs it around a champion review; see [Stations](../skills/brigade/STATIONS.md) § Champion review for the whole loop.
+
+```text
+brigade-champion prepare --dish-dir <dir> --item <slug> --target <dimension> --challenger <recipe id>
+    --challenger-pack <path> --bar <path> --metrics <file> --seed <n> --out <pairing file>
+    [--require-labels l1,l2] [--json]
+brigade-champion decide --pairing <file> --verdicts <dir> --bar <path> --metrics <file> --target <dimension> [--json]
+brigade-champion record --dish-dir <dir> --decision <decide --json output> [--judge <name>] [--judge-validated true|false] [--json]
+brigade-champion current --dish-dir <dir> --target <dimension> [--json]
+```
+
+- `prepare`: checks the bar's metric gates against the metrics report (JSON, or a markdown proxy report with `metrics` in its frontmatter). When a gate fails it writes nothing and prints `gates: "fail"`; `gateDetail` is one line naming each failing gate and why (`loudness_lufs: value -20 is below min -16`). Otherwise it reads the current champion from `<dish-dir>/champions/<target>.md`, writes the pairing file, and links each side's pack under a neutral name beside it, `packs/q1-A` and `packs/q1-B` (an old link is replaced, a real file never). A seeded random number picks the champion's side, so a seed always gives the same sides. It prints `{ gates, gateDetail, champion, pairing, pairs: [{ pair_id, a_pack, b_pack }], missingLabel }` and never prints which side holds the champion. With no champion it writes a pairing with no pairs. `--require-labels` asks the store for each side's labels and sets `missingLabel` to the first one missing.
+- `decide`: reads every verdict for each pair (`<pair_id>.md` or `<pair_id>--<lens>.md`), turns the A and B scores into challenger and champion with the pairing's `champion_side`, and averages challenger minus champion per dimension. LOSE when a metric gate fails, any dimension's mean is -1.0 or lower, or the challenger shows a blocker the champion does not; otherwise WIN when the target's mean is above 0, LOSE below 0, TIE at 0 (a tie keeps the champion). With no champion, passing gates WIN as the first champion. The first line of the text output is the outcome; `--json` prints `{ outcome, reason, target, challenger, champion, challenger_pack, means, verdicts, pairing }`.
+- `record`: promotes a WIN only. It writes `champions/<target>.md` (doc `champion`) through a temporary file, then runs `<store> reclass <new> champion` and, when there was one, `<store> reclass <old> superseded`. LOSE and TIE print `nothing promoted: <outcome>`. A re-run after a crash keeps the record and its `previous` and repeats both store calls. It refuses a decision made against a champion that has since changed.
+- `current`: prints `{ champion, champion_pack }`, both null when the target has no champion.
+
+The store is `BRIGADE_STORE` when set, otherwise `brigade-store` beside the script. Pairing file:
+
+```json
+{ "item": "teaser-cut", "target": "motion", "seed": 7, "champion": "recipe-a", "challenger": "recipe-b",
+  "challenger_pack": "/path/to/packs/recipe-b", "champion_pack": "/path/to/packs/recipe-a",
+  "pairs": [{ "pair_id": "q1", "a": "recipe-b", "b": "recipe-a",
+    "a_pack": "/path/to/compare/teaser-cut/packs/q1-A", "b_pack": "/path/to/compare/teaser-cut/packs/q1-B",
+    "a_pack_source": "/path/to/packs/recipe-b", "b_pack_source": "/path/to/packs/recipe-a", "champion_side": "B" }] }
+```
+
+Exit codes: 0 done, whatever the outcome; 1 when `record` wrote the record but a store call failed or there is no store (run it again once the store works); 2 for a usage error or unreadable input, including a pair with no verdict and a target that is not a bar dimension.
+
+```bash
+scripts/brigade-champion decide --pairing compare/teaser-cut/pairing.json --verdicts compare/teaser-cut/verdicts   --bar bar.md --metrics reports/teaser-cut-metrics.md --target motion
+```
+
+```text
+WIN
+motion: +0.50 (target)
+framing: 0.00
+reason: motion rose by 0.50 on average
+```
+
+## brigade-judge-score
+
+Scores a comparison judge before anyone trusts it: on pairs whose right answer is known, how often it picks right, per group and overall, and how often it keeps its pick when the same two outputs come back with the sides swapped. A judge that always picks A scores about half and never agrees with itself on a swap.
+
+```text
+brigade-judge-score <pairs.json> <verdicts-dir> --threshold <file> [--json]
+```
+
+- `<pairs.json>`: `[{ "id": "p1", "group": "reel-vs-render", "a": "<path>", "b": "<path>", "label": "A|B|TIE", "swap_of": "p0" }]`; `swap_of` is optional and names the pair this one swaps.
+- `<verdicts-dir>`: one verdict per pair, `<id>.md`, carrying `comparison.outcome`: WIN means the judge picked A, LOSE means B, TIE a tie. A TIE is right only against a TIE label. A pair with no usable verdict counts as wrong, and the output names it.
+- `--threshold <file>`: `{ "min_accuracy": 0.95, "min_swap_agreement": 0.9, "min_pairs": 30 }`. FAIL when there are fewer pairs than `min_pairs`, overall or any group's accuracy is under `min_accuracy`, swap agreement is under `min_swap_agreement`, or there are no swapped pairs to measure while `min_swap_agreement` is above 0.
+- `--json`: print `{ result, pairs, accuracy, groups: { <name>: { pairs, correct, accuracy } }, swap: { pairs, agree, agreement }, reasons, missing }`.
+
+The text output ends with the line `result: PASS` or `result: FAIL`; save it and point `review.compare.scoreRecord` at the file (see [Configuration](configuration.md)). Exit codes: 0 PASS, 1 FAIL, 2 unreadable or malformed input.
+
+```text
+pairs: 40
+group reel-vs-render: 20/20 correct, accuracy 1.000
+group render-vs-render: 19/20 correct, accuracy 0.950
+accuracy: 39/40, 0.975 (min 0.95)
+swap agreement: 19/20, 0.950 (min 0.9)
+min pairs: 30
+result: PASS
 ```
 
 ## brigade-schema

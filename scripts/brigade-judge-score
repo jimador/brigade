@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// brigade-judge-score: scores a comparison judge against pairs whose right answer is known,
+// before anyone lets that judge decide anything. Each pair shows the judge two outputs, A and B,
+// with a label saying which one should win (or TIE). The judge's verdict files say what it
+// picked. The score is how often it picked right, per group and overall, and how often it kept
+// its pick when the same two outputs came back with the sides swapped. A judge that always
+// picks A gets about half right and never agrees with itself on a swap.
+//
+// Usage:
+//   brigade-judge-score <pairs.json> <verdicts-dir> --threshold <file> [--json]
+//
+//   pairs.json     [{ "id": "p1", "group": "reel-vs-render", "a": "<path>", "b": "<path>",
+//                     "label": "A|B|TIE", "swap_of": "p0" }]   swap_of is optional
+//   verdicts-dir   one verdict file per pair, <pair id>.md, carrying comparison.outcome:
+//                  WIN means the judge picked A, LOSE means B, TIE a tie
+//   --threshold    { "min_accuracy": 0.95, "min_swap_agreement": 0.9, "min_pairs": 30 }
+//   --json         print { result, pairs, accuracy, groups, swap, reasons }
+//
+// The text output ends with the line "result: PASS" or "result: FAIL".
+// Exit codes: 0 PASS, 1 FAIL, 2 unreadable or malformed input.
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readDocFile, OUTCOMES, SIDES } from './lib/quality.mjs'
+
+const LABELS = [...SIDES, 'TIE']
+const PICK = { WIN: 'A', LOSE: 'B', TIE: 'TIE' }
+
+function die(message) {
+  console.error('brigade-judge-score: ' + message)
+  process.exit(2)
+}
+
+function readJson(file, what) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (err) {
+    die('cannot read the ' + what + ' ' + file + ': ' + err.message)
+  }
+}
+
+function readPairs(file) {
+  const pairs = readJson(file, 'pairs file')
+  if (!Array.isArray(pairs)) die(file + ' must hold a JSON list of pairs')
+  const ids = new Set()
+  for (const [i, p] of pairs.entries()) {
+    if (!p || typeof p !== 'object' || typeof p.id !== 'string' || p.id.trim() === '') die('pairs[' + i + '] needs an id')
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.id)) die('pair id ' + JSON.stringify(p.id) + ' must be letters, digits, dots, dashes or underscores')
+    if (ids.has(p.id)) die('pair ' + p.id + ' appears twice')
+    ids.add(p.id)
+    if (typeof p.group !== 'string' || p.group.trim() === '') die('pair ' + p.id + ' needs a group')
+    if (!LABELS.includes(p.label)) die('pair ' + p.id + ' label must be A, B or TIE (got ' + JSON.stringify(p.label) + ')')
+  }
+  for (const p of pairs) {
+    if (p.swap_of !== undefined && p.swap_of !== null && !ids.has(p.swap_of)) die('pair ' + p.id + ' is a swap of ' + p.swap_of + ', which is not in the pairs file')
+  }
+  return pairs
+}
+
+function readThreshold(file) {
+  const t = readJson(file, 'threshold file')
+  if (!t || typeof t !== 'object' || Array.isArray(t)) die(file + ' must hold a JSON object')
+  for (const k of ['min_accuracy', 'min_swap_agreement', 'min_pairs']) {
+    if (typeof t[k] !== 'number' || !Number.isFinite(t[k]) || t[k] < 0) die(file + ': ' + k + ' must be a number, 0 or more')
+  }
+  return t
+}
+
+// What the judge picked for one pair: A, B, TIE, or null with the reason it has no pick.
+function readPick(dir, id) {
+  const file = path.join(dir, id + '.md')
+  if (!fs.existsSync(file)) return { pick: null, why: 'no verdict file' }
+  try {
+    const cmp = readDocFile(file).fm.comparison
+    const outcome = cmp && typeof cmp === 'object' ? cmp.outcome : undefined
+    if (!OUTCOMES.includes(outcome)) return { pick: null, why: 'no comparison.outcome' }
+    return { pick: PICK[outcome], why: null }
+  } catch (err) {
+    return { pick: null, why: 'unreadable verdict (' + err.message + ')' }
+  }
+}
+
+const ratio = (n, d) => (d === 0 ? null : n / d)
+const fmt = (x) => (x === null ? 'n/a' : x.toFixed(3))
+
+export function score(pairs, picks, threshold) {
+  const groups = {}
+  let correct = 0
+  for (const p of pairs) {
+    const g = (groups[p.group] ||= { pairs: 0, correct: 0, accuracy: null })
+    g.pairs++
+    const right = picks.get(p.id).pick === p.label
+    if (right) { g.correct++; correct++ }
+  }
+  for (const g of Object.values(groups)) g.accuracy = ratio(g.correct, g.pairs)
+  // A swapped pair shows the same two outputs with the sides flipped, so a consistent judge
+  // picks the other letter, or TIE both times.
+  const flip = { A: 'B', B: 'A', TIE: 'TIE' }
+  const swap = { pairs: 0, agree: 0, agreement: null }
+  for (const p of pairs) {
+    if (p.swap_of === undefined || p.swap_of === null) continue
+    const mine = picks.get(p.id).pick
+    const theirs = picks.get(p.swap_of).pick
+    if (mine === null || theirs === null) continue
+    swap.pairs++
+    if (flip[theirs] === mine) swap.agree++
+  }
+  swap.agreement = ratio(swap.agree, swap.pairs)
+  const accuracy = ratio(correct, pairs.length)
+  const reasons = []
+  if (pairs.length < threshold.min_pairs) reasons.push('only ' + pairs.length + ' pairs; the threshold needs at least ' + threshold.min_pairs)
+  if (accuracy === null || accuracy < threshold.min_accuracy) reasons.push('overall accuracy ' + fmt(accuracy) + ' is below ' + threshold.min_accuracy)
+  for (const [name, g] of Object.entries(groups).sort()) {
+    if (g.accuracy < threshold.min_accuracy) reasons.push('group ' + name + ' accuracy ' + fmt(g.accuracy) + ' is below ' + threshold.min_accuracy)
+  }
+  if (swap.pairs === 0) {
+    if (threshold.min_swap_agreement > 0) reasons.push('no swapped pairs with both verdicts, so swap agreement cannot be measured (it must be at least ' + threshold.min_swap_agreement + ')')
+  } else if (swap.agreement < threshold.min_swap_agreement) {
+    reasons.push('swap agreement ' + fmt(swap.agreement) + ' is below ' + threshold.min_swap_agreement)
+  }
+  return { result: reasons.length ? 'FAIL' : 'PASS', pairs: pairs.length, correct, accuracy, groups, swap, reasons }
+}
+
+function main(argv) {
+  const files = []
+  let thresholdFile = null
+  let json = false
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--json') json = true
+    else if (a === '--threshold') thresholdFile = argv[++i]
+    else if (a.startsWith('--threshold=')) thresholdFile = a.slice('--threshold='.length)
+    else if (a.startsWith('--')) die('unknown flag: ' + a)
+    else files.push(a)
+  }
+  if (files.length !== 2 || !thresholdFile) die('usage: brigade-judge-score <pairs.json> <verdicts-dir> --threshold <file> [--json]')
+  const [pairsFile, dir] = files
+  const pairs = readPairs(pairsFile)
+  const threshold = readThreshold(thresholdFile)
+  let isDir = false
+  try { isDir = fs.statSync(dir).isDirectory() } catch { /* reported below */ }
+  if (!isDir) die('cannot read the verdicts folder ' + dir)
+  const picks = new Map(pairs.map((p) => [p.id, readPick(dir, p.id)]))
+  const result = score(pairs, picks, threshold)
+  const missing = pairs.filter((p) => picks.get(p.id).pick === null).map((p) => p.id + ' (' + picks.get(p.id).why + ')')
+  if (json) {
+    const { correct, ...out } = result
+    process.stdout.write(JSON.stringify({ ...out, missing }, null, 2) + '\n')
+  } else {
+    const lines = ['pairs: ' + result.pairs]
+    if (missing.length) lines.push('without a usable verdict, counted wrong: ' + missing.join(', '))
+    for (const [name, g] of Object.entries(result.groups).sort()) {
+      lines.push('group ' + name + ': ' + g.correct + '/' + g.pairs + ' correct, accuracy ' + fmt(g.accuracy))
+    }
+    lines.push('accuracy: ' + result.correct + '/' + result.pairs + ', ' + fmt(result.accuracy) + ' (min ' + threshold.min_accuracy + ')')
+    lines.push('swap agreement: ' + result.swap.agree + '/' + result.swap.pairs + ', ' + fmt(result.swap.agreement) + ' (min ' + threshold.min_swap_agreement + ')')
+    lines.push('min pairs: ' + threshold.min_pairs)
+    for (const r of result.reasons) lines.push('FAIL: ' + r)
+    lines.push('result: ' + result.result)
+    process.stdout.write(lines.join('\n') + '\n')
+  }
+  process.exit(result.result === 'PASS' ? 0 : 1)
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2))
+}
