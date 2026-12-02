@@ -189,6 +189,11 @@ Resolve once per dish (zero model tokens):
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config" writing --json     # writing preset, rules, and checks, by artifact
 ```
 
+When `mcp__brigade__brigade_config`, `mcp__brigade__brigade_station` or `mcp__brigade__busser_dry_run`
+is listed, use it instead of the script it wraps (`resolve --json` or `get`, `station show`, the
+busser's `--json` dry run): same JSON, read-only. Otherwise run the script. A skill text that
+ends in `## Active station guide` already holds the repo station's guidance; do not read it again.
+
 Settings come from five layers, later winning key by key: the built-in defaults,
 `.brigade/config.md` (its `tier` and `verification_gate` only), then the global, team and
 local JSON files.
@@ -222,6 +227,12 @@ Copy this checklist into your first message of a dish and check phases off as th
 - [ ] 2 Decompose — PLAN.md validates, plan check folded in, operator confirmed this level's checkpoint (contracts, then implementation)
 - [ ] 3–5 Execute — ledger applied, every done item has report + verdict on disk; after a `level: contracts` wave, back to 2 for the implementation checkpoint, then 3–5 again
 - [ ] 6 Handoff — gate proven at full scope, red team clean on the head, PR body checked, branch handed off, ticket in review, retro if due
+
+Mark each boundary with `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-event" emit .brigade/dishes/<dish-slug> <event>`:
+`intake` once the dish directory exists, `plan-approved` at each confirmed checkpoint, `execute`
+before each `brigade-execute` call, `handoff` as Phase 6 starts, `retro` when the analyst report
+lands, `resumed` on resume. It numbers on from execute's lines in `events.jsonl` and also feeds
+`events.sink`; a failure is a warning, never a stop.
 
 ### Phase 0 — Intake
 
@@ -262,7 +273,9 @@ is recorded in PLAN.md, the dish directory exists, and `state/planner.md` is see
 ### Phase 1 — Research
 
 Check memory first: read the tail of `.brigade/LEARNINGS.md`; if `kb.enabled` and `kb.cli` is
-on PATH, search it for the live heuristic set and prior art, else skip silently. Then
+on PATH, search it for the live heuristic set and prior art, else skip silently. On a station
+other than `code`, also run the station-tagged search (`kb.search_args` from `brigade-config
+resolve --station <id> --json`) and read its lessons in `brigade-config station guidance <id>`. Then
 formulate the smallest set of focused questions decomposition actually needs. Each question has one part and names one subsystem; split a question that asks for more before dispatch.
 
 Invoking `brigade-research` is the opt-in to multi-agent orchestration. Invoke the Workflow

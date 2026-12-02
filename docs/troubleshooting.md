@@ -203,6 +203,38 @@ Stage explicit paths instead: `git add src/foo.ts src/foo.test.ts`. The guard fa
 if it cannot parse a command, it blocks it, so an unusual but legitimate shell construction
 may need splitting into simpler commands.
 
+## A subagent was refused a git command or a file
+
+In Claude Code, Brigade's hooks module adds two refusals for subagents, never for your own
+session:
+
+- **Forced git cleanup.** `git branch -D`, `git worktree remove --force` and `git clean -fdx`
+  are refused for every Brigade agent, however they are wrapped. Use `git branch -d` and a plain
+  `git worktree remove`, or leave cleanup to the busser, which never forces. A command the guard
+  cannot read is refused too; split it into simpler commands.
+- **A station's tool guard.** A station can set `toolGuard` (the media station does, under its
+  local-only privacy setting). Its `reason` is the refusal you see. Check it with
+  `brigade-config get toolGuard`. When Brigade cannot read the station's settings at all, it
+  refuses picture, video and audio reads and upload tools for subagents until it can: run
+  `brigade-config doctor`.
+
+## The Brigade tools, station agents or station guide are missing
+
+The typed tools (`mcp__brigade__brigade_config` and the rest), inline station agents, the
+appended station guide, job notices and the station status line all come from the plugin's
+hooks module. Codex and Claude Code builds without hooks modules never have them; every dish
+still runs through the scripts. In Claude Code, check that `claude plugin validate` lists
+`modules: hooks/register.tsx`, then see "A plugin change does nothing" above. Station agents are
+registered a few seconds after the session starts, from the station `brigade-config resolve`
+reports; a kind whose `agentSpec` fails `doctor` is skipped.
+
+## A job finished but the session was not told
+
+The hooks module checks each run a dish recorded in `processes.jsonl` every 15 seconds with
+`brigade-job status`, and tells the session once per run. A run is told once ever, so a second
+session does not repeat it. Without the module, the `job-watch` monitor reports instead, once
+the brigade skill has been invoked. Ask `brigade-job status <run-dir>` directly to see the state.
+
 ## Resume after a crash or a closed session
 
 Say "continue the dish". State is on disk, so nothing is lost. Items already `done` are

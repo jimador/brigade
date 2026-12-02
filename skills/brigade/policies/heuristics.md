@@ -13,6 +13,18 @@ retire absorbed rules by marking `status: absorbed` (do not delete evidence).
 - source: <dish slug or analyst path>
 ```
 
+A lesson from a station dish other than `code` adds the station it belongs to, so a brain-upgrade
+pass routes it to that station's guidance instead of the shared skill (`RETRO.md` Layer 3):
+
+```markdown
+### YYYY-MM-DD <short title>
+- status: active
+- station: lights
+- rule: <one sentence>
+- evidence: <what happened>
+- source: <dish slug or analyst path>
+```
+
 ## Entries
 
 ### 2026-09-12 Execute counting Verify lines at plan time

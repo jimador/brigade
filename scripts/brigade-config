@@ -154,6 +154,16 @@ const KIND_FIELDS = T.fields({
   metrics: T.list(T.fields({ name: req(T.string), command: req(T.string), threshold: req(T.any), required: T.boolean }), 'name'),
   forbid: T.strings,
   compare: { type: 'compare', object: COMPARE_OBJECT },
+  // An agent the kind defines inline, which the Claude Code hooks module registers at run time.
+  agentSpec: T.fields({
+    description: req(T.string),
+    prompt: req(T.string),
+    tools: T.strings,
+    disallowedTools: T.strings,
+    model: T.string,
+    effort: T.oneOf('low', 'medium', 'high', 'xhigh', 'max'),
+    offered: T.boolean,
+  }),
 })
 const STATION_FIELDS = {
   kinds: T.list(KIND_FIELDS, 'id'),
@@ -175,6 +185,9 @@ const STATION_FIELDS = {
     unit: T.string,
   }), 'name'),
   storage: T.fields({ classes: T.any, budgetGb: T.positive, minFreeGb: T.atLeastZero, patterns: T.any }),
+  // Tool calls a station refuses for subagents while it is active: reads of matching files and
+  // tools with matching names. The hooks module enforces it; the main session is never guarded.
+  toolGuard: T.fields({ reason: req(T.string), denyReads: T.regexes, denyTools: T.regexes }),
   // review is shared with the core review settings (dimensions, redTeam), so other keys pass.
   review: T.fields({
     lenses: T.list(T.fields({ id: req(T.string), title: req(T.string), lens: req(T.string) }), 'id'),
@@ -400,6 +413,43 @@ function compareJudgeProblems(config, agentModelOf) {
   return problems
 }
 
+// Checks a kind's inline agent, the agentSpec the hooks module registers at run time. Its name
+// must be one Claude Code can register under the plugin, it must not shadow a shipped agent
+// (shipped agents keep their static files), its prompt file must hold something, and a
+// reviewer on a haiku-class model is refused just as it is for every other reviewer. The field
+// table already refuses a missing or empty description and prompt.
+const INLINE_AGENT_NAME = /^brigade:([A-Za-z0-9_-]{1,64})$/
+function agentSpecProblems(config) {
+  const problems = []
+  const kinds = Array.isArray(config.kinds) ? config.kinds : []
+  for (const kind of kinds) {
+    if (!isPlainObject(kind) || !isPlainObject(kind.agentSpec)) continue
+    const where = 'kinds[' + kind.id + ']'
+    const spec = kind.agentSpec
+    const named = typeof kind.agent === 'string' ? INLINE_AGENT_NAME.exec(kind.agent) : null
+    if (!named) {
+      problems.push(where + '.agent must be brigade:<name>, with a name of 1 to 64 letters, digits, _ and -, when the kind has an agentSpec (got ' + JSON.stringify(kind.agent) + ')')
+    } else if (fs.existsSync(path.join(PLUGIN_ROOT, 'agents', named[1] + '.md'))) {
+      problems.push(where + '.agent "' + kind.agent + '" is a shipped agent; an agentSpec cannot redefine it, so pick another name')
+    }
+    if (typeof spec.prompt === 'string' && spec.prompt.trim() !== '') {
+      const file = path.isAbsolute(spec.prompt) ? spec.prompt : path.resolve(repoRoot(), spec.prompt)
+      let text = null
+      try {
+        text = fs.readFileSync(file, 'utf8')
+      } catch {}
+      if (text === null) problems.push(where + '.agentSpec.prompt names a file that does not exist: ' + file)
+      else if (text.trim() === '') problems.push(where + '.agentSpec.prompt names an empty file: ' + file)
+    }
+    const bare = named ? named[1] : ''
+    const reviewer = /^(inspector|reviewer)/i.test(bare) || /-(inspector|reviewer)$/i.test(bare)
+    if (reviewer && typeof spec.model === 'string' && /haiku/i.test(spec.model)) {
+      problems.push(where + '.agentSpec.model is a haiku-class model (' + spec.model + ') for a reviewer ("' + kind.agent + '"); reviewers must be sonnet or stronger')
+    }
+  }
+  return problems
+}
+
 // The champion review settings in the merged config: critics is null or a whole number of 1
 // or more, gating is true or false, and scoreRecord is null or a path.
 function reviewCompareProblems(config) {
@@ -566,6 +616,7 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
   }
   problems.push(...kindReviewerProblems(config, agentModelOf))
   problems.push(...compareJudgeProblems(config, agentModelOf))
+  problems.push(...agentSpecProblems(config))
   problems.push(...settingsProblems(config.settings))
   const { problems: valueProblems, declared } = stationSettingValues(config, stationId)
   problems.push(...valueProblems)
@@ -663,6 +714,14 @@ const USER_OPTION_ENV = {
   station: 'BRIGADE_USER_STATION',
   'store.budgetGb': 'BRIGADE_USER_DISK_BUDGET_GB',
   'store.root': 'BRIGADE_USER_STORE_ROOT',
+}
+
+// The /config menu hands over its value even when nobody picked one, so a menu station of
+// `code`, the menu's own default, cannot be told apart from no pick at all. It is left out,
+// so a station the repo config names (`- station:` in .brigade/config.md, say) still wins, as
+// the menu's description promises. Any other menu station is a real pick and counts.
+function menuDefaultStation(key, value) {
+  return key === 'station' && value === 'code'
 }
 
 // The schema generated from types/config.d.ts. Every file and the resolved config are checked
@@ -788,6 +847,7 @@ function withAbsolutePaths(data, file) {
       const kind = { ...k }
       if ('prompt' in kind) kind.prompt = abs(kind.prompt)
       if (typeof kind.rubric === 'string') kind.rubric = abs(kind.rubric)
+      if (isPlainObject(kind.agentSpec) && 'prompt' in kind.agentSpec) kind.agentSpec = { ...kind.agentSpec, prompt: abs(kind.agentSpec.prompt) }
       return kind
     })
   }
@@ -795,6 +855,7 @@ function withAbsolutePaths(data, file) {
   if (isPlainObject(out.review) && isPlainObject(out.review.compare) && typeof out.review.compare.scoreRecord === 'string') {
     out.review = { ...out.review, compare: { ...out.review.compare, scoreRecord: abs(out.review.compare.scoreRecord) } }
   }
+  if (isPlainObject(out.review) && typeof out.review.bar === 'string') out.review = { ...out.review, bar: abs(out.review.bar) }
   return out
 }
 
@@ -883,7 +944,7 @@ function readLayer(layer) {
 function readUserOptions(layer) {
   const data = {}
   for (const [key, name] of Object.entries(USER_OPTION_ENV)) {
-    if (!process.env[name]) continue
+    if (!process.env[name] || menuDefaultStation(key, process.env[name])) continue
     const parts = key.split('.')
     let node = SCHEMA
     for (const part of parts) node = (schemaNode(node).properties || {})[part]
@@ -1035,7 +1096,8 @@ function readAllLayers() {
 
 // Every station any location defines, read from file names only, so listing stations never
 // resolves each one in full. Each entry names the files (with their source), whether a
-// guidance file exists, and the kinds its files define or change.
+// guidance file exists, the kinds its files define or change, and the top-level keys each
+// file sets (`overrides`, keyed by source).
 function listStations(activeId) {
   const byId = new Map()
   for (const location of layerFiles()) {
@@ -1053,14 +1115,16 @@ function listStations(activeId) {
       if (!name.startsWith(prefix) || !name.endsWith(suffix)) continue
       const id = name.slice(prefix.length, name.length - suffix.length)
       if (!isStationId(id)) continue
-      if (!byId.has(id)) byId.set(id, { id, active: id === activeId, files: [], guidance: [], kinds: [] })
+      if (!byId.has(id)) byId.set(id, { id, active: id === activeId, files: [], guidance: [], kinds: [], overrides: {} })
       const entry = byId.get(id)
       const file = path.join(dir, name)
       entry.files.push({ source: `${location.name}:${id}`, file })
       const guidance = location.guidanceFile(id)
       if (fs.existsSync(guidance)) entry.guidance.push({ source: `${location.name}:${id}`, file: guidance })
+      entry.overrides[`${location.name}:${id}`] = []
       try {
         const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+        entry.overrides[`${location.name}:${id}`] = stationFileKeys(data)
         const kinds = data && data.kinds
         const ids = Array.isArray(kinds) ? kinds.map((k) => k && k.id) : isPlainObject(kinds) ? Object.keys(kinds) : []
         for (const k of ids) if (typeof k === 'string' && !entry.kinds.includes(k)) entry.kinds.push(k)
@@ -1069,7 +1133,15 @@ function listStations(activeId) {
       }
     }
   }
-  return [...byId.values()].map((s) => ({ ...s, hasGuidance: s.guidance.length > 0 }))
+  // overrides goes last, after the keys this output has always had.
+  return [...byId.values()].map(({ overrides, ...s }) => ({ ...s, hasGuidance: s.guidance.length > 0, overrides }))
+}
+
+// The top-level keys one station file sets, sorted, so an editor can show what a station
+// changes without resolving it. `$schema` is the file's own editor hint, not a setting.
+function stationFileKeys(data) {
+  if (!isPlainObject(data)) return []
+  return Object.keys(data).filter((k) => k !== '$schema').sort()
 }
 
 // --- merge -------------------------------------------------------------------
@@ -1240,8 +1312,57 @@ function resolveConfig({ preset = null } = {}) {
   // The station's own settings resolve last, and the overrides they switch on patch the
   // merged profile.
   applyStationSettings(merged, provenance, station.id)
+  applyKbStationTag(merged, station)
   merged.writing = finishWriting(merged.writing, provenance, preset)
   return { config: merged, provenance, layers, station }
+}
+
+// --- knowledge-base station tag ----------------------------------------------
+
+// kb.search_args and kb.ingest_args may carry a `{station}` placeholder inside one
+// comma-separated segment, like `brigade,heuristic,active,station-{station}`, either as its own
+// argument or joined to a flag as `--tags=...`. That segment becomes the active station's tag:
+// its knowledge.tag when the station sets one, otherwise the segment with the station id filled
+// in. On the code station the segment is dropped along with its comma, so code heuristics keep
+// their plain tags; a flag whose only value was that segment goes too. Arguments without the
+// placeholder pass through untouched. An unknown station leaves the arguments as they are, and
+// validate() reports it.
+const KB_STATION_ARGS = ['search_args', 'ingest_args']
+const STATION_PLACEHOLDER = '{station}'
+
+function expandStationArgs(args, stationId, tag) {
+  const out = []
+  for (const arg of args) {
+    if (typeof arg !== 'string' || !arg.includes(STATION_PLACEHOLDER)) {
+      out.push(arg)
+      continue
+    }
+    const joined = arg.match(/^(-[^=]+=)(.*)$/)
+    const prefix = joined ? joined[1] : ''
+    const segments = (joined ? joined[2] : arg).split(',').flatMap((segment) => {
+      if (!segment.includes(STATION_PLACEHOLDER)) return [segment]
+      if (stationId === 'code') return []
+      return [tag || segment.split(STATION_PLACEHOLDER).join(stationId)]
+    }).filter((segment) => segment !== '')
+    if (segments.length) {
+      out.push(prefix + segments.join(','))
+    } else if (!prefix && out.length && /^-/.test(out[out.length - 1]) && !out[out.length - 1].includes('=')) {
+      out.pop()
+    }
+  }
+  return out
+}
+
+function kbUsesStationPlaceholder(kb) {
+  return isPlainObject(kb) && KB_STATION_ARGS.some((key) => Array.isArray(kb[key]) && kb[key].some((a) => typeof a === 'string' && a.includes(STATION_PLACEHOLDER)))
+}
+
+function applyKbStationTag(config, station) {
+  if (!kbUsesStationPlaceholder(config.kb) || !station.files.length) return
+  const tag = isPlainObject(config.knowledge) && typeof config.knowledge.tag === 'string' && config.knowledge.tag.trim() ? config.knowledge.tag.trim() : null
+  for (const key of KB_STATION_ARGS) {
+    if (Array.isArray(config.kb[key])) config.kb[key] = expandStationArgs(config.kb[key], station.id, tag)
+  }
 }
 
 // --- prompt / agent overrides ------------------------------------------------
@@ -1470,6 +1591,9 @@ function validate() {
   }
   if (config.kb && config.kb.enabled && !config.kb.cli) {
     problems.push({ layer: 'merged', file: null, problem: 'kb.enabled is true but kb.cli is not set' })
+  }
+  if (kbUsesStationPlaceholder(config.kb) && !station.files.length) {
+    problems.push({ layer: stationName, file: null, problem: `kb arguments use {station}, but station ${quotedStation(station.id)} is not defined anywhere, so its tag is unknown` })
   }
 
   // Duplicate ids have to be caught per layer: the merge keys by id, so by the time a
@@ -1812,7 +1936,7 @@ function printLayers(json) {
 }
 
 // Every station any location defines. Text lists one per line; --json prints
-// { active, stations: [{ id, active, files: [{ source, file }], hasGuidance, guidance, kinds }] }.
+// { active, stations: [{ id, active, files: [{ source, file }], hasGuidance, guidance, kinds, overrides }] }.
 function printStations(json) {
   const { station } = readAllLayers()
   const stations = listStations(station.id)

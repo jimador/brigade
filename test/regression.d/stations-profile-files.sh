@@ -31,19 +31,20 @@ test_profiles_pick_order_with_user_config() {
 }
 
 test_profiles_station_file_beats_base_at_its_location() {
+  # garland is a station the plugin does not ship, so only this test's two files define it.
   base="$(stations_setup order)"
-  printf '%s\n' '{ "maxParallel": 2 }' >"$base/home/config-lights.json"
+  printf '%s\n' '{ "maxParallel": 2 }' >"$base/home/config-garland.json"
   printf '%s\n' '{ "maxParallel": 3 }' >"$base/repo/brigade.config.json"
-  out="$(stations_cfg "$base" get maxParallel --station lights --json)"
+  out="$(stations_cfg "$base" get maxParallel --station garland --json)"
   printf '%s' "$out" | grep -Fq '"value": 3' || fail "a later base file did not beat an earlier station file: $out"
-  printf '%s\n' '{ "maxParallel": 5 }' >"$base/repo/brigade.config-lights.json"
-  out="$(stations_cfg "$base" get maxParallel --station lights --json)"
-  printf '%s' "$out" | grep -Fq '"from": "team:lights"' || fail "the station file did not beat its own location's base file: $out"
-  json="$(stations_cfg "$base" resolve --station lights --json)"
+  printf '%s\n' '{ "maxParallel": 5 }' >"$base/repo/brigade.config-garland.json"
+  out="$(stations_cfg "$base" get maxParallel --station garland --json)"
+  printf '%s' "$out" | grep -Fq '"from": "team:garland"' || fail "the station file did not beat its own location's base file: $out"
+  json="$(stations_cfg "$base" resolve --station garland --json)"
   printf '%s' "$json" | node -e '
     const d = JSON.parse(require("fs").readFileSync(0, "utf8"))
-    if (d.station.id !== "lights" || d.station.files.length !== 2) throw new Error("station files: " + JSON.stringify(d.station))
-    if (!d.origins["team:lights"] || !d.origins["global:lights"]) throw new Error("origins: " + JSON.stringify(d.origins))
+    if (d.station.id !== "garland" || d.station.files.length !== 2) throw new Error("station files: " + JSON.stringify(d.station))
+    if (!d.origins["team:garland"] || !d.origins["global:garland"]) throw new Error("origins: " + JSON.stringify(d.origins))
     if (d.valid !== true) throw new Error("problems: " + JSON.stringify(d.problems))
   ' || fail "resolve --json did not report the station files, origins and validity"
 }
@@ -63,11 +64,11 @@ test_profiles_doctor_names_file_and_key() {
 
 test_profiles_station_ids_match_file_names_exactly() {
   base="$(stations_setup case)"
-  printf '{}\n' >"$base/repo/brigade.config-Media.json"
-  if stations_cfg "$base" doctor --station media >"$base/out" 2>&1; then
-    fail "doctor matched config-Media.json for station media"
+  printf '{}\n' >"$base/repo/brigade.config-Studio.json"
+  if stations_cfg "$base" doctor --station studio >"$base/out" 2>&1; then
+    fail "doctor matched config-Studio.json for station studio"
   fi
-  grep -Fq 'unknown station "media"' "$base/out" || fail "doctor did not call media unknown: $(cat "$base/out")"
+  grep -Fq 'unknown station "studio"' "$base/out" || fail "doctor did not call studio unknown: $(cat "$base/out")"
 }
 
 test_profiles_stations_listing() {

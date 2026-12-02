@@ -14,7 +14,7 @@ SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_DIR="${CLAUDE_DIR:-$HOME/.claude}"
 SKILLS_DEST="$CLAUDE_DIR/skills"
 AGENTS_DEST="$CLAUDE_DIR/agents"
-AGENTS=(brigade-scout brigade-cook brigade-cook-heavy brigade-inspector brigade-analyst brigade-busser brigade-design)
+AGENTS=(brigade-scout brigade-cook brigade-cook-heavy brigade-inspector brigade-media-cook brigade-media-critic brigade-analyst brigade-busser brigade-design)
 SKILLS=(brigade groom)
 
 if [[ "${1:-}" == "--uninstall" ]]; then

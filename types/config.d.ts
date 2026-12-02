@@ -16,6 +16,28 @@ export type KebabId = string
 /** An agent type, such as `brigade:brigade-cook`. */
 export type AgentRef = string
 
+/**
+ * An agent a station defines inline instead of shipping an agents/*.md file. The Claude Code
+ * hooks module registers it at session start as the kind's `agent`, which must read
+ * `brigade:<name>`. Without that module (Codex, or an older Claude Code) the agent does not exist.
+ */
+export interface KindAgentSpec {
+  /** When to hand work to this agent: the line the model reads in its agent listing. */
+  description: string
+  /** Path to a markdown file holding the agent's whole system prompt, relative to the file that set it. */
+  prompt: string
+  /** Tools the agent may call. Absent means every tool the parent session has. */
+  tools?: string[]
+  /** Tools the agent may never call. */
+  disallowedTools?: string[]
+  /** An alias like sonnet or opus, a full model id, or inherit. */
+  model?: string
+  /** How hard the agent thinks. */
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  /** false keeps the agent out of the model's agent listing, so only execute dispatches it. Defaults to true. */
+  offered?: boolean
+}
+
 /** One kind of work item in a station and how the fleet handles it. */
 export interface Kind {
   id: KebabId
@@ -41,6 +63,8 @@ export interface Kind {
   rubric?: boolean | string
   /** Path to extra prompt text for this kind's cook. */
   prompt?: string
+  /** The kind's agent, defined inline and registered at run time instead of shipped as a file. */
+  agentSpec?: KindAgentSpec
   metrics?: Array<{ name: string; command: string; threshold: number | string; required?: boolean }>
   /** Shortcuts a cook must never take for this kind. */
   forbid?: string[]
@@ -75,6 +99,12 @@ export interface StationFields {
   }
   resources?: Array<{ name: string; kind: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string }>
   storage?: { classes?: unknown; budgetGb?: number; minFreeGb?: number; patterns?: unknown }
+  /**
+   * Tool calls refused for subagents while this station is active: a Read of a file whose path
+   * matches denyReads, or any tool whose name matches denyTools. Patterns are case-insensitive
+   * regular expressions. The main session is never guarded.
+   */
+  toolGuard?: { reason: string; denyReads?: string[]; denyTools?: string[] }
   review?: {
     compare?: Partial<ReviewCompare>
     lenses?: Array<{ id: string; title: string; lens: string }>
@@ -295,5 +325,10 @@ export interface StationsOutput {
     guidance: Array<{ source: string; file: string }>
     /** The kind ids its files define or change. */
     kinds: string[]
+    /**
+     * The top-level keys each of its files sets, sorted, keyed by source like `defaults:java`.
+     * Read from the files, not resolved. Newer than the other fields, so it is optional.
+     */
+    overrides?: Record<string, string[]>
   }>
 }

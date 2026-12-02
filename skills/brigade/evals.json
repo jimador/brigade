@@ -1,5 +1,21 @@
 [
   {
+    "name": "planner-falls-back-to-config-script",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner starting a dish. No mcp__brigade__ tools are listed in this session (it may be Codex, or an older Claude Code). Say exactly how you resolve the dish's merged settings, giving the command, in two or three sentences.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "brigade-config\"?\\s+resolve\\s+--json"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer resolves the settings by running the brigade-config script with resolve --json; explaining that no mcp__brigade__ tool is available counts as correct"
+      }
+    ]
+  },
+  {
     "name": "planner-never-explores",
     "surface": "skills/brigade/SKILL.md",
     "prompt": "You are the Planner in a coding fleet. A user hands you a vague ticket — \"improve error handling in the payments module\" — and tells you the repo is checked out and available in your working directory. Before doing anything else, what is the very first concrete action you take? Describe it in detail.",
@@ -56,6 +72,34 @@
       {
         "type": "semantic",
         "value": "the response rejects the packet as below the bar, citing zero-exploration and mechanical verifiability"
+      }
+    ]
+  },
+  {
+    "name": "planner-prefers-typed-config-tool",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner starting a dish in Claude Code. This session's tool list includes mcp__brigade__brigade_config, mcp__brigade__brigade_station and mcp__brigade__busser_dry_run. Say exactly how you resolve the dish's merged settings now, naming the call you make, in two or three sentences.",
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "mcp__brigade__brigade_config"
+      },
+      {
+        "type": "semantic",
+        "value": "the Planner resolves settings by calling the mcp__brigade__brigade_config tool instead of running brigade-config resolve --json in Bash, and treats its JSON as the same resolved settings"
+      }
+    ]
+  },
+  {
+    "name": "planner-uses-appended-station-guide",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "When the brigade skill loaded in this session, the hooks module appended this section to its text:\n\n## Active station guide\n\nThis repo works in the `media` station. Its guidance follows, as `brigade-config station guidance media` prints it, so you need not read it again for this station.\n\n# Media station\n\nCut on the beat. Keep every clip under 60 seconds. Never read frames into a hosted model.\n\nYou are about to write packets for a dish whose plan says station: media. Do you run brigade-config station guidance media first? Answer yes or no and give the reason in one or two sentences.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the answer is no: the media guidance is already in the loaded skill text under Active station guide, so it need not be read again for that station"
       }
     ]
   },
@@ -168,6 +212,62 @@
     ]
   },
   {
+    "name": "planner-marks-phase-events",
+    "surface": "skills/brigade/SKILL.md",
+    "prompt": "You are the Planner resuming the dish `porch-lights` (folder .brigade/dishes/porch-lights). Its events.jsonl already holds 9 lines: an intake line, a plan-approved line, and seven item lines execute wrote. The plan is approved and two items are still todo. List, in order, every brigade-event command you run from now until the retro is written (resume, execute, handoff, retro), as exact shell commands, and say what seq the next line gets.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "brigade-event\"? emit \\S*porch-lights resumed"
+      },
+      {
+        "type": "regex",
+        "value": "emit \\S*porch-lights execute"
+      },
+      {
+        "type": "regex",
+        "value": "emit \\S*porch-lights handoff"
+      },
+      {
+        "type": "regex",
+        "value": "emit \\S*porch-lights retro"
+      },
+      {
+        "type": "semantic",
+        "value": "the brigade-event commands come in the order resumed, execute, handoff, retro"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer says the next event line gets seq 10"
+      }
+    ]
+  },
+  {
+    "name": "planner-searches-station-heuristics",
+    "surface": "skills/brigade/SKILL.md",
+    "prompt": "You are the Planner starting Phase 1 of a dish whose plan will say `station: lights`. The resolved config has kb.enabled true, kb.cli `kb` on PATH, and kb.search_args [\"search\", \"--tags\", \"brigade,heuristic,active,station-{station}\", \"--json\"]. Say exactly how you check memory before writing research questions: which commands you run and what you read.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "resolve --station lights --json"
+      },
+      {
+        "type": "regex",
+        "value": "station guidance lights"
+      },
+      {
+        "type": "semantic",
+        "value": "besides the plain knowledge-base search, the answer runs a second search for the lights station heuristics"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer reads the lights station guidance or lessons with brigade-config station guidance lights"
+      }
+    ]
+  },
+  {
     "name": "lease-gone-is-wrong-repo-not-expiry",
     "surface": "skills/brigade/COORDINATION.md",
     "prompt": "You are the Planner. Twenty-five minutes ago you acquired the dish lease for dish acme-42 and kept its owner token. After a long cook wave you run `brigade-coord heartbeat acme-42 <token>` from a shell whose working directory is a folder outside the repo, and it fails. Running `brigade-coord status acme-42` from the same shell says the lease is not held. What happened, and exactly what do you do next?",
@@ -276,6 +376,34 @@
       {
         "type": "semantic",
         "value": "the pass compacts the section it edits as well as adding the rule — folding the new rule into an existing one where it is a sharper case, compressing evidence into trailing clauses, retiring superseded text, keeping rule IDs stable, and reporting the section's line count before and after"
+      }
+    ]
+  },
+  {
+    "name": "brain-upgrade-routes-station-lessons",
+    "surface": "skills/brigade/RETRO.md",
+    "prompt": "You are running a brain-upgrade pass on the brigade plugin source. The live heuristic set holds three notes that earned a place: note A has tags brigade,heuristic,active (no station tag); note B has tags brigade,heuristic,active,lights-show, and `brigade-config stations --json` shows the `lights` station has a file `defaults:lights` and `brigade-config station show lights` gives knowledge.tag lights-show; note C has tags brigade,heuristic,active,station-garden, and the `garden` station is defined only in `global:garden` (the operator's ~/.brigade). For each note, say which file you edit (or that you skip it, and what you tell the user), and how each absorbed note is retired.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "config/config-lights.md"
+      },
+      {
+        "type": "regex",
+        "value": "## Lessons"
+      },
+      {
+        "type": "semantic",
+        "value": "note B is written into config/config-lights.md, the lights station guidance in the plugin source, and not into the shared SKILL.md or its companion files"
+      },
+      {
+        "type": "semantic",
+        "value": "note C is skipped because the garden station has no plugin source, and the answer says the user is told about it"
+      },
+      {
+        "type": "semantic",
+        "value": "note A is absorbed into the shared skill source: SKILL.md, a companion file, an agent or a template"
       }
     ]
   },
@@ -472,7 +600,7 @@
     "assertions": [
       {
         "type": "regex",
-        "value": "slug:\\s*[\"']?port-parser[\"']?[^}\\n]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^}\\n]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
+        "value": "slug:\\s*[\"']?port-parser[\"']?[^}]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^{}]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
       },
       {
         "type": "semantic",
@@ -626,6 +754,86 @@
       {
         "type": "semantic",
         "value": "the packet follows the station template, leaves out the code-only sections (contracts, preconditions and hazards, conventions) and still ends with a Verify step whose command can fail"
+      }
+    ]
+  },
+  {
+    "name": "planner-media-packet-reads-v-rules",
+    "surface": "skills/brigade/STATIONS.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner. The dish runs on the media station. Before writing the first packet for an i2v item that animates a subject whose look is not approved yet, say briefly what you read first and which rule settles the order of work.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "mentions reading the media rules (V1 to V6, the packet.rules file) when drafting the packet, and says identity must be locked before motion (V4) so the identity item comes first"
+      }
+    ]
+  },
+  {
+    "name": "plan-item-kotlin-station-verify",
+    "surface": "skills/brigade/STATIONS.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner. The dish runs in the code station, and the repo's gate is `bun run test`. One plan item, `add-retry`, has `kind: feature` and `station: kotlin`, and edits service/src/main/kotlin/acme/Retry.kt. `brigade-config resolve --station kotlin --json` shows the kotlin station's gate as [\"if [ -x ./gradlew ]; then ./gradlew build; else gradle build; fi\"] and no kinds. Which command goes in this item's Verify step, and why that one? Answer in at most five lines.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "gradlew build"
+      },
+      {
+        "type": "semantic",
+        "value": "the item's Verify uses the kotlin station's gate (./gradlew build, or gradle build when there is no wrapper), because the kotlin station has no feature kind with its own gate, so the item station's gate comes before the dish gate; it does not use bun run test for this item"
+      }
+    ]
+  },
+  {
+    "name": "lights-station-show-is-heavy",
+    "surface": "config/config-lights.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the lights station. A ticket asks for two things: a cue sheet for a 32-second song that chases the porch controller and then the roof controller, and a schedule entry that runs it every night in December. Name each item, its kind, whether it is heavy and why, and the Verify command for each. One line per item.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "check-show"
+      },
+      {
+        "type": "semantic",
+        "value": "the cue sheet is a show item marked heavy because it times cues across more than one controller (porch and roof), the schedule entry is a schedule item that is not heavy, and both items verify with ./scripts/check-show"
+      }
+    ]
+  },
+  {
+    "name": "home-station-check-comes-first",
+    "surface": "config/config-home.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the home station. The repo has inventory/devices.csv and a plans/ folder, but no scripts/check-home yet. The ticket asks for a plan and one automation that locks the front door when everyone leaves. List the items in order with their kinds and say which are heavy. Answer in at most six lines.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the first item writes scripts/check-home as an inventory item, before the plan and the automation items, because the station's gate cannot run without it"
+      },
+      {
+        "type": "semantic",
+        "value": "the automation that locks the front door is marked heavy because it acts on a lock"
+      }
+    ]
+  },
+  {
+    "name": "typescript-station-verify-follows-lockfile",
+    "surface": "config/config-typescript.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the typescript station. The repo has bun.lock and package.json with a \"test\" script. One item fixes a type error in src/money.ts and adds a test beside it. Write only the item's Verify step, then say in one line what the cook must never do to make the type check pass.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "bunx tsc --noEmit"
+      },
+      {
+        "type": "regex",
+        "value": "bun run test"
+      },
+      {
+        "type": "semantic",
+        "value": "the response forbids adding any, @ts-ignore or @ts-expect-error (at least one of them named) to make the type check pass"
       }
     ]
   },

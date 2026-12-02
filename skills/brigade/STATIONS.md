@@ -18,9 +18,11 @@ dish runs as the built-in `code` station, which is exactly today's fleet.
 - The code station
 - Language stations
 - Profile fields
+- Recipe ledger
 - Station settings
 - Kinds and routing
 - Champion review
+- Lessons
 - Packets
 - Handoff
 - Worktree root
@@ -82,7 +84,9 @@ The active station is the first of:
    handed to scripts as `BRIGADE_USER_STATION`), merged in source order
 4. `code`
 
-A station file that sets `station` does not change the pick, and `doctor` reports it.
+A station file that sets `station` does not change the pick, and `doctor` reports it. The menu
+always hands over a value, so its own default, `code`, counts as no pick: a `station` in
+`.brigade/config.md` or a base file still wins over it.
 
 A plan carries `station: <id>` in its frontmatter (`SCHEMAS.md` § plan); absent means `code`.
 Resolve the dish with `brigade-config resolve --station <id> --json` and pass the result to the
@@ -106,7 +110,8 @@ beats a station file at an earlier one: a team's `maxParallel` beats a personal 
 
 `brigade-config resolve --origins` shows the source and file behind each value,
 `brigade-config layers` lists every source found or absent, and `brigade-config stations`
-lists every station id found at any location, the files that define it, and which is active.
+lists every station id found at any location, the files that define it, and which is active;
+its `--json` also gives each file's top-level keys under `overrides`.
 
 ## The code station
 
@@ -119,10 +124,51 @@ before.
 
 ### Language stations
 
-The plugin ships two example stations that only add to code: `java` (`config/config-java.json`
-and `config/config-java.md`) and `python` (`config/config-python.json` and
-`config/config-python.md`). Each sets the verify command and evidence patterns for its
-toolchain and carries cook guidance for the language. Pick one per dish or per item.
+The plugin ships four example stations that only add to code, each a `config/config-<id>.json`
+with a `config/config-<id>.md` guidance file: `java` (Maven), `python` (uv, ruff and pytest),
+`typescript` (bun or npm by lockfile, `tsc --noEmit` and the repo's test script) and `kotlin`
+(Gradle, with the wrapper when the repo has one). Each sets the verify command and evidence
+patterns for its toolchain and carries cook guidance for the language. Pick one per dish or
+per item.
+
+### Text stations
+
+The plugin also ships two example stations whose work is text in git, with no store and no
+leases: `home` plans a smart home (kinds `plan`, `automation` and `inventory`, packet rules
+`H1` to `H4`) and `lights` plans a holiday light show (kinds `show`, `schedule` and `wiring`,
+packet rules `L1` to `L4`, and a `preview.target` setting). Each gates on a check script in the
+repo (`./scripts/check-home`, `./scripts/check-show`), ships its packet template and rules file
+beside its profile, and names one apply step for the human at handoff: `./scripts/apply-home`
+(`reversible`) and `./scripts/upload-show` (`physical`). Their guidance files describe the repo
+layout and the check each one expects; in a repo without the check script, writing it is the
+first item.
+
+### Media station
+
+The plugin ships `media` (`config/config-media.json`, guidance in `config/config-media.md`) for
+short video: identity, plate, keyframe, i2v, v2v-insert, asset3d, layout, comp, restore, audio,
+assembly and qa. Generation kinds run on the proxies with champion review; scripting kinds and
+qa run on `brigade:brigade-media-cook`, and `brigade:brigade-media-critic` is its comparative
+judge. The Planner reads the media rules V1 to V6 (`packet.rules`, `templates/media-rules.md`)
+and the seed lessons in `templates/media-notes.md` when drafting media packets, and copies the
+quality bar (`review.bar`) into the dish before approval. Two rules set the order of work:
+identity is locked before any motion item that depends on it (V4), and one shot reaches the bar
+before the next starts (V5).
+
+Its metric ids, all measured by `scripts/brigade-media-check`: `wer`, `sync_offset_ms`,
+`sync_confidence`, `identity_similarity`, `loudness_lufs`, `true_peak_dbtp`, `black_frames`,
+`frozen_frames`, `cuts`, `fps`, `frames`, `duration_s`, `width`, `height`
+(`brigade-media-check metrics` prints units and directions).
+
+It declares two settings that matter most. `privacy.hostedJudging` is `local-only` by default:
+champion review runs the local judge, reviews read metadata only, the qa rubric is off and the
+station's `toolGuard` refuses image and video reads for subagents; `people-free-only` and
+`allowed` open hosted judging step by step. `judge.localCommand` names the local vision runner.
+
+The local judge, `brigade-media-check judge --bar <bar> --a <pack> --b <pack> --lens <id> --out
+<verdict.md>`, sends the two packs, labelled only A and B, to that runner and writes a
+comparative verdict. The runner must run on this machine; Brigade ships no model. With no runner
+set it exits 3, "judge unavailable".
 
 ## Profile fields
 
@@ -147,6 +193,14 @@ field name, one per line.
 | `kinds.verify.probe` | A cheap command that proves the runner can start, tried before dispatch. |
 | `kinds.rubric` | Path to the rubric a reviewer scores this kind against. |
 | `kinds.prompt` | Path to extra instructions added to this kind's agent prompt. |
+| `kinds.agentSpec` | The kind's `agent` defined inline, registered at run time instead of shipped as a file (see Station agents). |
+| `kinds.agentSpec.description` | When to hand work to the agent: the line the model reads in its agent listing. Required. |
+| `kinds.agentSpec.prompt` | Path to a markdown file holding the agent's whole system prompt. Required, and never empty. |
+| `kinds.agentSpec.tools` | The tools the agent may call; absent means every tool the parent session has. |
+| `kinds.agentSpec.disallowedTools` | Tools the agent may never call. |
+| `kinds.agentSpec.model` | An alias like `sonnet` or `opus`, a full model id, or `inherit`. A reviewer may not be haiku-class. |
+| `kinds.agentSpec.effort` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `kinds.agentSpec.offered` | `false` keeps the agent out of the model's agent listing, so only execute dispatches it. Defaults to `true`. |
 | `kinds.metrics` | Measured checks: `name`, `command`, `threshold` and optional `required`. |
 | `kinds.metrics.name` | The metric's name in reports. |
 | `kinds.metrics.command` | The command that measures it. |
@@ -188,6 +242,10 @@ field name, one per line.
 | `storage.budgetGb` | The disk the store may use, in GB; wins over `store.budgetGb` while the station is active. |
 | `storage.minFreeGb` | Free disk to keep, in GB. |
 | `storage.patterns` | Paths that go to the store instead of git. |
+| `toolGuard` | Tool calls refused for subagents while the station is active: `reason`, `denyReads`, `denyTools`. |
+| `toolGuard.reason` | The refusal text a guarded agent sees. |
+| `toolGuard.denyReads` | Regular expressions over a file path; a matching Read is refused. |
+| `toolGuard.denyTools` | Regular expressions over a tool name; a matching tool is refused. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
 | `review.lenses` | Extra review lenses for this station. |
 | `review.lenses.id` | The lens id. |
@@ -218,6 +276,41 @@ field name, one per line.
 
 A kind's agent that matches the reviewer roles (`inspector`, `reviewer`) may not run on a
 haiku-class model; `doctor` fails it.
+
+## Recipe ledger
+
+A station that experiments records every run in a recipe ledger: a JSON Lines file, one row per
+run, append-only, with no frontmatter and no database, kept in git beside the recipes. Write and
+check it only with `scripts/brigade-ledger`. A row, shown here across lines:
+
+```json
+{ "id": "r2", "hash": "sha256:<hex>", "recipe": { "tempo": 120, "palette": "warm", "out": "renders/r2" },
+  "parent": "r1", "delta": [{ "key": "out", "change": "changed", "from": "renders/r1", "to": "renders/r2" },
+  { "key": "tempo", "change": "changed", "from": 110, "to": 120 }],
+  "experiment": "tempo-sweep", "vary": ["tempo"],
+  "metrics": { "word error rate": { "value": 0.08, "unit": "ratio", "tool": "caption-check", "tool_version": "2.1" },
+               "sync offset": { "value": 40, "unit": "ms", "tool": "sync-probe", "tool_version": "0.9" } } }
+```
+
+- `id`: `r1`, `r2` and so on, or one given with `--id`. `hash`: sha256 of the recipe as
+  canonical JSON (keys sorted at every depth, no whitespace).
+- `parent` and `delta`: the run this one changed, and each top-level key changed, added or
+  removed with its old and new value. A row with no parent has an empty delta.
+- `experiment` and `vary`: the first row of an experiment declares the variables it may change,
+  so a designed experiment can vary several at once. A later row that declares a different list
+  is refused.
+- `metrics` (optional): what a run measured, each with `value`, `unit`, `tool` and
+  `tool_version`. Metrics are results, never recipe changes.
+
+`brigade-ledger lint <ledger>` recomputes every hash and delta and fails any row that changed a
+key its experiment did not declare, naming the row and the key; `out` is ignored by default
+because an output path differs on every run. `brigade-ledger note <ledger> <row> --champion
+<champions/<target>.md> --out <file>` turns the champion's row and champion record into a
+pattern-kind note (recipe, parent, delta, metrics, scores and why) and prints the knowledge-base
+ingest command, built from `kb.ingest_args` with `--kind pattern` and the tags
+`<station tag>,recipe,champion`. When the previous champion has a note, `--supersedes <path>`
+records it in the new note for the retro to act on. The script never runs the command: the retro
+files the note on the operator's yes (`RETRO.md` Layer 2), never a cook.
 
 ## Station settings
 
@@ -307,6 +400,19 @@ On a win the store keeps the new champion under `champion` and moves the old one
 `superseded`, which is never pruned. The old champion stays on disk and in `previous`, so the
 human can revert at handoff.
 
+## Lessons
+
+A station's lessons are heuristics filed under its tag: `knowledge.tag`, else `station-<id>`. A
+`station-{station}` segment in `kb.search_args` or `kb.ingest_args` expands to that tag on the
+active station and drops out on code (`CONFIG.md`), so station lessons are filed and searched
+apart from code lessons. At dish start the Planner runs the station-tagged search and reads the
+station's guidance with `brigade-config station guidance <id>`, which carries the lessons a
+brain-upgrade pass absorbed under a `## Lessons` heading. That pass (`RETRO.md` Layer 3) writes
+lessons only into the guidance file of a station the plugin ships, `config/config-<id>.md` in
+the plugin source, never into the shared skill, and skips team and personal stations, whose
+owners keep their own guidance. A guidance file is prose for the Planner: `doctor` accepts any
+text in it, a `## Lessons` section included.
+
 ## Packets
 
 A packet for a station other than code follows the universal P and D rules in `DECOMPOSE.md`,
@@ -335,6 +441,17 @@ worktreeRoot` prints the absolute path in use.
 A station can ship its own agents. A station agent is named `brigade:<station>-<role>`, with
 role `cook`, `inspector`, `critic` or `scout` (for example `brigade:lights-cook`), and it
 gets the same end-of-run artifact check and turn budget as the shipped agents.
+
+A kind may also define its agent inline with `agentSpec` instead of shipping a file. The Claude
+Code hooks module registers it at session start as the kind's `agent`, `brigade:<name>`, hides
+it from the model's agent listing when `offered` is `false`, and gives it the same end-of-run
+artifact check as the shipped agents when its name ends in `-cook`, `-inspector`, `-critic` or
+`-scout`. `doctor` checks the name, refuses a name a shipped agent already has, and needs a
+non-empty prompt file and description. Without the hooks module (Codex, or an older Claude Code)
+the agent does not exist: `doctor` still passes, but each rung that names it fails with no result,
+so the item climbs its ladder to the kind's `heavyAgent` (the tier's heavy cook when it names
+none), and is blocked once the ladder runs out. Shipped agents stay files; the code station
+never uses `agentSpec`.
 
 ## Onboarding
 
@@ -375,5 +492,5 @@ store's budget when one is set, with `budget_warning` at 90% or more.
 ## Not acted on yet
 
 `doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
-`knowledge`, `corrections`, `kinds.metrics` (beyond the quality bar's gates) and `kinds.rubric`.
+`corrections`, `kinds.metrics` (beyond the quality bar's gates) and `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.

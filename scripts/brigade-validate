@@ -75,6 +75,8 @@ const TIERS = ['three-star', 'two-star', 'one-star']
 const CONTEXT_TIERS = ['bare', 'documented', 'tracked']
 const RESEARCH_BUDGETS = { light: 150, medium: 250, heavy: 400 }
 const ANALYST_BUDGETS = { standard: 120, intensive: 200 }
+// A station dish's retro carries a station-metrics table, so it gets a little more room.
+const STATION_ANALYST_BUDGETS = { standard: 140, intensive: 220 }
 
 // Per-type contract: required frontmatter keys, enum checks, body line budget.
 const TYPES = {
@@ -849,6 +851,45 @@ function idList(fm, key) {
   }
   if (inline !== '') return [inline]
   return listEntries(fm, key).map((e) => e.trim().replace(/^- /, '').trim().replace(/^["']|["']$/g, ''))
+}
+
+// --- station analyst reports -----------------------------------------------------
+//
+// A retro on a station dish other than code names its station in frontmatter. It may add a
+// `## Station metrics` section right after the scorecard, which must hold a table, and every
+// heuristic it proposes must say which station it belongs to, so the lesson is tagged and later
+// absorbed into that station only. A report with no station, or station: code, is a code retro
+// and none of this applies.
+
+// The station a retro report covers, or null for a code retro.
+function analystStation(fm) {
+  const raw = fmValue(fm, 'station')
+  const id = raw === null ? '' : raw.replace(/^["']|["']$/g, '').trim()
+  return id && id !== 'code' && id !== 'null' ? id : null
+}
+
+function checkStationAnalyst(fm, body, problems) {
+  const station = analystStation(fm)
+  const metrics = sectionLines(body, '## Station metrics')
+  if (metrics !== null) {
+    if (!station) problems.push('analyst "## Station metrics" section needs a station key in frontmatter')
+    if (!metrics.some((l) => /^\s*\|.*\|\s*$/.test(l))) problems.push('analyst "## Station metrics" section has no table')
+    const at = (heading) => body.findIndex((l) => l.trim() === heading || l.startsWith(`${heading} `))
+    const metricsAt = at('## Station metrics')
+    const scorecardAt = at('## Scorecard')
+    const patternsAt = at('## Patterns')
+    if (scorecardAt < 0 || metricsAt < scorecardAt || (patternsAt >= 0 && metricsAt > patternsAt)) {
+      problems.push('analyst "## Station metrics" section must come right after "## Scorecard", before "## Patterns"')
+    }
+  }
+  if (!station) return
+  for (const entry of listEntries(fm, 'proposals')) {
+    if (!/\bdestination:\s*["']?heuristic\b/.test(entry)) continue
+    if (!/\bstation:\s*["']?[A-Za-z0-9]/.test(entry)) {
+      const id = (entry.match(/\bid:\s*["']?([A-Za-z0-9_-]+)/) || [])[1] || '?'
+      problems.push(`analyst proposal ${id} is a heuristic in a ${station} station retro but has no station: key`)
+    }
+  }
 }
 
 // The lines of one `## <heading>` section, up to the next `## ` heading.
@@ -2063,17 +2104,19 @@ function validateFile(file, ticketPath = null) {
     }
     case 'analyst': {
       const mode = fmValue(fm, 'mode') || 'standard' // older reports predate the mode key
+      const budgets = analystStation(fm) ? STATION_ANALYST_BUDGETS : ANALYST_BUDGETS
       if (!ANALYST_BUDGETS[mode]) {
         problems.push(`invalid analyst mode: ${mode} (allowed: ${Object.keys(ANALYST_BUDGETS).join('|')})`)
       } else {
         const bodyLines = body.filter((l) => l.trim() !== '').length
-        if (bodyLines > ANALYST_BUDGETS[mode]) {
-          problems.push(`body ${bodyLines} non-empty lines exceeds ${mode} analyst budget of ${ANALYST_BUDGETS[mode]}`)
+        if (bodyLines > budgets[mode]) {
+          problems.push(`body ${bodyLines} non-empty lines exceeds ${mode} analyst budget of ${budgets[mode]}`)
         }
         if (mode === 'intensive' && !body.some((l) => l.startsWith('## Proposal ledger'))) {
           problems.push('intensive analyst missing "## Proposal ledger" section')
         }
       }
+      checkStationAnalyst(fm, body, problems)
       break
     }
     case 'research': {

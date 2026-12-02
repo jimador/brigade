@@ -36,6 +36,7 @@ What they have in common:
 | [`brigade-config`](#brigade-config) | What settings win, from which layer, and are they valid? |
 | [`brigade-validate`](#brigade-validate) | Do these artifacts match their schemas? |
 | [`brigade-coord`](#brigade-coord) | Who holds this dish, and which paths are leased? |
+| [`brigade-event`](#brigade-event) | What happened in this dish, phase by phase, for a mirror to follow? |
 | [`brigade-evidence`](#brigade-evidence) | What does a verification command actually prove? |
 | [`brigade-risk`](#brigade-risk) | Should this change escalate? |
 | [`brigade-scope`](#brigade-scope) | Did an item change only the files its packet lists? |
@@ -50,6 +51,7 @@ What they have in common:
 | [`brigade-busser`](#brigade-busser) | What can be cleared from finished dishes, and how much space is that? |
 | [`brigade-champion`](#brigade-champion) | Does new work beat the current best for a quality dimension? |
 | [`brigade-judge-score`](#brigade-judge-score) | Is this comparison judge accurate and consistent enough to trust? |
+| [`brigade-ledger`](#brigade-ledger) | Did each experiment run change only the variables it declared? |
 
 ## brigade-status
 
@@ -139,7 +141,7 @@ Every file and the resolved config are checked against `schemas/brigade-config.s
 - `doctor` also checks the resolved station profile as one whole, after every layer has merged: each field's shape, unknown fields, a kind with no `id` or `agent`, an empty `gate`, an `apply` with no `dryRun`, a resource kind other than `mutex`, `capacity` or `budget`, a reviewer kind on a haiku-class model, settings whose names nest inside each other, setting values the station does not declare or allow, and overrides that name an unknown setting or would leave the profile broken. So a layer that adds half a kind fails here instead of at dispatch.
 - `get stationSettings.<id>.<name>`: the value chosen for one of a station's own settings and the layer that chose it, or the station's declared default (`from: "station default"` with `--json`).
 - `profile-fields`: every field a station profile accepts, as dotted names, one per line.
-- `stations`: every station any location defines, read from file names, so it never resolves each station in full. `--json` gives each station's id, whether it is active, its files with their source (`defaults:code`, `team:java`), whether a guidance file exists, and the kind ids its files define or change.
+- `stations`: every station any location defines, read from file names, so it never resolves each station in full. `--json` gives each station's id, whether it is active, its files with their source (`defaults:code`, `team:java`), whether a guidance file exists, the kind ids its files define or change, and `overrides`: the sorted top-level keys each of its files sets, keyed by source (`{ "defaults:java": ["evidence", "gate", "prompts"] }`). `schemas/brigade-stations.schema.json` describes this output.
 - `station show [<id>]`: `resolve --json` for one station. `station guidance [<id>]`: its guidance files, least specific first, each under a marker naming the source.
 - `doctor` names the source and file behind each station problem, rejects a station no location defines (the id must match the file name exactly, case included), and rejects a station file that sets `station` itself.
 - `writing`: the writing rules and checks for each artifact type. `--preset <name>` (or `--preset=<name>`) picks a preset; the shipped ones are `none` and `ste-80`.
@@ -243,6 +245,28 @@ Exit codes:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord" acquire acme-42 claude
+```
+
+## brigade-event
+
+Adds the planner's dish and phase changes to a dish's event log, `.brigade/dishes/<slug>/events.jsonl`, in the same format the execute workflow uses for item and attempt changes, so one file tells the whole story of a dish. The Planner runs it at each phase boundary.
+
+```text
+brigade-event emit <dish-dir> <event> [--station <id>] [--status <s>] [--detail <text>] [--json]
+brigade-event last <dish-dir>
+```
+
+- `emit`: appends one line, `{ "v": 1, "dish", "seq", "event", "role": "planner", "station"?, "status"?, "detail"?, "ts" }`. `<event>` is one of `intake`, `plan-approved`, `execute`, `handoff`, `retro` and `resumed`. `seq` carries on from the last line in the file that parses, whoever wrote it, so a resumed dish never repeats a number and readers can dedupe on `dish` and `seq`.
+- `last`: prints the last `seq` in the file, or 0.
+- `--station`: resolve the config, and so `events.sink`, for that station.
+- `--json`: print the line that was written.
+
+After the local file is written, the same line goes to `events.sink` when one is set: `{ "file": <path> }` gets it appended, and `{ "command": [program, arg, ...] }` runs that program directly, never through a shell, with the line on its stdin. A command sink runs only when it comes from your own config (global, local, the environment or `--set`); one from a committed team file or a shipped station file is refused. A sink that fails or is refused prints one warning and changes nothing else.
+
+Exit codes: 0 written (sink warnings included), 1 the event log could not be written, 2 usage error or an unknown event.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-event" emit .brigade/dishes/acme-42 plan-approved
 ```
 
 ## brigade-evidence
@@ -620,6 +644,27 @@ accuracy: 39/40, 0.975 (min 0.95)
 swap agreement: 19/20, 0.950 (min 0.9)
 min pairs: 30
 result: PASS
+```
+
+## brigade-ledger
+
+Keeps a station's recipe ledger: one JSON line per run with the full recipe, its hash, its parent and the delta from it, the experiment it belongs to and any metric values. It lints the ledger as a designed experiment and writes a champion's recipe as a knowledge-base note. Plain files only; the row format is in [`skills/brigade/STATIONS.md`](../skills/brigade/STATIONS.md#recipe-ledger).
+
+```text
+brigade-ledger append <ledger> <recipe.json> --experiment <id> [--parent <row-id>] [--vary k1,k2] [--metrics <file.json>] [--id <row-id>] [--json]
+brigade-ledger lint <ledger> [--ignore k1,k2] [--json]
+brigade-ledger note <ledger> <row-id> --champion <champions/<target>.md> --out <file> [--supersedes <path>] [--station <id>]
+```
+
+- `append`: records one run. The first row of an experiment declares its variables with `--vary` (none when left out); a later `--vary` that differs is refused. A change outside the declared variables is still recorded, with a warning, and `lint` fails it. `--metrics` takes a file mapping each metric name to `{ value, unit, tool, tool_version }`.
+- `lint`: recomputes every hash and delta and checks each row's changes against its experiment's declared variables. `--ignore` replaces the default ignore list, which is `out`. Prints `ok: <n> rows, <m> experiments`, or one line per problem naming the row and the key.
+- `note`: writes a pattern-kind note for a champion (recipe, parent, delta, metrics, the champion record's scores and its why paragraph) to `--out`, and prints the one ingest command that would file it: `kb.cli` and `kb.ingest_args` with `--kind pattern --tags <station tag>,recipe,champion --file <file>`. The station tag is the station's `knowledge.tag`, else `station-<id>`, and none on code. `--supersedes` records the previous champion's note in the new one. It never runs the command and never writes to a knowledge base.
+
+Exit codes: 0 ok, 1 refused or lint problems, 2 usage error.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-ledger" append recipes/show.jsonl recipe.json --experiment tempo-sweep --parent r1 --vary tempo
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-ledger" lint recipes/show.jsonl
 ```
 
 ## brigade-schema
