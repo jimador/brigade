@@ -911,7 +911,8 @@ function readAllLayers() {
 
 // Every station any location defines, read from file names only, so listing stations never
 // resolves each one in full. Each entry names the files (with their source), whether a
-// guidance file exists, and the kinds its files define or change.
+// guidance file exists, the kinds its files define or change, and the top-level keys each
+// file sets (`overrides`, keyed by source).
 function listStations(activeId) {
   const byId = new Map()
   for (const location of layerFiles()) {
@@ -929,14 +930,16 @@ function listStations(activeId) {
       if (!name.startsWith(prefix) || !name.endsWith(suffix)) continue
       const id = name.slice(prefix.length, name.length - suffix.length)
       if (!isStationId(id)) continue
-      if (!byId.has(id)) byId.set(id, { id, active: id === activeId, files: [], guidance: [], kinds: [] })
+      if (!byId.has(id)) byId.set(id, { id, active: id === activeId, files: [], guidance: [], kinds: [], overrides: {} })
       const entry = byId.get(id)
       const file = path.join(dir, name)
       entry.files.push({ source: `${location.name}:${id}`, file })
       const guidance = location.guidanceFile(id)
       if (fs.existsSync(guidance)) entry.guidance.push({ source: `${location.name}:${id}`, file: guidance })
+      entry.overrides[`${location.name}:${id}`] = []
       try {
         const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+        entry.overrides[`${location.name}:${id}`] = stationFileKeys(data)
         const kinds = data && data.kinds
         const ids = Array.isArray(kinds) ? kinds.map((k) => k && k.id) : isPlainObject(kinds) ? Object.keys(kinds) : []
         for (const k of ids) if (typeof k === 'string' && !entry.kinds.includes(k)) entry.kinds.push(k)
@@ -945,7 +948,15 @@ function listStations(activeId) {
       }
     }
   }
-  return [...byId.values()].map((s) => ({ ...s, hasGuidance: s.guidance.length > 0 }))
+  // overrides goes last, after the keys this output has always had.
+  return [...byId.values()].map(({ overrides, ...s }) => ({ ...s, hasGuidance: s.guidance.length > 0, overrides }))
+}
+
+// The top-level keys one station file sets, sorted, so an editor can show what a station
+// changes without resolving it. `$schema` is the file's own editor hint, not a setting.
+function stationFileKeys(data) {
+  if (!isPlainObject(data)) return []
+  return Object.keys(data).filter((k) => k !== '$schema').sort()
 }
 
 // --- merge -------------------------------------------------------------------
@@ -1672,7 +1683,7 @@ function printLayers(json) {
 }
 
 // Every station any location defines. Text lists one per line; --json prints
-// { active, stations: [{ id, active, files: [{ source, file }], hasGuidance, guidance, kinds }] }.
+// { active, stations: [{ id, active, files: [{ source, file }], hasGuidance, guidance, kinds, overrides }] }.
 function printStations(json) {
   const { station } = readAllLayers()
   const stations = listStations(station.id)
