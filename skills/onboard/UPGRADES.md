@@ -301,6 +301,16 @@ only versioned headings, so it is never applied before then.
   refused call shows the reason of the guard that refused it.
 - what (job monitor): the `job-watch` monitor stands down when the hooks module already watches
   jobs, so a job's change of state is told once.
+- what (plugin folder): a station command that names `${CLAUDE_PLUGIN_ROOT}` (the media judge and
+  its fallback, kind gates, proxy corrections, `kinds.verify`, the media check adapters and local
+  judge) gets the real plugin folder filled in before it runs or reaches an agent, so it works
+  where the variable is unset. Commands that do not name it run exactly as before.
+- what (outputs reviews): `/brigade:review --ids <id,...>` or `--folder <path>` reviews stored
+  outputs instead of a git range; `docs/reviews.md` explains which folders are allowed and how
+  `review.outputsRead: metadata` limits what reviewers read.
+- what (docs): `STATIONS.md` § Not acted on yet lists exactly the fields nothing acts on yet and
+  what acts on the rest, and a test keeps that list true to the code. Every shipped template with
+  a `doc:` type validates, apart from the fill-in `templates/quality-bar.md`.
 - what (gate): the gate and `test/regression.sh` clear `BRIGADE_STATION` and every
   `BRIGADE_USER_*` setting first, so they pass from inside a session. Timing budgets stretch by
   machine load (`BRIGADE_TEST_TIME_SCALE` sets the factor), and the plugin tests run once more
