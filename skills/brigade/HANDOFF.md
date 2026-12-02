@@ -199,7 +199,10 @@ if you must defer a due pass, say so to the operator. Read `RETRO.md` before dis
 brain-upgrade pass — the protocol lives there. Three invariants hold regardless: KB writes
 are the operator's call (one yes/no per retro, never automatic); a brain upgrade edits the
 plugin source, never the installed copy; and a brain upgrade that adds a rule also compacts
-the section it touched — absorbing without compacting makes prose nobody can scan.
+the section it touched — absorbing without compacting makes prose nobody can scan. On a
+station dish other than `code`, the analyst also gets the station's recipe ledgers and cleanup
+reports, its heuristics carry the station's tag, and a brain upgrade folds them into that
+station's guidance only.
 
 ## 7. Done
 
