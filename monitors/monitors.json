@@ -7,7 +7,7 @@
   },
   {
     "name": "job-watch",
-    "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/brigade-job watch --all",
+    "command": "[ \"$BRIGADE_JOB_WATCHER\" = module ] || exec \"${CLAUDE_PLUGIN_ROOT}\"/scripts/brigade-job watch --all",
     "description": "Background brigade jobs changing state: a launched job finishing, timing out, dying or going quiet",
     "when": "on-skill-invoke:brigade"
   }
