@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Run alone or from the gate, the suite never sees the session's plugin settings.
+. "$ROOT/test/hermetic.sh"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/brigade-regression.XXXXXX")"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
