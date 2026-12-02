@@ -1,5 +1,5 @@
 // Tests for how scripts/brigade-busser treats a finished dish's delivery branch and its
-// worktree. Each test builds a throwaway git
+// worktree, and the files Brigade writes into a dish folder. Each test builds a throwaway git
 // repo where the delivery branch was handed off locally (no remote PR) and a person
 // fast-forwarded main onto it, then checks what the busser lists and removes.
 // Run with: node --test test/scripts/busser-delivery.test.mjs
@@ -205,4 +205,21 @@ test('a dish whose delivery branch is main keeps main protected', () => {
   const dry = run(fx, ['--dish', SLUG])
   assert.equal(rowFor(dry.json.kept, 'refs/heads/main').reason, 'protected')
   assert.deepEqual(dry.json.would_remove, [])
+})
+
+test('files Brigade writes into a dish folder are not reported as unknown', () => {
+  const fx = makeRepo()
+  const dir = makeDish(fx)
+  const files = ['events.jsonl', 'pr-body.md', 'lesson-proposal.md', 'bar.md', 'CONTEXT.md', 'INTENT.md', 'DESIGN.md', 'plan.html', 'analyst.md']
+  const folders = ['champions', 'compare', 'recipes', 'prototypes', 'briefs', 'packets', 'state', 'research']
+  for (const f of files) fs.writeFileSync(path.join(dir, f), 'x\n')
+  for (const d of folders) fs.mkdirSync(path.join(dir, d))
+  // The steward keeps a cook's original beside a rebuilt report; it lives under reports/.
+  fs.writeFileSync(path.join(dir, 'reports', 'api-cook.md.invalid'), 'original\n')
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'not ours\n')
+  const dry = run(fx, ['--dish', SLUG])
+  assert.equal(dry.code, 0, dry.err)
+  const unknown = dry.json.kept.filter((k) => k.reason === 'unknown').map((k) => path.basename(k.path))
+  assert.deepEqual(unknown, ['notes.txt'])
+  assert.ok(!dry.json.would_remove.some((r) => r.path.startsWith(dir + path.sep)), 'nothing in the record is removable')
 })
