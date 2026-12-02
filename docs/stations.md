@@ -133,8 +133,8 @@ with `brigade-ledger lint`, and turn a winning recipe into a knowledge-base note
 
 ## Extras in Claude Code
 
-Claude Code sessions with Brigade's hooks module get a few extras on top of the scripts. Codex
-and older builds work the same without them.
+Claude Code sessions with Brigade's hooks module get a few extras on top of the scripts. Claude
+Code builds without the hooks module work the same without them.
 
 - **Station guide.** When your repo's station is not `code` and has a `config-<id>.md`, the
   brigade skill loads with that guidance already appended, so the Planner reads it once.

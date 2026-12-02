@@ -104,6 +104,7 @@ statuses, branch names and attempt records. A per-dish lease makes that shared s
 single-writer: different dishes may run at once, but two runtimes cannot change the same dish
 at once. Path leases go further and stop two dishes from editing the same hot file. A lease
 never expires on its own; taking one over needs a check of the live repo and your approval.
+Sharing a repo with a Codex Brigade session through leases is experimental and is not packaged.
 
 **Failure is evidence, not noise.** The circuit breaker stops a run after repeated FAILs,
 because that pattern almost always means the plan's premises were wrong. A subagent that ends

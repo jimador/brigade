@@ -9,7 +9,7 @@ This page walks one ticket from "go" to an open pull request: what to say, what 
 
 ## Who you are talking to
 
-You talk to the **Planner**, which is your Claude Code (or Codex) session itself. It never reads source to get oriented and never writes product code. It plans, dispatches subagents, reads their artifacts and reports back. Scouts research, cooks implement in their own git worktrees, and an inspector reviews every diff before it lands.
+You talk to the **Planner**, which is your Claude Code session itself. It never reads source to get oriented and never writes product code. It plans, dispatches subagents, reads their artifacts and reports back. Scouts research, cooks implement in their own git worktrees, and an inspector reviews every diff before it lands.
 
 A **dish** is one ticket cooked to completion. Everything Brigade writes for it lives under `.brigade/dishes/<dish-slug>/`, which is never committed.
 
@@ -79,7 +79,7 @@ Between approval and handoff, the Planner interrupts only for: a collision with 
 
 ## Resume a dish
 
-Say `continue the dish` in any session, Claude Code or Codex. Resume is mechanical:
+Say `continue the dish` in any Claude Code session. Resume is mechanical:
 
 1. The Planner runs `brigade-status` and `brigade-coord list`, takes the dish lease, and reads its own ledger at `state/planner.md` (the facts it already verified).
 2. It reads `PLAN.md` only for the items it is about to act on, and reconciles them against the worktrees, branches and reports on disk. When the files and the plan disagree, the files win.

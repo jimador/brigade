@@ -223,8 +223,8 @@ session:
 
 The typed tools (`mcp__brigade__brigade_config` and the rest), inline station agents, the
 appended station guide, job notices and the station status line all come from the plugin's
-hooks module. Codex and Claude Code builds without hooks modules never have them; every dish
-still runs through the scripts. In Claude Code, check that `claude plugin validate` lists
+hooks module. Claude Code builds without hooks modules never have them, and every dish still
+runs through the scripts. In Claude Code, check that `claude plugin validate` lists
 `modules: hooks/register.tsx`, then see "A plugin change does nothing" above. Station agents are
 registered a few seconds after the session starts, from the station `brigade-config resolve`
 reports; a kind whose `agentSpec` fails `doctor` is skipped.

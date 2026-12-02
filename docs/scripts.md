@@ -184,7 +184,7 @@ Exit codes: 0 all conforming (warnings allowed), 1 violations found, 2 usage or 
 
 ## brigade-coord
 
-Atomic single-writer leases, shared by Claude and Codex sessions. A lease protects one dish's control plane (or a review or roadmap key), so two sessions never write the same dish. Leases don't expire on a timer: a paused human checkpoint is not proof the owner died. Output is JSON. See [Architecture](architecture.md).
+Atomic single-writer leases, shared by Claude and Codex sessions. A lease protects one dish's control plane (or a review or roadmap key), so two sessions never write the same dish. Leases don't expire on a timer: a paused human checkpoint is not proof the owner died. Output is JSON. Sharing a repo with a Codex Brigade session through leases is experimental and is not packaged. See [Architecture](architecture.md).
 
 ```text
 brigade-coord key <source> <ticket-id>

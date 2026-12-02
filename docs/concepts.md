@@ -55,7 +55,7 @@ ticket -> scouts (briefs) -> planner (PLAN.md: DAG of work items)
 
 **Tiers.** How much model a dish buys: three-star (`brigade heavy`), two-star (the default) or one-star (`brigade light`). A tier sets the planning model, the first-attempt cook, scout caps, the plan check and the retro cadence. See [Tiers](tiers.md).
 
-**Lease.** A per-dish lock that keeps one writer on a dish at a time, so Claude and Codex sessions can work different dishes at once and hand one over at a human checkpoint. Roadmaps and reviews take a lease too. See [Architecture](architecture.md).
+**Lease.** A per-dish lock that keeps one writer on a dish at a time, so Claude and Codex sessions can work different dishes at once and hand one over at a human checkpoint. Roadmaps and reviews take a lease too. Sharing a repo with a Codex Brigade session through leases is experimental and is not packaged. See [Architecture](architecture.md).
 
 **Ledger.** A running record kept on disk. The upgrade ledger in [`skills/onboard/UPGRADES.md`](../skills/onboard/UPGRADES.md) lists what each version changes for open work (see [Installation](installation.md)). Cooks on long items and the planner also keep a working-memory ledger of verified facts, so a retry or a resumed session starts from what is known.
 
