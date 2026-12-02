@@ -76,6 +76,32 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+#### Learning
+
+- touches: none
+- what (recipe ledger): `scripts/brigade-ledger` keeps an append-only recipe ledger for stations
+  that experiment, one JSON line per run with the recipe, its hash, its parent, the delta and
+  optional metric values. `lint` fails a run that changed a variable its experiment did not
+  declare when it started (`out` is ignored by default), so several variables may change at once
+  by design but never by accident. `note` turns a champion's row into a pattern note and prints
+  the knowledge-base ingest command for the retro to run on the operator's yes.
+- what (station heuristics): a `station-{station}` tag segment in `kb.search_args` or
+  `kb.ingest_args` expands to the active station's `knowledge.tag` (else `station-<id>`) and drops
+  out on the code station, so args without the placeholder behave exactly as before. A station
+  dish also runs the station-tagged search at dish start and reads the station's lessons from its
+  guidance.
+- what (retro): the analyst adds a `## Station metrics` table on a station dish, read from the
+  recipe ledger and cleanup reports, tags each heuristic it proposes with `station:`, and gets
+  140 and 220 lines; code retros validate unchanged. A brain-upgrade pass absorbs station lessons
+  into that station's guidance file in the plugin source, never the shared skill, and skips team
+  and personal stations.
+- what (events): `scripts/brigade-event` appends dish and phase lines (`intake`, `plan-approved`,
+  `execute`, `handoff`, `retro`, `resumed`) to the dish's `events.jsonl` in the format execute
+  writes, numbering on from the last line so seq stays monotonic across resumes, and forwards them
+  to `events.sink` (a file, or a command run without a shell from a personal source only).
+
 ### 0.55.0
 
 - touches: dishes
