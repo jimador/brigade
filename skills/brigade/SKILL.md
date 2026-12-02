@@ -262,7 +262,9 @@ is recorded in PLAN.md, the dish directory exists, and `state/planner.md` is see
 ### Phase 1 — Research
 
 Check memory first: read the tail of `.brigade/LEARNINGS.md`; if `kb.enabled` and `kb.cli` is
-on PATH, search it for the live heuristic set and prior art, else skip silently. Then
+on PATH, search it for the live heuristic set and prior art, else skip silently. On a station
+other than `code`, also run the station-tagged search (`kb.search_args` from `brigade-config
+resolve --station <id> --json`) and read its lessons in `brigade-config station guidance <id>`. Then
 formulate the smallest set of focused questions decomposition actually needs. Each question has one part and names one subsystem; split a question that asks for more before dispatch.
 
 Invoking `brigade-research` is the opt-in to multi-agent orchestration. Invoke the Workflow
