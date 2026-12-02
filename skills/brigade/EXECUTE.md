@@ -89,7 +89,7 @@ fails is one warning and never fails the dish. The runtime has no clock, so `ts`
 The script runs the whole DAG: per-item worktree creation, the tier's escalation ladder
 (haiku retry → heavy cook, in order), adversarial review, linear rebase + fast-forward
 landing, cleanup, and a circuit breaker on repeated failure. Before a rework cook it moves the
-earlier verdict to `reports/<item>-verdict-<n>.md` (`<n>` is the attempt it reviewed) and names
+earlier verdict to `reports/<item>-verdict-<n>.md` (`<n>` is the next free number) and names
 that file in the rework prompt, so `verdictPath` is always the latest verdict and the earlier ones
 stay beside it. It returns one ledger:
 `{ items: [{slug, status: 'done'|'rework-needed'|'blocked'|'blocked-on-dep'|'skipped'|'running'|'failed',

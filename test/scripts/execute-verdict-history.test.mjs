@@ -1,12 +1,14 @@
 // Tests for the verdict history the execute workflow keeps across a rework. The latest verdict
 // stays at reports/<item>-verdict.md, and before a rework cook is dispatched a steward moves the
-// earlier one to reports/<item>-verdict-<attempt>.md, numbered from the item's attempt count.
+// earlier one to reports/<item>-verdict-<n>.md, where n is the next free number on disk.
 //   H1 an item with no rework runs exactly as before: no keep step and no extra prompt text
 //   H2 a FAIL then a PASS keeps the first verdict as -verdict-1.md and the rework cook is told to read it
 //   H3 two FAILs keep -verdict-1.md and -verdict-2.md, and the last cook reads both
 //   H4 a keep step that moved nothing, or returned nothing, adds no file to the cook's prompt
-//   H5 a cook that returned nothing still counts as an attempt, so the numbers follow attempts
-//   H6 the keep command really moves the file, never writes over a kept one, and says when there is nothing
+//   H5 a cook that returned nothing still gets a keep step before the next attempt
+//   H6 the keep command moves the file to the next free number, skips what is not a number,
+//      and says when there is nothing to keep
+//   H9 a second execute run with -verdict-1.md already on disk keeps its verdict as -verdict-2.md
 //   H7 brigade-validate accepts a kept file as a verdict
 //   H8 the busser leaves kept verdicts in place as part of the dish's durable record
 // Run with `node --test test/scripts/*.test.mjs`.
@@ -42,13 +44,12 @@ const tempDir = (prefix) => {
 const done = { status: 'done', attempt: 1, branch: 'wip/d/a', reportPath: `${DISH}/reports/a-cook.md`, filesChanged: ['src/a.js'], summary: 's' }
 const pass = () => ({ verdict: 'PASS', verdictPath: VERDICT_PATH, trivialOnly: false, findings: [] })
 const fail = (id) => ({ verdict: 'FAIL', verdictPath: VERDICT_PATH, trivialOnly: false, findings: [{ id, severity: 'high', location: 'src/a.js:1', summary: 'broken' }] })
-// What a steward says after running the keep command, by the kept path it was given.
-const keptLine = (prompt) => `kept: ${prompt.match(/mv '[^']+' '([^']+)'/)[1]}`
 
 // Runs the workflow for one item. `script` maps a label prefix to answers handed out in order;
 // the last answer repeats. The keep step answers keptLine unless the script says otherwise.
-async function run(script) {
+async function run(script, { keep, inspected } = {}) {
   const calls = []
+  let keeps = 0
   const queues = Object.fromEntries(Object.entries(script).map(([k, v]) => [k, [...v]]))
   const answer = (prefix) => {
     const q = queues[prefix]
@@ -63,11 +64,17 @@ async function run(script) {
     if (label.startsWith('probe:')) return { exists: true, valid: true, detail: 'ok' }
     if (label.startsWith('commit:')) return { ok: true, detail: 'nothing to commit' }
     if (label.startsWith('keep-verdict:')) {
-      if (!queues['keep-verdict:']) return { ok: true, detail: keptLine(prompt) }
-      const a = answer('keep-verdict:')
-      return typeof a === 'function' ? a(prompt) : a
+      keeps += 1
+      if (keep) return keep(prompt)
+      if (!queues['keep-verdict:']) return { ok: true, detail: `kept: ${DISH}/reports/a-verdict-${keeps}.md` }
+      return answer('keep-verdict:')
     }
-    for (const prefix of ['cook:', 'inspect:']) if (label.startsWith(prefix)) return answer(prefix)
+    if (label.startsWith('cook:')) return answer('cook:')
+    if (label.startsWith('inspect:')) {
+      const verdict = answer('inspect:')
+      if (inspected) inspected(label, verdict)
+      return verdict
+    }
     throw new Error(`unexpected agent call ${label}`)
   }
   const args = {
@@ -100,8 +107,8 @@ test('H2: a FAIL then a PASS keeps the first verdict as -verdict-1.md before the
   assert.ok(at('inspect:a:0') < at('keep-verdict:a:1'))
   assert.ok(at('keep-verdict:a:1') < at('cook:a:1'))
   const keep = prompt('keep-verdict:a:1')
-  assert.ok(keep.includes(`mv '${VERDICT_PATH}' '${KEPT_1}'`), keep)
-  assert.ok(keep.includes(`if [ -e '${KEPT_1}' ]; then echo 'already kept: ${KEPT_1}'`))
+  assert.ok(keep.includes(`for f in '${DISH}/reports/a-verdict-'*.md`), keep)
+  assert.ok(keep.includes(`mv '${VERDICT_PATH}' '${DISH}/reports/a-verdict-'"$n".md`), keep)
   const call = calls.find((c) => c.label === 'keep-verdict:a:1')
   assert.equal(call.opts.agentType, calls.find((c) => c.label === 'steward-create:a').opts.agentType)
   const cook = prompt('cook:a:1')
@@ -116,7 +123,6 @@ test('H3: two FAILs keep one file per attempt and the last cook reads both', asy
   const { item, labels, prompt } = await run({ 'cook:': [done], 'inspect:': [fail('F1'), fail('F2'), pass()] })
   assert.equal(item.status, 'done')
   assert.deepEqual(labels.filter((l) => l.startsWith('keep-verdict:')), ['keep-verdict:a:1', 'keep-verdict:a:2'])
-  assert.ok(prompt('keep-verdict:a:2').includes(`mv '${VERDICT_PATH}' '${KEPT_2}'`))
   const second = prompt('cook:a:1')
   assert.ok(second.includes(KEPT_1) && !second.includes(KEPT_2))
   const third = prompt('cook:a:2')
@@ -130,12 +136,13 @@ test('H4: nothing kept, or no answer, adds no file to the rework prompt and the 
     assert.ok(!prompt('cook:a:1').includes(EARLIER))
     assert.ok(prompt('cook:a:1').includes('### Attempt 1'), 'the findings summary is still there')
   }
-  // A file kept by an earlier run is still worth reading.
-  const { prompt } = await run({ 'cook:': [done], 'inspect:': [fail('F1'), pass()], 'keep-verdict:': [(p) => ({ ok: true, detail: 'already ' + keptLine(p) })] })
-  assert.ok(prompt('cook:a:1').includes(KEPT_1))
+  // The cook is pointed at the number the steward reported, not one the workflow guessed.
+  const { prompt } = await run({ 'cook:': [done], 'inspect:': [fail('F1'), pass()], 'keep-verdict:': [{ ok: true, detail: `kept: ${DISH}/reports/a-verdict-3.md` }] })
+  assert.ok(prompt('cook:a:1').includes(`  ${DISH}/reports/a-verdict-3.md`))
+  assert.ok(!prompt('cook:a:1').includes(KEPT_1))
 })
 
-test('H5: a cook that returned nothing still counts, so the number follows the attempt count', async () => {
+test('H5: a cook that returned nothing still gets a keep step before the next attempt', async () => {
   const { labels, item } = await run({ 'cook:': [null, done, done], 'inspect:': [fail('F1'), pass()] })
   assert.equal(item.status, 'done')
   assert.deepEqual(labels.filter((l) => l.startsWith('keep-verdict:')), ['keep-verdict:a:1', 'keep-verdict:a:2'])
@@ -144,28 +151,38 @@ test('H5: a cook that returned nothing still counts, so the number follows the a
 // The one shell line from the keep prompt, pointed at a real folder.
 async function keepCommand(dir) {
   const { prompt } = await run({ 'cook:': [done], 'inspect:': [fail('F1'), pass()] })
-  const line = prompt('keep-verdict:a:1').split('\n').find((l) => l.startsWith('if [ -e '))
+  const line = prompt('keep-verdict:a:1').split('\n').find((l) => l.startsWith('n=1; '))
   return line.split(DISH).join(dir)
 }
 const sh = (cmd) => execFileSync('sh', ['-c', cmd], { encoding: 'utf8' }).trim()
 
-test('H6: the keep command moves the verdict, never writes over a kept file, and says when there is none', async () => {
-  const dir = tempDir('verdict-keep-')
-  fs.mkdirSync(path.join(dir, 'reports'))
-  const cmd = await keepCommand(dir)
-  const latest = path.join(dir, 'reports', 'a-verdict.md')
-  const kept = path.join(dir, 'reports', 'a-verdict-1.md')
+test('H6: the keep command moves the verdict to the next free number and never writes over a kept file', async () => {
+  for (const folder of ['dish', 'a dish with spaces']) {
+    const dir = path.join(tempDir('verdict-keep-'), folder)
+    const reports = path.join(dir, 'reports')
+    fs.mkdirSync(reports, { recursive: true })
+    const cmd = await keepCommand(dir)
+    const latest = path.join(reports, 'a-verdict.md')
+    const kept = (n) => path.join(reports, `a-verdict-${n}.md`)
 
-  assert.equal(sh(cmd), 'nothing to keep')
-  fs.writeFileSync(latest, 'first\n')
-  assert.equal(sh(cmd), `kept: ${kept}`)
-  assert.equal(fs.readFileSync(kept, 'utf8'), 'first\n')
-  assert.ok(!fs.existsSync(latest), 'the usual path is free for the next verdict')
+    assert.equal(sh(cmd), 'nothing to keep')
+    fs.writeFileSync(latest, 'first\n')
+    assert.equal(sh(cmd), `kept: ${kept(1)}`)
+    assert.equal(fs.readFileSync(kept(1), 'utf8'), 'first\n')
+    assert.ok(!fs.existsSync(latest), 'the usual path is free for the next verdict')
+    assert.equal(sh(cmd), 'nothing to keep')
 
-  fs.writeFileSync(latest, 'second\n')
-  assert.equal(sh(cmd), `already kept: ${kept}`)
-  assert.equal(fs.readFileSync(kept, 'utf8'), 'first\n')
-  assert.equal(fs.readFileSync(latest, 'utf8'), 'second\n')
+    // A gap, and names that are not a plain number, never lower or confuse the count.
+    fs.writeFileSync(kept(3), 'third\n')
+    fs.writeFileSync(path.join(reports, 'a-verdict-x.md'), 'not a number\n')
+    fs.writeFileSync(path.join(reports, 'a-verdict-2b.md'), 'not a number\n')
+    fs.writeFileSync(path.join(reports, 'b-verdict-9.md'), 'another item\n')
+    fs.writeFileSync(latest, 'fourth\n')
+    assert.equal(sh(cmd), `kept: ${kept(4)}`)
+    assert.equal(fs.readFileSync(kept(1), 'utf8'), 'first\n')
+    assert.equal(fs.readFileSync(kept(3), 'utf8'), 'third\n')
+    assert.equal(fs.readFileSync(kept(4), 'utf8'), 'fourth\n')
+  }
 })
 
 const VERDICT_DOC = (attempt, verdict) => [
@@ -222,4 +239,30 @@ test('H8: the busser keeps every verdict of a finished dish', () => {
     assert.ok(fs.existsSync(path.join(dish, 'reports', name)), name)
     assert.ok(!JSON.stringify(out.removed).includes(name), name)
   }
+})
+
+test('H9: a second execute run with -verdict-1.md on disk keeps its verdict as -verdict-2.md', async () => {
+  const dir = tempDir('verdict-rerun-')
+  const reports = path.join(dir, 'reports')
+  fs.mkdirSync(reports)
+  // The keep step runs the real command against this folder, and every inspector writes its
+  // verdict to the usual path, the way a real dish fills reports/.
+  const keep = (prompt) => ({ ok: true, detail: sh(prompt.split('\n').find((l) => l.startsWith('n=1; ')).split(DISH).join(dir)).split(dir).join(DISH) })
+  let n = 0
+  const inspected = (label, verdict) => { n += 1; fs.writeFileSync(path.join(reports, 'a-verdict.md'), `${verdict.verdict} ${n}\n`) }
+
+  const first = await run({ 'cook:': [done], 'inspect:': [fail('F1'), pass()] }, { keep, inspected })
+  assert.equal(first.item.status, 'done')
+  assert.equal(fs.readFileSync(path.join(reports, 'a-verdict-1.md'), 'utf8'), 'FAIL 1\n')
+  assert.equal(fs.readFileSync(path.join(reports, 'a-verdict.md'), 'utf8'), 'PASS 2\n')
+
+  // A second run of the same item starts its attempts from 1 again; the earlier kept file stays.
+  const second = await run({ 'cook:': [done], 'inspect:': [fail('F2'), pass()] }, { keep, inspected })
+  assert.equal(second.item.status, 'done')
+  assert.equal(fs.readFileSync(path.join(reports, 'a-verdict-1.md'), 'utf8'), 'FAIL 1\n')
+  assert.equal(fs.readFileSync(path.join(reports, 'a-verdict-2.md'), 'utf8'), 'FAIL 3\n')
+  assert.equal(fs.readFileSync(path.join(reports, 'a-verdict.md'), 'utf8'), 'PASS 4\n')
+  const cook = second.prompt('cook:a:1')
+  assert.ok(cook.includes(`  ${DISH}/reports/a-verdict-2.md`), cook)
+  assert.ok(!cook.includes(KEPT_1))
 })

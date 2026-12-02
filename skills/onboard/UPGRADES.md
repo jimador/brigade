@@ -80,9 +80,10 @@ only versioned headings, so it is never applied before then.
 
 - touches: none
 - what (verdict history): when an item is reworked, execute moves the earlier verdict to
-  `reports/<item>-verdict-<n>.md`, numbered by the attempt it reviewed, before the rework cook
-  is dispatched, and names those files in the rework prompt. The latest verdict stays at
-  `reports/<item>-verdict.md`, so nothing that reads it changes. The heavy cook, the acceptance
+  `reports/<item>-verdict-<n>.md`, at the next free number so a resumed or second run never
+  overwrites one, before the rework cook is dispatched, and names those files in the rework
+  prompt. The latest verdict stays at `reports/<item>-verdict.md`, so nothing that reads it
+  changes. The heavy cook, the acceptance
   pass, the analyst and the follow-up sweep at handoff now read the earlier verdicts too;
   `brigade-validate` accepts the kept files as verdicts and the busser keeps them with the rest
   of `reports/`. An item with no rework writes exactly what it wrote before. Open work needs no

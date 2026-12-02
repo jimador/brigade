@@ -301,7 +301,7 @@ trivial_only: false
 ---
 ```
 
-Body sections in order: `## Verdict`, `## Findings`, `## Evidence check`. Budget: 150 lines. The acceptance pass at handoff writes the same type to `reports/acceptance-verdict.md` with `item: dish`. When an item is reworked, execute moves the earlier verdict to `reports/<item>-verdict-<n>.md` (the attempt it reviewed) before the rework, so the latest stays at `reports/<item>-verdict.md` and every attempt keeps its own file.
+Body sections in order: `## Verdict`, `## Findings`, `## Evidence check`. Budget: 150 lines. The acceptance pass at handoff writes the same type to `reports/acceptance-verdict.md` with `item: dish`. When an item is reworked, execute moves the earlier verdict to `reports/<item>-verdict-<n>.md` (the next free number, so a later execute run never overwrites one) before the rework, so the latest stays at `reports/<item>-verdict.md` and every attempt keeps its own file.
 
 ## plan_check
 

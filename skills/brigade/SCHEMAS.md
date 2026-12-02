@@ -786,7 +786,8 @@ Budget: ≤ 150 lines.
 
 The latest verdict always sits at `reports/<item>-verdict.md`. Before a rework cook is
 dispatched, execute moves the earlier one to `reports/<item>-verdict-<n>.md`, where `<n>` is the
-attempt it reviewed, so every attempt keeps its own file and none is overwritten. A kept file is
+next free number (one above the highest kept file, 1 when there is none), so every attempt keeps
+its own file and none is overwritten, even across separate execute runs. A kept file is
 an ordinary verdict and validates as one; an item with no rework has only the one file.
 
 Acceptance pass (`HANDOFF.md` § 2): the inspector's Mode 4 writes this same type at
