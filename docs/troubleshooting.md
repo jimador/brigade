@@ -213,10 +213,11 @@ session:
   `git worktree remove`, or leave cleanup to the busser, which never forces. A command the guard
   cannot read is refused too; split it into simpler commands.
 - **A station's tool guard.** A station can set `toolGuard` (the media station does, under its
-  local-only privacy setting). Its `reason` is the refusal you see. Check it with
-  `brigade-config get toolGuard`. When Brigade cannot read the station's settings at all, it
-  refuses picture, video and audio reads and upload tools for subagents until it can: run
-  `brigade-config doctor`.
+  local-only privacy setting). It applies to subagents while that station is the repo's own or the
+  station an open dish's plan names, so a media dish is guarded even in a repo on another station.
+  Its `reason` is the refusal you see. Check it with `brigade-config get toolGuard --station <id>`.
+  When Brigade cannot read the station's settings at all, it refuses picture, video and audio
+  reads and upload tools for subagents until it can: run `brigade-config doctor`.
 
 ## The Brigade tools, station agents or station guide are missing
 

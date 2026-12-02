@@ -22,7 +22,8 @@ import { copyFor, porcelainChanges, VCS_LABEL, vcsHooksOn } from './lib/vcs.mjs'
 // - station agents defined inline in config, registered at session start;
 // - the active station's guide appended to the brigade skill when it loads;
 // - a refusal of forced git cleanups from Brigade's subagents;
-// - the station's tool guard (the media station's local-only privacy) for subagents;
+// - the tool guard of every station in play, the repo's and each open dish's (the media
+//   station's local-only privacy), for subagents;
 // - a watcher that tells the session once when a detached job ends, and a status line while a
 //   dish is open;
 // - blind comparative reports, and a lesson proposal at handoff for the analyst to weigh.
@@ -168,11 +169,13 @@ async function loadContext($: EngineInterface): Promise<Context | null> {
   const activeAnswer = (active && reuse(active)) || (await resolveStation($, root, null, now))
   active = activeAnswer.station
   answers.set(active, activeAnswer)
-  const wanted = [...new Set(dishes.filter(d => d.phase === 'open' && d.station).map(d => d.station as string))]
-  for (const id of wanted.slice(0, 4)) {
-    if (answers.has(id)) continue
-    answers.set(id, reuse(id) ?? (await resolveStation($, root, id, now)))
-  }
+  // Every station an open dish names is read, however many there are: a station left unread
+  // would leave its guard off for that dish's subagents. They are read side by side, each through
+  // the same brigade-config resolve as the repo's own, so its settings (such as the media
+  // station's privacy choice) come from the same layers.
+  const wanted = [...new Set(dishes.filter(d => d.phase === 'open' && d.station).map(d => d.station as string))].filter(id => !answers.has(id))
+  const read = await Promise.all(wanted.map(id => reuse(id) ?? resolveStation($, root, id, now)))
+  wanted.forEach((id, i) => answers.set(id, read[i]))
   context = { at: now, root, active, dishes, answers }
   return context
 }
