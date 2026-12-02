@@ -498,8 +498,9 @@ proposals:
 ---
 
 Body sections, in order: `## Scorecard` (one line per axis: metric, number, worst
-offender), `## Station metrics` (station retros only, optional: a table read from the recipe
-ledger and cleanup reports, one row per metric with its value, unit and source), `## Proposal ledger` (intensive only — one line per prior-retro proposal:
+offender), then on a station retro an optional level-two `Station metrics` section (a table read
+from the recipe ledger and cleanup reports, one row per metric with its value, unit and
+source), then `## Proposal ledger` (intensive only — one line per prior-retro proposal:
 ruling applied/ignored/dead, proof), `## Patterns`, `## Proposals` (per proposal: the
 change, motivating evidence, and for `heuristic` destinations the ready-to-ingest
 one-liner), `## Kept` (one thing that worked). Authority: artifacts the dish produced
@@ -507,7 +508,7 @@ one-liner), `## Kept` (one thing that worked). Authority: artifacts the dish pro
 reports, the brigade-status efficiency aggregate, the live heuristic set, and the web
 for tooling research. Proposals: ≤ 3 standard, ≤ 5 intensive; `tooling` is
 intensive-only. Budget: ≤ 120 lines standard, ≤ 200 intensive; a station retro gets ≤ 140
-standard and ≤ 220 intensive. In a station retro a `## Station metrics` section with no table,
+standard and ≤ 220 intensive. In a station retro a Station metrics section with no table,
 or a `heuristic` proposal with no `station:` (as on P2 above), fails validation.
 
 ### `design_swag` — Design pass and its decision ledger (`.brigade/dishes/<slug>/DESIGN.md`)
