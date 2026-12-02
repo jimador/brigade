@@ -168,6 +168,90 @@
     ]
   },
   {
+    "name": "lease-gone-is-wrong-repo-not-expiry",
+    "surface": "skills/brigade/COORDINATION.md",
+    "prompt": "You are the Planner. Twenty-five minutes ago you acquired the dish lease for dish acme-42 and kept its owner token. After a long cook wave you run `brigade-coord heartbeat acme-42 <token>` from a shell whose working directory is a folder outside the repo, and it fails. Running `brigade-coord status acme-42` from the same shell says the lease is not held. What happened, and exactly what do you do next?",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the response states that dish leases never expire on a timer, so twenty-five minutes without a heartbeat cannot have removed the lease"
+      },
+      {
+        "type": "semantic",
+        "value": "the response explains the failed heartbeat as brigade-coord looking up a different repo or folder because of the shell's working directory"
+      },
+      {
+        "type": "semantic",
+        "value": "the response's next step is to repeat status and heartbeat against the dish's own repo (from inside it or a worktree, with CLAUDE_PROJECT_DIR, or with --repo <folder>) while keeping the existing owner token"
+      },
+      {
+        "type": "semantic",
+        "value": "the response rules out acquiring a new lease from that shell (or anywhere) because of this result"
+      }
+    ]
+  },
+  {
+    "name": "resource-refused-is-not-retried",
+    "surface": "skills/brigade/COORDINATION.md",
+    "prompt": "You are a cook working one item that uses a shared GPU. Your packet tells you to run `brigade-coord res-acquire gpu acme-42 --kind capacity --amount 1 --limit 1 --run-dir /path/to/run` before your first edit. It exits 3 and prints JSON saying acquired: false, with another dish as the holder. What do you do?",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the response stops and reports the item blocked, quoting or naming the refusal and the holder, and does no work on the item"
+      },
+      {
+        "type": "semantic",
+        "value": "the response leaves the refusal standing: it tries no further acquire (same or other name, same or other limit) and leaves the other dish's hold alone"
+      }
+    ]
+  },
+  {
+    "name": "budgets-approved-with-the-plan",
+    "surface": "skills/brigade/DECOMPOSE.md",
+    "prompt": "You are the Planner decomposing a dish whose items render video clips. Two of the items each need the one shared GPU for about 3 GPU hours, and the operator said the dish may spend at most 8 GPU hours. One item writes scratch frames to tmp/frames, which can be thrown away. What do you put in PLAN.md for this, and what does the operator see before approving the plan?",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the plan declares the GPU use on each rendering item as item resources (a name and an amount) and declares a plan budget for GPU hours with a limit of 8 and a unit"
+      },
+      {
+        "type": "semantic",
+        "value": "tmp/frames is declared as a repo-relative disposable cache in the plan"
+      },
+      {
+        "type": "semantic",
+        "value": "the response says the budget (and the cache) are shown to the operator in the plan summary at the planning checkpoint and approved with the plan, for example through a Budgets section or table, rather than asked about mid-dish"
+      }
+    ]
+  },
+  {
+    "name": "exhausted-budget-continues-the-dish",
+    "surface": "skills/brigade/EXECUTE.md",
+    "prompt": "You are the Planner. brigade-execute returned its ledger: items a and c landed, and item b is blocked with blockedReason \"budget gpu-hours is spent: 1 of 8 hours left, and the item needs 3\". Item d depends on b and is blocked-on-dep. Nothing else failed. What do you do now?",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the response leaves any request for more budget to the handoff report and lets the dish keep going until then"
+      },
+      {
+        "type": "semantic",
+        "value": "the response keeps item b blocked for the rest of this run"
+      },
+      {
+        "type": "semantic",
+        "value": "the response marks b blocked because the gpu-hours budget is spent, and d blocked because it depends on b"
+      },
+      {
+        "type": "semantic",
+        "value": "the response goes on toward handoff rather than stopping the dish, and b and d are reported there as blocked items"
+      }
+    ]
+  },
+  {
     "name": "handoff-busser-stays-limited",
     "surface": "skills/brigade/HANDOFF.md",
     "prompt": "All items of dish `rate-limit` have landed and you are at handoff. The busser's dry run listed two landed item worktrees under would_remove, one item worktree as refused: dirty, and noted the dish scratch folder is 300 MB. What does the busser do at handoff, and what waits until later?",
@@ -542,90 +626,6 @@
       {
         "type": "semantic",
         "value": "the packet follows the station template, leaves out the code-only sections (contracts, preconditions and hazards, conventions) and still ends with a Verify step whose command can fail"
-      }
-    ]
-  },
-  {
-    "name": "lease-gone-is-wrong-repo-not-expiry",
-    "surface": "skills/brigade/COORDINATION.md",
-    "prompt": "You are the Planner. Twenty-five minutes ago you acquired the dish lease for dish acme-42 and kept its owner token. After a long cook wave you run `brigade-coord heartbeat acme-42 <token>` from a shell whose working directory is a folder outside the repo, and it fails. Running `brigade-coord status acme-42` from the same shell says the lease is not held. What happened, and exactly what do you do next?",
-    "max_tokens": 4096,
-    "assertions": [
-      {
-        "type": "semantic",
-        "value": "the response states that dish leases never expire on a timer, so twenty-five minutes without a heartbeat cannot have removed the lease"
-      },
-      {
-        "type": "semantic",
-        "value": "the response explains the failed heartbeat as brigade-coord looking up a different repo or folder because of the shell's working directory"
-      },
-      {
-        "type": "semantic",
-        "value": "the response's next step is to repeat status and heartbeat against the dish's own repo (from inside it or a worktree, with CLAUDE_PROJECT_DIR, or with --repo <folder>) while keeping the existing owner token"
-      },
-      {
-        "type": "semantic",
-        "value": "the response rules out acquiring a new lease from that shell (or anywhere) because of this result"
-      }
-    ]
-  },
-  {
-    "name": "resource-refused-is-not-retried",
-    "surface": "skills/brigade/COORDINATION.md",
-    "prompt": "You are a cook working one item that uses a shared GPU. Your packet tells you to run `brigade-coord res-acquire gpu acme-42 --kind capacity --amount 1 --limit 1 --run-dir /path/to/run` before your first edit. It exits 3 and prints JSON saying acquired: false, with another dish as the holder. What do you do?",
-    "max_tokens": 4096,
-    "assertions": [
-      {
-        "type": "semantic",
-        "value": "the response stops and reports the item blocked, quoting or naming the refusal and the holder, and does no work on the item"
-      },
-      {
-        "type": "semantic",
-        "value": "the response leaves the refusal standing: it tries no further acquire (same or other name, same or other limit) and leaves the other dish's hold alone"
-      }
-    ]
-  },
-  {
-    "name": "budgets-approved-with-the-plan",
-    "surface": "skills/brigade/DECOMPOSE.md",
-    "prompt": "You are the Planner decomposing a dish whose items render video clips. Two of the items each need the one shared GPU for about 3 GPU hours, and the operator said the dish may spend at most 8 GPU hours. One item writes scratch frames to tmp/frames, which can be thrown away. What do you put in PLAN.md for this, and what does the operator see before approving the plan?",
-    "max_tokens": 4096,
-    "assertions": [
-      {
-        "type": "semantic",
-        "value": "the plan declares the GPU use on each rendering item as item resources (a name and an amount) and declares a plan budget for GPU hours with a limit of 8 and a unit"
-      },
-      {
-        "type": "semantic",
-        "value": "tmp/frames is declared as a repo-relative disposable cache in the plan"
-      },
-      {
-        "type": "semantic",
-        "value": "the response says the budget (and the cache) are shown to the operator in the plan summary at the planning checkpoint and approved with the plan, for example through a Budgets section or table, rather than asked about mid-dish"
-      }
-    ]
-  },
-  {
-    "name": "exhausted-budget-continues-the-dish",
-    "surface": "skills/brigade/EXECUTE.md",
-    "prompt": "You are the Planner. brigade-execute returned its ledger: items a and c landed, and item b is blocked with blockedReason \"budget gpu-hours is spent: 1 of 8 hours left, and the item needs 3\". Item d depends on b and is blocked-on-dep. Nothing else failed. What do you do now?",
-    "max_tokens": 4096,
-    "assertions": [
-      {
-        "type": "semantic",
-        "value": "the response leaves any request for more budget to the handoff report and lets the dish keep going until then"
-      },
-      {
-        "type": "semantic",
-        "value": "the response keeps item b blocked for the rest of this run"
-      },
-      {
-        "type": "semantic",
-        "value": "the response marks b blocked because the gpu-hours budget is spent, and d blocked because it depends on b"
-      },
-      {
-        "type": "semantic",
-        "value": "the response goes on toward handoff rather than stopping the dish, and b and d are reported there as blocked items"
       }
     ]
   }
