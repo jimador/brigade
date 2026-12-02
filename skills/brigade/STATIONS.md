@@ -479,8 +479,31 @@ store's budget when one is set, with `budget_warning` at 90% or more.
 
 ## Not acted on yet
 
-`doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
-`corrections`, `review.bar` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
-Setting them is safe; they change nothing until their mechanism lands. `review.lenses` does act:
-`brigade-pr redteam` adds the active station's lenses to the red-team brief, after the
-`review.redTeam` lenses.
+`doctor` checks every field in the table, but these still change nothing when set:
+
+- `kinds.evidence`, `kinds.forbid` and `kinds.prompt`: no script, workflow or hook reads them,
+  and execute adds no kind prompt to an agent's. Quote what an item needs into its packet.
+- `kinds.metrics`: a job item's proxy measures the metrics its recipe lists, not its kind's, and
+  nothing enforces `required`. Copy the metrics an item needs into its recipe or packet.
+- `kinds.rubric`: `brigade-rehearse` counts a kind with a rubric as one a reviewer can verify,
+  but no reviewer is handed the rubric.
+- `kinds.compare`, `review.bar` and `review.outputsRead`: no champion review runs yet, so
+  nothing judges work against the bar or dispatches the media critic that honours `outputsRead`.
+- `storage.classes` and `storage.minFreeGb`: the store keeps its own fixed retention classes and
+  checks no free disk.
+
+Setting them is safe; they change nothing until their mechanism lands.
+
+These act:
+
+- `resources`: execute leases each one an item names through `brigade-coord res-acquire`, for
+  cooks and job items alike (see Jobs).
+- `corrections`: execute hands a job item's proxy the station's correction commands, and the
+  proxy applies only those its recipe lists, within their bounds.
+- `knowledge.tag`: the tag a `station-{station}` segment in `kb.search_args` and
+  `kb.ingest_args` expands to, and the tag `brigade-ledger note` files a champion's note under
+  (see Lessons).
+- `storage.budgetGb` is the store's disk budget (see The artifact store), and `/brigade:onboard`
+  writes `storage.patterns` into a `# brigade store` block in `.gitignore`.
+- `review.lenses`: `brigade-pr redteam` adds the active station's lenses to the red-team brief,
+  after the `review.redTeam` lenses.
