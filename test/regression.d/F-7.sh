@@ -100,3 +100,11 @@ run_test test_f7_first_row_is_clean
 run_test test_f7_out_key_is_ignored_by_default_only
 run_test test_f7_metrics_never_count_as_changes
 run_test test_f7_bad_metrics_shape_is_refused
+
+test_f7_docs_describe_the_ledger() {
+  grep -q '^## Recipe ledger' "$ROOT/skills/brigade/STATIONS.md" || fail "STATIONS.md has no Recipe ledger section"
+  grep -q 'word error rate' "$ROOT/skills/brigade/STATIONS.md" && grep -q 'sync offset' "$ROOT/skills/brigade/STATIONS.md" || fail "STATIONS.md lacks the metrics example"
+  grep -q '^## brigade-ledger' "$ROOT/docs/scripts.md" || fail "docs/scripts.md has no brigade-ledger section"
+}
+
+run_test test_f7_docs_describe_the_ledger

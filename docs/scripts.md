@@ -48,6 +48,7 @@ What they have in common:
 | [`brigade-eval`](#brigade-eval) | Do the skills and agents still answer their eval cases? |
 | [`brigade-bundle`](#brigade-bundle) | Are the generated workflow files up to date? |
 | [`brigade-busser`](#brigade-busser) | What can be cleared from finished dishes, and how much space is that? |
+| [`brigade-ledger`](#brigade-ledger) | Did each experiment run change only the variables it declared? |
 
 ## brigade-status
 
@@ -516,6 +517,27 @@ scripts/brigade-busser --dish acme-login
     "budget_warning": false
   }
 }
+```
+
+## brigade-ledger
+
+Keeps a station's recipe ledger: one JSON line per run with the full recipe, its hash, its parent and the delta from it, the experiment it belongs to and any metric values. It lints the ledger as a designed experiment and writes a champion's recipe as a knowledge-base note. Plain files only; the row format is in [`skills/brigade/STATIONS.md`](../skills/brigade/STATIONS.md#recipe-ledger).
+
+```text
+brigade-ledger append <ledger> <recipe.json> --experiment <id> [--parent <row-id>] [--vary k1,k2] [--metrics <file.json>] [--id <row-id>] [--json]
+brigade-ledger lint <ledger> [--ignore k1,k2] [--json]
+brigade-ledger note <ledger> <row-id> --champion <champions/<target>.md> --out <file> [--supersedes <path>] [--station <id>]
+```
+
+- `append`: records one run. The first row of an experiment declares its variables with `--vary` (none when left out); a later `--vary` that differs is refused. A change outside the declared variables is still recorded, with a warning, and `lint` fails it. `--metrics` takes a file mapping each metric name to `{ value, unit, tool, tool_version }`.
+- `lint`: recomputes every hash and delta and checks each row's changes against its experiment's declared variables. `--ignore` replaces the default ignore list, which is `out`. Prints `ok: <n> rows, <m> experiments`, or one line per problem naming the row and the key.
+- `note`: writes a pattern-kind note for a champion (recipe, parent, delta, metrics, the champion record's scores and its why paragraph) to `--out`, and prints the one ingest command that would file it: `kb.cli` and `kb.ingest_args` with `--kind pattern --tags <station tag>,recipe,champion --file <file>`. The station tag is the station's `knowledge.tag`, else `station-<id>`, and none on code. `--supersedes` records the previous champion's note in the new one. It never runs the command and never writes to a knowledge base.
+
+Exit codes: 0 ok, 1 refused or lint problems, 2 usage error.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-ledger" append recipes/show.jsonl recipe.json --experiment tempo-sweep --parent r1 --vary tempo
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-ledger" lint recipes/show.jsonl
 ```
 
 ## brigade-schema

@@ -67,3 +67,10 @@ test_t1_note_refuses_a_record_for_another_row() {
 run_test test_t1_note_prints_the_exact_ingest_command
 run_test test_t1_note_carries_supersedes_when_given
 run_test test_t1_note_refuses_a_record_for_another_row
+
+test_t1_docs_describe_note() {
+  grep -q 'brigade-ledger note <ledger> <row> --champion' "$ROOT/skills/brigade/STATIONS.md" || fail "STATIONS.md ledger section does not document note"
+  grep -q '^- `note`: writes a pattern-kind note' "$ROOT/docs/scripts.md" || fail "docs/scripts.md does not document note"
+}
+
+run_test test_t1_docs_describe_note

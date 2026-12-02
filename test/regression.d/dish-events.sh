@@ -44,3 +44,10 @@ test_dish_events_refuses_an_unknown_event() {
 
 run_test test_dish_events_emit_continues_seq_across_a_resume
 run_test test_dish_events_refuses_an_unknown_event
+
+test_dish_events_documented() {
+  grep -q '^## brigade-event' "$ROOT/docs/scripts.md" || fail "docs/scripts.md has no brigade-event section"
+  grep -q 'scripts/brigade-event" emit .brigade/dishes/<dish-slug> <event>' "$ROOT/skills/brigade/SKILL.md" || fail "SKILL.md does not mark phase boundaries with brigade-event"
+}
+
+run_test test_dish_events_documented
