@@ -1315,6 +1315,20 @@
             "null"
           ]
         },
+        "proxy": {
+          "description": "The proxy that runs a local job from a recipe; null means brigade:brigade-proxy.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proxyHeavy": {
+          "description": "The heavy proxy rung; null means brigade:brigade-proxy-heavy.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "scout": {
           "type": [
             "string",
@@ -1337,7 +1351,9 @@
         "analyst",
         "design",
         "steward",
-        "designer"
+        "designer",
+        "proxy",
+        "proxyHeavy"
       ],
       "type": "object"
     },

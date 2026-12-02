@@ -13,7 +13,7 @@
     ],
     "SubagentStop": [
       {
-        "matcher": "brigade:brigade-busser|brigade:brigade-cook|brigade:brigade-cook-heavy|brigade:brigade-inspector|brigade:brigade-scout|brigade:[A-Za-z0-9_-]+-(cook|inspector|critic|scout)",
+        "matcher": "brigade:brigade-busser|brigade:brigade-cook|brigade:brigade-cook-heavy|brigade:brigade-inspector|brigade:brigade-proxy|brigade:brigade-proxy-heavy|brigade:brigade-scout|brigade:[A-Za-z0-9_-]+-(cook|inspector|critic|scout)",
         "hooks": [
           {
             "type": "command",

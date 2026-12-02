@@ -2,15 +2,16 @@
 # SubagentStop hook for the artifact-writing fleet agents (cooks, the inspector, scouts and
 # the busser). Scouts write briefs/, which brigade-validate checks as type `brief`. The
 # busser's script writes reports/cleanup-<ts>.md, checked as type `cleanup_report` by the
-# reports/ sweep below.
+# reports/ sweep below. A proxy writes reports/<item>-proxy.md, which the same sweep checks as
+# type `proxy_report`.
 #
 # Two checks, both while the agent is still cheap to correct:
 #   1. A MISSING artifact. If the hook input carries agent_transcript_path, the hook reads
 #      the agent's dispatch prompt (the first user message) for the output path it was told
 #      to write ("Write your brief to:", "Write your cook report to:", "Write your verdict
-#      to:", or "Output path:"). If that .md path is under .brigade/dishes/ and does not
-#      exist, the stop is blocked and the agent is told to write it now from what it
-#      already has, marking anything unconfirmed as not verified. A missing, unreadable or
+#      to:", "Write your proxy report to:", or "Output path:"). If that .md path is under
+#      .brigade/dishes/ and does not exist, the stop is blocked and the agent is told to
+#      write it now from what it already has, marking anything unconfirmed as not verified. A missing, unreadable or
 #      unparseable transcript, or a prompt with no declared path, changes nothing.
 #   2. A MALFORMED artifact. The dish artifacts written in the last few minutes (briefs,
 #      reports, research, state) are run through brigade-validate; if any are
@@ -60,7 +61,7 @@ try:
                 content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
             prompt = content if isinstance(content, str) else ""
             break
-    pat = r"(?:Write your brief to|Write your cook report to|Write your verdict to|Output path):[ \t]*`?([^\s`]+)"
+    pat = r"(?:Write your brief to|Write your cook report to|Write your verdict to|Write your proxy report to|Output path):[ \t]*`?([^\s`]+)"
     for m in re.finditer(pat, prompt):
         p = m.group(1).rstrip(".,;")
         if p.endswith(".md") and "/.brigade/dishes/" in p and not os.path.exists(p):

@@ -22,7 +22,9 @@
     "busser": null,
     "design": null,
     "steward": null,
-    "designer": null
+    "designer": null,
+    "proxy": null,
+    "proxyHeavy": null
   },
   "budgets": {
     "enabled": true,
