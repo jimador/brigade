@@ -264,6 +264,10 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
     design: string | null
     steward: string | null
     designer: string | null
+    /** The proxy that runs a local job from a recipe; null means brigade:brigade-proxy. */
+    proxy: string | null
+    /** The heavy proxy rung; null means brigade:brigade-proxy-heavy. */
+    proxyHeavy: string | null
     [role: string]: string | null
   }
   budgets: { enabled: boolean; softFraction: number; finalReserve: number; [key: string]: unknown }

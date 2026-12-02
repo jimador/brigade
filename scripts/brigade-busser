@@ -2,6 +2,9 @@
 // brigade-busser: clears the table after a dish. It looks at finished dishes and lists what
 // is safe to clean up: item worktrees and item branches the dish recorded that are already
 // merged and clean, the dish folder's scratch, and the dish's own leftover coordination lease.
+// When the dish kept a processes registry (processes.jsonl, written by brigade-job), it also
+// stops the dish's finished jobs that left processes behind, frees resource leases held by its
+// dead runs, and lists the terminal tabs it opened (it never closes them).
 // Everything else is kept, with the reason.
 //
 // With an artifact store (brigade-store), it also lists the dish's intermediate and lost store
@@ -42,12 +45,17 @@ import { PRUNABLE_CLASSES, ROW_ID, normalClass, rowObject } from './lib/store.mj
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const JOB_BIN = path.join(SELF_DIR, 'brigade-job')
+const COORD_BIN = path.join(SELF_DIR, 'brigade-coord')
+// Job states that mean the run is over: its exit file exists or its wrapper is gone.
+const JOB_OVER = ['done', 'timed-out', 'dead']
 
 // Folders inside a dish that are scratch by name. Everything else in the dish folder is
 // either the durable record (DURABLE) or something we don't recognise, which we keep.
 const SCRATCH = ['runs', 'frames', 'tmp', 'scratch']
 const DURABLE = new Set(['PLAN.md', 'plan.html', 'INTENT.md', 'ABANDONED', 'DESIGN.md', 'analyst.md',
-  'briefs', 'packets', 'reports', 'state', 'research'])
+  'briefs', 'packets', 'reports', 'state', 'research', 'processes.jsonl'])
 
 function die(message) {
   console.error('brigade-busser: ' + message)
@@ -69,8 +77,17 @@ function gitOk(cwd, args) {
   }
 }
 
+// The first line of what went wrong. A tool that refuses by printing JSON on stdout (as
+// brigade-job kill does) gets its refusal reported instead of the bare "Command failed".
 function gitError(err) {
-  const text = String((err && (err.stderr || err.message)) || err).trim()
+  const stderr = err && err.stderr ? String(err.stderr).trim() : ''
+  if (!stderr && err && err.stdout) {
+    try {
+      const out = JSON.parse(String(err.stdout))
+      if (out && typeof out.refused === 'string') return 'refused: ' + out.refused
+    } catch { /* not JSON */ }
+  }
+  const text = String(stderr || (err && err.message) || err).trim()
   return text.split('\n')[0]
 }
 
@@ -427,6 +444,9 @@ function survey(ctx, slug) {
     if (ours && !(wt.branch && recorded.has(wt.branch))) report.kept.push({ path: wt.path, reason: 'not-created-by-dish' })
   }
 
+  // Jobs, leases and tabs from the dish's processes registry, when it kept one.
+  const busy = surveyJobs(ctx, state, report)
+
   // The dish folder: scratch goes, the durable record stays, anything else is kept.
   const now = Date.now()
   for (const name of fs.readdirSync(state.dir).sort()) {
@@ -445,7 +465,7 @@ function survey(ctx, slug) {
       continue
     }
     if (name === 'runs') {
-      surveyRuns(report, p)
+      surveyRuns(report, p, busy)
       continue
     }
     report.would_remove.push({ kind: 'scratch', path: p, bytes: sizeOf(p) })
@@ -461,11 +481,16 @@ function survey(ctx, slug) {
 }
 
 // A run folder is scratch unless its run lists artifacts it produced. There is no artifact
-// store to prove those outputs were kept somewhere else, so such a run stays.
-function surveyRuns(report, runsDir) {
+// store to prove those outputs were kept somewhere else, so such a run stays. A run folder
+// whose job still runs stays too; the job survey already listed it as kept.
+function surveyRuns(report, runsDir, busy = new Set()) {
   let keptAny = false
   for (const name of fs.readdirSync(runsDir).sort()) {
     const p = path.join(runsDir, name)
+    if (busy.has(realOrNull(p))) {
+      keptAny = true
+      continue
+    }
     if (isSymlink(p)) {
       report.refused.push({ path: p, reason: 'symlink' })
       keptAny = true
@@ -501,6 +526,124 @@ function listsArtifacts(dir) {
     if (/^artifacts:\s*\S/m.test(text) || /^artifacts:\s*$\n\s+-/m.test(text) || /"artifacts"\s*:\s*\[\s*[^\]\s]/.test(text)) return true
   }
   return false
+}
+
+// Reads the dish's processes registry, processes.jsonl, which brigade-job appends to: one line
+// per launched run ({ run_dir, pid, resources? }) and one per terminal tab the dish opened
+// ({ rex_tab, title, opened }). Returns null when the dish has none. Lines that don't parse
+// are skipped, and runs listed twice are merged.
+function readRegistry(dir) {
+  const file = path.join(dir, 'processes.jsonl')
+  if (isSymlink(file)) return { file, symlink: true, runs: [], tabs: [] }
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  const runs = new Map()
+  const tabs = []
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    let e
+    try {
+      e = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!e || typeof e !== 'object' || Array.isArray(e)) continue
+    if (typeof e.rex_tab === 'string' && e.rex_tab !== '') {
+      tabs.push({ tab: e.rex_tab, title: typeof e.title === 'string' ? e.title : null, opened: typeof e.opened === 'string' ? e.opened : null })
+      continue
+    }
+    if (typeof e.run_dir !== 'string' || e.run_dir === '' || e.pid === undefined || e.pid === null) continue
+    const run = runs.get(e.run_dir) || { run_dir: e.run_dir, resources: [] }
+    for (const name of Array.isArray(e.resources) ? e.resources : []) {
+      if (typeof name === 'string' && name !== '' && !run.resources.includes(name)) run.resources.push(name)
+    }
+    runs.set(e.run_dir, run)
+  }
+  return { file, symlink: false, runs: [...runs.values()], tabs }
+}
+
+// The real path of a registry run folder when it is one of this dish's own runs, that is
+// exactly <dish>/runs/<run-id>/ once symlinks are resolved. Null otherwise.
+function ownRun(dir, runDir) {
+  const runs = path.join(dir, 'runs')
+  if (isSymlink(runs)) return null
+  const runsReal = realOrNull(runs)
+  const real = realOrNull(runDir)
+  if (!runsReal || !real) return null
+  if (path.dirname(real) !== runsReal || !RUN_ID.test(path.basename(real))) return null
+  return real
+}
+
+// The registry entry for a run folder, found again from the registry on disk.
+function registryRun(dir, runReal) {
+  const reg = readRegistry(dir)
+  if (!reg || reg.symlink) return null
+  return reg.runs.find((r) => ownRun(dir, r.run_dir) === runReal) || null
+}
+
+// Asks brigade-job how a run is doing. Null when it can't say (the script is missing, or its
+// answer isn't the status JSON).
+function jobStatus(ctx, runDir) {
+  try {
+    const out = execFileSync(process.execPath, [JOB_BIN, 'status', runDir], {
+      cwd: ctx.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const s = JSON.parse(out)
+    return s && typeof s.state === 'string' ? s : null
+  } catch {
+    return null
+  }
+}
+
+// Decides what to do with one job from its status. A job is stopped only when it is over but
+// something in its process group still runs, or when its wrapper is still going past its
+// max wall time. A dead run with nothing left in its group (which is also how a reused pid
+// looks) is left alone. Returns { stop: true }, or { stop: false, reason } where reason is
+// the kept reason, or null when there is nothing worth reporting.
+export function jobAction(status) {
+  if (!status) return { stop: false, reason: 'job-unreadable' }
+  if (JOB_OVER.includes(status.state)) return status.live_child === true ? { stop: true } : { stop: false, reason: null }
+  if (status.past_max_wall === true) return { stop: true }
+  return { stop: false, reason: status.state === 'stalled' ? 'job-stalled' : 'job-running' }
+}
+
+// Jobs, resource leases and tabs from the dish's registry. Only runs the registry lists, and
+// only those that really are this dish's run folders, are considered. Returns the run folders
+// that still hold a live job, so the scratch sweep leaves them alone.
+function surveyJobs(ctx, state, report) {
+  const busy = new Set()
+  const reg = readRegistry(state.dir)
+  if (!reg) return busy
+  report.extra.stopped = []
+  report.extra.released = []
+  report.extra.tabs_listed = reg.tabs
+  if (reg.symlink) {
+    report.refused.push({ path: reg.file, reason: 'symlink' })
+    return busy
+  }
+  for (const run of reg.runs) {
+    const real = ownRun(state.dir, run.run_dir)
+    if (!real) {
+      if (realOrNull(run.run_dir)) report.kept.push({ path: run.run_dir, reason: 'job-not-ours' })
+      continue
+    }
+    const status = jobStatus(ctx, real)
+    const next = jobAction(status)
+    if (next.stop) report.would_remove.push({ kind: 'job', path: real, state: status.state, bytes: 0 })
+    else if (next.reason) {
+      report.kept.push({ path: real, reason: next.reason })
+      busy.add(real)
+    }
+    // A lease is freed only for a run that is over, or one this sweep stops first.
+    if (next.stop || (status && JOB_OVER.includes(status.state))) {
+      for (const name of run.resources) report.would_remove.push({ kind: 'resource', path: real, name, bytes: 0 })
+    }
+  }
+  return busy
 }
 
 // A finished dish's own lease file is stale once its last heartbeat is older than
@@ -811,6 +954,30 @@ function recheck(ctx, slug, row, state) {
     const rel = path.relative(dishReal, real).split(path.sep)
     if (!SCRATCH.includes(rel[0])) return 'not-scratch'
     if (rel[0] === 'runs' && rel.length === 2 && listsArtifacts(row.path)) return 'not-stored'
+    if (rel[0] === 'runs') {
+      // Never sweep a run folder whose job still has something running.
+      const reg = readRegistry(state.dir)
+      for (const run of (reg && !reg.symlink ? reg.runs : [])) {
+        const own = ownRun(state.dir, run.run_dir)
+        if (!own || (own !== real && !inside(own, real))) continue
+        const next = jobAction(jobStatus(ctx, own))
+        if (next.stop || next.reason) return next.reason || 'job-running'
+      }
+    }
+    return null
+  }
+  if (row.kind === 'job' || row.kind === 'resource') {
+    const real = realOrNull(row.path)
+    const run = real && ownRun(state.dir, row.path) === real ? registryRun(state.dir, real) : null
+    if (!run) return 'not-in-registry'
+    const status = jobStatus(ctx, real)
+    if (row.kind === 'job') {
+      const next = jobAction(status)
+      return next.stop ? null : (next.reason || 'nothing-to-stop')
+    }
+    if (!run.resources.includes(row.name)) return 'not-in-registry'
+    if (!status) return 'job-unreadable'
+    if (!JOB_OVER.includes(status.state) || status.live_child === true) return 'job-running'
     return null
   }
   if (row.kind === 'manifest') {
@@ -900,6 +1067,22 @@ function act(ctx, slug, row, state) {
     removePath(row.path, [state.dir], ctx.root)
   } else if (row.kind === 'manifest') {
     removePath(row.path, [ctx.root], ctx.root)
+  } else if (row.kind === 'job') {
+    // Stopped only through brigade-job kill, which checks the run folder and the wrapper's
+    // command line itself and refuses a reused pid. We never signal a pid here.
+    const out = execFileSync(process.execPath, [JOB_BIN, 'kill', row.path], {
+      cwd: ctx.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let answer = null
+    try {
+      answer = JSON.parse(out)
+    } catch { /* not JSON */ }
+    if (!answer || answer.killed !== true) throw new Error('nothing stopped: ' + ((answer && (answer.refused || answer.state)) || 'no answer'))
+  } else if (row.kind === 'resource') {
+    // brigade-coord checks again that the holder run is dead before it lets go.
+    execFileSync(process.execPath, [COORD_BIN, 'res-break', '--dead', row.name, row.path], {
+      cwd: ctx.root, stdio: ['ignore', 'pipe', 'pipe'],
+    })
   } else if (row.kind === 'cache') {
     const info = storeInfo(ctx)
     removePath(row.path, [ctx.root, info ? info.root : ctx.root], ctx.root)
@@ -942,8 +1125,9 @@ function apply(ctx, slug, fromRows, manifest) {
   // Store rows go through brigade-store prune, after the rest.
   const storeRows = rows.filter((r) => r && r.kind === 'store' && typeof r.id === 'string')
   rows = rows.filter((r) => !(r && r.kind === 'store'))
-  // Worktrees go before their branches; a branch can't be deleted while it is checked out.
-  const order = { worktree: 0, scratch: 1, manifest: 1, cache: 1, lease: 2, branch: 3 }
+  // Jobs are stopped first and their leases freed next, before their run folders go as
+  // scratch. Worktrees go before their branches; a branch can't be deleted while it is checked out.
+  const order = { job: -2, resource: -1, worktree: 0, scratch: 1, manifest: 1, cache: 1, lease: 2, branch: 3 }
   for (const row of [...rows].sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9))) {
     const why = recheck(ctx, slug, row, state)
     if (why) {
@@ -951,10 +1135,16 @@ function apply(ctx, slug, fromRows, manifest) {
       bucket.push({ path: row.path, reason: why === 'not-contained' ? why : 'changed-since-dry-run: ' + why })
       continue
     }
-    const bytes = row.kind === 'branch' || row.kind === 'lease' ? 0 : sizeOf(row.path)
+    const bytes = ['branch', 'lease', 'job', 'resource'].includes(row.kind) ? 0 : sizeOf(row.path)
     try {
       act(ctx, slug, row, state)
-      report.removed.push({ kind: row.kind, path: row.path, bytes })
+      if (row.kind === 'resource') {
+        report.removed.push({ kind: row.kind, path: row.path, name: row.name, bytes })
+        ;(report.extra.released ||= []).push({ name: row.name, run_dir: row.path })
+      } else {
+        report.removed.push({ kind: row.kind, path: row.path, bytes })
+      }
+      if (row.kind === 'job') (report.extra.stopped ||= []).push(row.path)
       report.bytes_freed += bytes
     } catch (err) {
       report.kept.push({ path: row.path, reason: 'remove-failed: ' + gitError(err) })

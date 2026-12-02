@@ -38,6 +38,7 @@ What they have in common:
 | [`brigade-coord`](#brigade-coord) | Who holds this dish, and which paths are leased? |
 | [`brigade-event`](#brigade-event) | What happened in this dish, phase by phase, for a mirror to follow? |
 | [`brigade-evidence`](#brigade-evidence) | What does a verification command actually prove? |
+| [`brigade-job`](#brigade-job) | Is a background job still running, and how did it end? |
 | [`brigade-risk`](#brigade-risk) | Should this change escalate? |
 | [`brigade-scope`](#brigade-scope) | Did an item change only the files its packet lists? |
 | [`brigade-rehearse`](#brigade-rehearse) | Will this plan survive dispatch? |
@@ -288,6 +289,60 @@ Exit codes: 0 clean, 1 a claimed kind is missing or only covered by a targeted r
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-evidence" cover --claim test,lint -- "npm test" "npm run lint"
 ```
 
+## brigade-job
+
+Starts a long job in the background and keeps track of it, so a dish can launch something slow (a build, a benchmark, a data load), end its turn, and come back to a clear answer about how it went. Each job gets its own run folder at `.brigade/dishes/<dish>/runs/<run-id>/` in the main checkout; the script finds the main checkout through git, so a command run inside a linked worktree still uses the main repo's `.brigade/`.
+
+A launch starts a small wrapper process for that one job and returns at once. The wrapper starts the job in its own process group, touches a heartbeat file while the job runs, stops the job when it passes its wall-clock limit, and writes the exit file when the job ends. It is a per-job process, not a daemon: it exits with its job.
+
+```text
+brigade-job launch <run-dir> [--max-wall <sec>] [--heartbeat-sec <n>] [--resource <name>]... -- <cmd> [args...]
+brigade-job status <run-dir> [--stale-sec <n>]
+brigade-job kill <run-dir> [--grace-sec <n>]
+brigade-job watch --all [--interval <sec>] [--once] [--count <n>]
+brigade-job tab <dish-slug> <tab-id> [--title <text>]
+```
+
+- `launch`: checks the run folder's path, creates it, writes `job.json`, starts the wrapper and returns. The command runs as an argument list with no shell. `--max-wall` caps its run time in seconds, `--heartbeat-sec` sets how often the heartbeat is touched (default 15), and `--resource` names something the job holds, such as a GPU. Prints `{"run_dir", "pid", "started", "dish", "cmd_sha256", "already"}`. A run folder that already has a `pid` file is never launched twice: a retried launch prints the recorded values with `"already": true`.
+- `status`: prints `{"run_dir", "state", "pid", "exit", "exit_code", "started", "heartbeat_age_sec", "stale_sec", "max_wall_sec", "elapsed_sec", "past_max_wall", "live_child"}`. `live_child` says whether anything besides the wrapper still runs in the job's process group.
+- `kill`: stops the job's whole process group: TERM first, then KILL after the grace period (default 5 seconds), and records `killed` as the exit. It only signals a pid that is running this run folder's wrapper, or a group whose wrapper is gone but whose processes live on. A pid that now belongs to something else (a reused pid, or a pid file naming some shell) is refused with exit 3 and `"refused": "command-mismatch"`, and so are pid 1 and the caller's own process group. It never takes a bare pid.
+- `watch --all`: scans every run folder in every dish and prints one plain line per state change, such as `brigade-job: acme/build-1 running -> done (exit 0); resume it with brigade-execute resume`. On its first scan it reports runs that are running or stalled, and finished runs whose exit landed after it started. `--once` prints the current state of every run and exits, `--count` stops after that many scans, and `--interval` sets the pause between scans (default 15 seconds). It never writes anything. This is the session monitor: the plugin starts `brigade-job watch --all` when the brigade skill runs, so a job ending turns into a line in the session.
+- `tab`: records a Rex terminal tab the dish opened, as a line in the dish's `processes.jsonl`. Nothing ever closes tabs.
+
+`launch`, `status`, `kill` and `tab` print one JSON object and accept `--json`, which changes nothing.
+
+**The run folder.**
+
+| File | What it holds |
+| --- | --- |
+| `job.json` | The command (`argv`), its working folder, `cmd_sha256` (the sha256 of the argv as JSON), `max_wall_sec`, `heartbeat_sec`, the launch time, the dish and any resources |
+| `pid` | The wrapper's pid, which is also the job's process group id |
+| `started` | When the wrapper started |
+| `heartbeat` | Touched every `heartbeat_sec` while the job runs |
+| `child_pid`, `child_command` | The job's own pid and its command line, captured right after it started |
+| `stdout.log`, `stderr.log` | The job's output |
+| `wrap.log` | The wrapper's own output |
+| `exit` | Written once when the job ends: its exit code, `timed-out`, or `killed` |
+
+**The processes.jsonl line.** Each launch appends exactly one line to `.brigade/dishes/<dish>/processes.jsonl`: `{"run_dir", "pid", "started", "dish", "cmd_sha256"}`, plus `"resources"` when `--resource` was given. A `tab` call appends `{"rex_tab", "title", "opened", "dish"}`. Nothing else is written outside the run folder.
+
+**States.**
+
+| State | What it means | What happens to the item |
+| --- | --- | --- |
+| `running` | The wrapper is alive and the heartbeat is fresh | Nothing yet; wait |
+| `done` | The job ended on its own; `exit_code` holds its code | The item reads the code and its evidence as usual |
+| `timed-out` | The job passed `--max-wall` and was stopped | The item fails, and the escalation ladder decides any retry |
+| `dead` | The job was killed, or the wrapper is gone (or its pid now runs something else) with no exit recorded | The item fails, and the ladder decides any retry. When `live_child` is true, stop the leftovers with `kill` first |
+| `stalled` | The wrapper is alive but the heartbeat is older than `stale_sec` (default three heartbeats, at least 60 seconds), confirmed by a second look a moment later | The item fails, and the ladder decides any retry; `kill` the job before relaunching |
+
+Exit codes: 0 ok, 2 usage error or a run folder outside `.brigade/dishes/<dish>/runs/`, 3 `kill` refused to signal.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-job" launch .brigade/dishes/acme-42/runs/bench-1 --max-wall 3600 -- npm run bench
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-job" status .brigade/dishes/acme-42/runs/bench-1
+```
+
 ## brigade-risk
 
 Decides whether a change escalates, using the policy table in [`skills/brigade/policies/risk-escalation.md`](../skills/brigade/policies/risk-escalation.md). A change escalates when it touches more files than the threshold or any path matches a risk category such as auth, secrets or CI. Paths that match a design-review category are listed separately. Set `BRIGADE_RISK_POLICY` to point at a different policy file.
@@ -535,7 +590,9 @@ Only finished dishes are swept: one with `reports/acceptance-verdict.md`, an `AB
 
 **Removes:** item worktrees and branches the dish recorded in its cook reports' `branch` field, only when `git merge-base --is-ancestor` proves them merged into main or the delivery branch and the worktree is clean; scratch folders `runs/`, `frames/`, `tmp/`, `scratch/` (a run folder that lists artifacts it produced is kept as not-stored); the finished dish's own lease once its last heartbeat is older than `busser.staleLeaseHours`, released through `brigade-coord release` with the owner token the lease file names. Another dish's lease is never touched.
 
-**Keeps:** `protected` (main, the delivery branch, the default branch); `not-created-by-dish` (a merged branch the dish never recorded); `not-contained` (squash-merged or unmerged); `unknown` (anything unrecognised in the dish folder); `retention` (scratch younger than `keepScratchDays`). **Refuses:** `dirty` (a dirty worktree), `symlink` (never followed) and `checked-out`: a recorded branch checked out in any worktree the dish does not own, including a worktree created after the dish finished, is refused along with that worktree, at the dry run and again at apply, so live work is never removed. The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`.
+**Jobs, leases and tabs:** when the dish kept a processes registry (`processes.jsonl`, which `brigade-job launch` and `brigade-job tab` append to), the busser also looks at the runs listed there, and only those whose run folder really sits under this dish's `runs/`. It asks `brigade-job status` about each one. A job that finished but left processes running in its group, or one still going past its max wall time, is stopped through `brigade-job kill` (a `job` row); the busser never signals a pid itself, and a pid that now belongs to some unrelated program is left alone. A job still running within its time is kept as `job-running`, and its run folder stays. A run that is over (done, timed out or dead) gets its resource leases freed through `brigade-coord res-break --dead` (a `resource` row per lease), after its job is stopped. Only this dish's registry is read, so another dish's leases are never touched. Terminal tabs the dish opened are listed in `extra.tabs_listed` and never closed. `extra.stopped` and `extra.released` say what `--apply` did; both are empty in a dry run.
+
+**Keeps:** `protected` (main, the delivery branch, the default branch); `not-created-by-dish` (a merged branch the dish never recorded); `not-contained` (squash-merged or unmerged); `unknown` (anything unrecognised in the dish folder); `retention` (scratch younger than `keepScratchDays`). **Refuses:** `dirty` (a dirty worktree), `symlink` (never followed) and `checked-out`: a recorded branch checked out in any worktree the dish does not own, including a worktree created after the dish finished, is refused along with that worktree, at the dry run and again at apply, so live work is never removed. The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`, `processes.jsonl`.
 
 **Never forces:** worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
 
