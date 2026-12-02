@@ -22,7 +22,7 @@ const MEDIA_GUARD = {
   denyTools: ['^mcp__.*(upload|vision)'],
 }
 
-function world(on: On, opts: { files?: Record<string, { text: string; mtimeMs: number }>; run?: (script: string, args: string[]) => Run | undefined; jobScript?: boolean } = {}) {
+function world(on: On, opts: { files?: Record<string, { text: string; mtimeMs: number }>; run?: (script: string, args: string[], argv: string[]) => Run | undefined; jobScript?: boolean; env?: Record<string, string> } = {}) {
   const files = opts.files ?? {}
   const seen = {
     runs: [] as string[][],
@@ -47,6 +47,7 @@ function world(on: On, opts: { files?: Record<string, { text: string; mtimeMs: n
   on('session.root', async () => ({ value: ROOT }))
   on('session.usage', async () => ({ value: { startedAt: 0, context: { tokens: 0, window: 100000, percent: 0 }, rateLimits: [] } }) as never)
   on('command.register', async () => ({ value: {} }) as never)
+  on('env.get', async ($$, e) => ({ value: opts.env?.[e.name] }) as never)
   on('env.set', async ($$, e) => {
     seen.env[e.name] = e.value
     return { value: {} }
@@ -106,7 +107,7 @@ function world(on: On, opts: { files?: Record<string, { text: string; mtimeMs: n
     const argv = [...e.argv]
     seen.runs.push(argv)
     const script = String(argv[1] ?? '').split('/').pop() ?? ''
-    const answer = opts.run?.(script, argv.slice(2)) ?? (script === 'brigade-config' && argv[2] === 'resolve' ? CODE : { exitCode: 2, stdout: '', stderr: 'not stubbed' })
+    const answer = opts.run?.(script, argv.slice(2), argv) ?? (script === 'brigade-config' && argv[2] === 'resolve' ? CODE : { exitCode: 2, stdout: '', stderr: 'not stubbed' })
     return { value: { exitCode: answer.exitCode, stdout: answer.stdout, stderr: answer.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   return { files, seen }
@@ -365,4 +366,37 @@ test('a handoff in this session leaves one lesson proposal with its cost, and fi
   expect(written).toMatch(/status: proposed/)
   expect(written).toMatch(/Cost: 40120 input tokens \(40000 read from cache\), 18 output tokens\./)
   expect(seen.toasts.some(t => /Lesson proposed for tidy-docs/.test(t) && /Cost:/.test(t))).toBe(true)
+})
+
+// ---- the version-control seam ----
+
+const ISOLATE = { name: 'cook-7', from: ROOT, for: 'agent', base: 'head' } as never
+
+test('agent copies stay with the engine until someone opts in', async ($, on) => {
+  const clock = mock.clock(on)
+  const { seen } = world(on)
+  on('vcs.isolate', async () => ({ path: '/engine/copy', vcs: 'git' }) as never)
+  await start($, clock)
+  expect(await $.vcs.isolate(ISOLATE)).toEqual({ path: '/engine/copy', vcs: 'git' })
+  expect(seen.runs.some(argv => argv[0] === 'git')).toBe(false)
+})
+
+test('opted in, an agent copy goes under the worktree root on its own branch', async ($, on) => {
+  const clock = mock.clock(on)
+  const { seen } = world(on, {
+    env: { BRIGADE_VCS_HOOKS: '1' },
+    run: (script, args, argv) => {
+      if (script === 'brigade-config' && args[0] === 'get' && args[1] === 'worktreeRoot') return { exitCode: 0, stdout: '/path/to/worktrees\n' }
+      if (argv[0] === 'git' && argv.includes('rev-parse')) return { exitCode: 0, stdout: 'abc123\n' }
+      if (argv[0] === 'git') return { exitCode: 0, stdout: '' }
+      return undefined
+    },
+  })
+  on('vcs.isolate', async () => ({ path: '/engine/copy', vcs: 'git' }) as never)
+  await start($, clock)
+  const made = await $.vcs.isolate(ISOLATE)
+  expect(made).toEqual({ path: '/path/to/worktrees/agent-cook-7', vcs: 'brigade', branch: 'brigade/agent-cook-7', revision: 'abc123' })
+  const add = seen.runs.find(argv => argv[0] === 'git' && argv.includes('worktree'))
+  expect(add).toEqual(['git', '-C', ROOT, 'worktree', 'add', '/path/to/worktrees/agent-cook-7', '-b', 'brigade/agent-cook-7', 'HEAD'])
+  expect(seen.runs.some(argv => argv.includes('--force') || argv.includes('-f'))).toBe(false)
 })
