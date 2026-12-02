@@ -231,6 +231,7 @@ const PLACES = {
   ledger: 'state/sample.md', plan: 'PLAN.md', research: 'research/sample.md', plan_check: 'reports/plan-check-1.md',
   analyst: 'analyst.md', design_swag: 'DESIGN.md', review_report: '../../reviews/sample/report.md',
   cleanup_report: 'reports/cleanup-20260704T031000Z.md',
+  proxy_report: 'reports/sample-proxy.md', run_recipe: 'recipes/sample.md',
   red_team: 'reports/red-team-0123abc.md',
   red_team_brief: 'reports/red-team-brief.md',
 }
