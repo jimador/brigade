@@ -21,7 +21,8 @@ local conventions, and its check script follows it.
   misses a section, an automation does not parse, or anything names a device the inventory
   does not list.
 - `scripts/apply-home`: installs the automations. `--dry-run` prints what it would install,
-  change and remove, and touches nothing.
+  change and remove, and touches nothing. It finds the hub from a setting or a fixed path,
+  never from where the checkout sits, because the handoff dry run runs from a worktree.
 
 A repo without `scripts/check-home` cannot run this station's gate. Say so at plan time and
 make writing the check its own first item, of kind `inventory`, before any other item.
@@ -30,7 +31,9 @@ make writing the check its own first item, of kind `inventory`, before any other
 
 - `plan`: a plan document. Heavy when it covers more than one room or more than one system.
 - `automation`: one automation file. Heavy when it acts on a lock, a door, an alarm or
-  heating, or when its condition spans more than one device or room.
+  heating, or when its condition spans more than one device or room. A condition applies to
+  every action in its file, so a routine with one conditional and one unconditional action is
+  two automations, and two items.
 - `inventory`: changes to the device list or the check script.
 
 An automation item depends on the plan item that describes it, and on any inventory item that

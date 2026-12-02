@@ -24,7 +24,8 @@ local conventions, and its check script follows it.
   is left on at the end, the channels on at once draw more than the power budget, or the
   schedule runs outside its hours. `--strict` adds the checks the real controller needs.
 - `scripts/upload-show`: sends the show and schedule to the controller. `--dry-run` prints
-  what it would send and touches nothing.
+  what it would send and touches nothing. It finds the controller from a setting or a fixed
+  path, never from where the checkout sits, because the handoff dry run runs from a worktree.
 
 A repo without `scripts/check-show` cannot run this station's gate. Say so at plan time and
 make writing the check its own first item, of kind `wiring`, before any other item.

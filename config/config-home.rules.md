@@ -13,3 +13,10 @@ by id.
   file. A routine that needs several automations is several items.
 - **H4 Plan before automation.** An automation item quotes the `## Behaviour` lines of the plan
   it implements, and does nothing the plan does not say.
+- **H5 Safety is checked, not only stated.** The gate checks structure, not safety: it accepts
+  an `unlock`. A packet for an automation with a fail-safe rule adds a Verify command that fails
+  when the file breaks the rule, such as an action that unlocks, and shows it failing on a
+  broken copy first.
+- **H6 Promise only what a file enforces.** Each safety, offline or override sentence a plan
+  packet dictates names the automation and action that make it true. Anything no file
+  guarantees, such as what an offline device does, is written as a limit, not a promise.
