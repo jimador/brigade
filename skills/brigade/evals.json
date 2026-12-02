@@ -388,7 +388,7 @@
     "assertions": [
       {
         "type": "regex",
-        "value": "slug:\\s*[\"']?port-parser[\"']?[^}\\n]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^}\\n]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
+        "value": "slug:\\s*[\"']?port-parser[\"']?[^}]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^{}]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
       },
       {
         "type": "semantic",
