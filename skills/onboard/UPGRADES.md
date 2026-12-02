@@ -76,6 +76,16 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+- touches: none
+- what (planner wording): `DECOMPOSE.md` rule P8 spells out the ticket test plan line, `- [ ]
+  TP<k>. <the item>` with a period after the id, which `brigade-validate` already required. The
+  brigade skill's packet bar now says every step names its action in plain words and the file it
+  works on, with no tool, slash command, agent or model name, and its Phase 2 completion line
+  states the one operator confirmation per level outright. Procedure only; open work needs no
+  edit.
+
 ### 0.56.0
 
 - touches: dishes
