@@ -223,6 +223,12 @@ Copy this checklist into your first message of a dish and check phases off as th
 - [ ] 3–5 Execute — ledger applied, every done item has report + verdict on disk; after a `level: contracts` wave, back to 2 for the implementation checkpoint, then 3–5 again
 - [ ] 6 Handoff — gate proven at full scope, red team clean on the head, PR body checked, branch handed off, ticket in review, retro if due
 
+Mark each boundary with `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-event" emit .brigade/dishes/<dish-slug> <event>`:
+`intake` once the dish directory exists, `plan-approved` at each confirmed checkpoint, `execute`
+before each `brigade-execute` call, `handoff` as Phase 6 starts, `retro` when the analyst report
+lands, `resumed` on resume. It numbers on from execute's lines in `events.jsonl` and also feeds
+`events.sink`; a failure is a warning, never a stop.
+
 ### Phase 0 — Intake
 
 A whole board (or "let's break down my tickets") runs the companion `groom` skill first —
