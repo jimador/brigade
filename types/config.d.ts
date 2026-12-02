@@ -16,6 +16,28 @@ export type KebabId = string
 /** An agent type, such as `brigade:brigade-cook`. */
 export type AgentRef = string
 
+/**
+ * An agent a station defines inline instead of shipping an agents/*.md file. The Claude Code
+ * hooks module registers it at session start as the kind's `agent`, which must read
+ * `brigade:<name>`. Without that module (Codex, or an older Claude Code) the agent does not exist.
+ */
+export interface KindAgentSpec {
+  /** When to hand work to this agent: the line the model reads in its agent listing. */
+  description: string
+  /** Path to a markdown file holding the agent's whole system prompt, relative to the file that set it. */
+  prompt: string
+  /** Tools the agent may call. Absent means every tool the parent session has. */
+  tools?: string[]
+  /** Tools the agent may never call. */
+  disallowedTools?: string[]
+  /** An alias like sonnet or opus, a full model id, or inherit. */
+  model?: string
+  /** How hard the agent thinks. */
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  /** false keeps the agent out of the model's agent listing, so only execute dispatches it. Defaults to true. */
+  offered?: boolean
+}
+
 /** One kind of work item in a station and how the fleet handles it. */
 export interface Kind {
   id: KebabId
@@ -41,6 +63,8 @@ export interface Kind {
   rubric?: boolean | string
   /** Path to extra prompt text for this kind's cook. */
   prompt?: string
+  /** The kind's agent, defined inline and registered at run time instead of shipped as a file. */
+  agentSpec?: KindAgentSpec
   metrics?: Array<{ name: string; command: string; threshold: number | string; required?: boolean }>
   /** Shortcuts a cook must never take for this kind. */
   forbid?: string[]

@@ -145,6 +145,14 @@ field name, one per line.
 | `kinds.verify.probe` | A cheap command that proves the runner can start, tried before dispatch. |
 | `kinds.rubric` | Path to the rubric a reviewer scores this kind against. |
 | `kinds.prompt` | Path to extra instructions added to this kind's agent prompt. |
+| `kinds.agentSpec` | The kind's `agent` defined inline, registered at run time instead of shipped as a file (see Station agents). |
+| `kinds.agentSpec.description` | When to hand work to the agent: the line the model reads in its agent listing. Required. |
+| `kinds.agentSpec.prompt` | Path to a markdown file holding the agent's whole system prompt. Required, and never empty. |
+| `kinds.agentSpec.tools` | The tools the agent may call; absent means every tool the parent session has. |
+| `kinds.agentSpec.disallowedTools` | Tools the agent may never call. |
+| `kinds.agentSpec.model` | An alias like `sonnet` or `opus`, a full model id, or `inherit`. A reviewer may not be haiku-class. |
+| `kinds.agentSpec.effort` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `kinds.agentSpec.offered` | `false` keeps the agent out of the model's agent listing, so only execute dispatches it. Defaults to `true`. |
 | `kinds.metrics` | Measured checks: `name`, `command`, `threshold` and optional `required`. |
 | `kinds.metrics.name` | The metric's name in reports. |
 | `kinds.metrics.command` | The command that measures it. |
@@ -295,6 +303,17 @@ worktreeRoot` prints the absolute path in use.
 A station can ship its own agents. A station agent is named `brigade:<station>-<role>`, with
 role `cook`, `inspector`, `critic` or `scout` (for example `brigade:lights-cook`), and it
 gets the same end-of-run artifact check and turn budget as the shipped agents.
+
+A kind may also define its agent inline with `agentSpec` instead of shipping a file. The Claude
+Code hooks module registers it at session start as the kind's `agent`, `brigade:<name>`, hides
+it from the model's agent listing when `offered` is `false`, and gives it the same end-of-run
+artifact check as the shipped agents when its name ends in `-cook`, `-inspector`, `-critic` or
+`-scout`. `doctor` checks the name, refuses a name a shipped agent already has, and needs a
+non-empty prompt file and description. Without the hooks module (Codex, or an older Claude Code)
+the agent does not exist: `doctor` still passes, but each rung that names it fails with no result,
+so the item climbs its ladder to the kind's `heavyAgent` (the tier's heavy cook when it names
+none), and is blocked once the ladder runs out. Shipped agents stay files; the code station
+never uses `agentSpec`.
 
 ## Onboarding
 

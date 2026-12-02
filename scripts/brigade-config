@@ -153,6 +153,16 @@ const KIND_FIELDS = T.fields({
   metrics: T.list(T.fields({ name: req(T.string), command: req(T.string), threshold: req(T.any), required: T.boolean }), 'name'),
   forbid: T.strings,
   compare: { type: 'compare', object: COMPARE_OBJECT },
+  // An agent the kind defines inline, which the Claude Code hooks module registers at run time.
+  agentSpec: T.fields({
+    description: req(T.string),
+    prompt: req(T.string),
+    tools: T.strings,
+    disallowedTools: T.strings,
+    model: T.string,
+    effort: T.oneOf('low', 'medium', 'high', 'xhigh', 'max'),
+    offered: T.boolean,
+  }),
 })
 const STATION_FIELDS = {
   kinds: T.list(KIND_FIELDS, 'id'),
@@ -378,6 +388,43 @@ function kindReviewerProblems(config, agentModelOf) {
   return problems
 }
 
+// Checks a kind's inline agent, the agentSpec the hooks module registers at run time. Its name
+// must be one Claude Code can register under the plugin, it must not shadow a shipped agent
+// (shipped agents keep their static files), its prompt file must hold something, and a
+// reviewer on a haiku-class model is refused just as it is for every other reviewer. The field
+// table already refuses a missing or empty description and prompt.
+const INLINE_AGENT_NAME = /^brigade:([A-Za-z0-9_-]{1,64})$/
+function agentSpecProblems(config) {
+  const problems = []
+  const kinds = Array.isArray(config.kinds) ? config.kinds : []
+  for (const kind of kinds) {
+    if (!isPlainObject(kind) || !isPlainObject(kind.agentSpec)) continue
+    const where = 'kinds[' + kind.id + ']'
+    const spec = kind.agentSpec
+    const named = typeof kind.agent === 'string' ? INLINE_AGENT_NAME.exec(kind.agent) : null
+    if (!named) {
+      problems.push(where + '.agent must be brigade:<name>, with a name of 1 to 64 letters, digits, _ and -, when the kind has an agentSpec (got ' + JSON.stringify(kind.agent) + ')')
+    } else if (fs.existsSync(path.join(PLUGIN_ROOT, 'agents', named[1] + '.md'))) {
+      problems.push(where + '.agent "' + kind.agent + '" is a shipped agent; an agentSpec cannot redefine it, so pick another name')
+    }
+    if (typeof spec.prompt === 'string' && spec.prompt.trim() !== '') {
+      const file = path.isAbsolute(spec.prompt) ? spec.prompt : path.resolve(repoRoot(), spec.prompt)
+      let text = null
+      try {
+        text = fs.readFileSync(file, 'utf8')
+      } catch {}
+      if (text === null) problems.push(where + '.agentSpec.prompt names a file that does not exist: ' + file)
+      else if (text.trim() === '') problems.push(where + '.agentSpec.prompt names an empty file: ' + file)
+    }
+    const bare = named ? named[1] : ''
+    const reviewer = /^(inspector|reviewer)/i.test(bare) || /-(inspector|reviewer)$/i.test(bare)
+    if (reviewer && typeof spec.model === 'string' && /haiku/i.test(spec.model)) {
+      problems.push(where + '.agentSpec.model is a haiku-class model (' + spec.model + ') for a reviewer ("' + kind.agent + '"); reviewers must be sonnet or stronger')
+    }
+  }
+  return problems
+}
+
 // Settings: names must not nest inside each other, enum settings need values, and defaults
 // must be allowed values.
 function settingsProblems(settings) {
@@ -507,6 +554,7 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
     checkField(spec, config[name], name, problems)
   }
   problems.push(...kindReviewerProblems(config, agentModelOf))
+  problems.push(...agentSpecProblems(config))
   problems.push(...settingsProblems(config.settings))
   const { problems: valueProblems, declared } = stationSettingValues(config, stationId)
   problems.push(...valueProblems)
@@ -723,6 +771,7 @@ function withAbsolutePaths(data, file) {
       const kind = { ...k }
       if ('prompt' in kind) kind.prompt = abs(kind.prompt)
       if (typeof kind.rubric === 'string') kind.rubric = abs(kind.rubric)
+      if (isPlainObject(kind.agentSpec) && 'prompt' in kind.agentSpec) kind.agentSpec = { ...kind.agentSpec, prompt: abs(kind.agentSpec.prompt) }
       return kind
     })
   }
