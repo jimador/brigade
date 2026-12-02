@@ -4,8 +4,9 @@
 // agent, `denyReads` (patterns over a Read call's file path) and `denyTools` (patterns over a
 // tool's name). Code, java and python never set it, so for them nothing here ever refuses.
 //
-// The hooks module reads the key through brigade-config and asks `guardVerdict` about every
-// subagent tool call. The main session is never guarded.
+// The hooks module reads the key through brigade-config for the repo's station and for each
+// station an open dish's plan names, and asks `guardVerdict` about every subagent tool call. The
+// main session is never guarded.
 
 // What a subagent is refused when the guard's own settings could not be read. These are the
 // media station's shipped patterns, so a broken read fails closed for the calls that matter
@@ -55,26 +56,28 @@ export function guardFromResolve(run) {
 }
 
 // Folds the answers for every station in play (the repo's and each open dish's) into one guard.
-// Any unknown answer brings in the fallback; any guard that is on adds its patterns.
+// Any unknown answer brings in the fallback; any guard that is on joins as it is. Each guard keeps
+// its own reason, so a refused agent reads the words of the station that refused it.
 export function combineGuards(answers) {
-  const on = []
+  const parts = []
   for (const answer of answers) {
-    if (answer.state === 'on') on.push(answer.guard)
-    else if (answer.state === 'unknown') on.push(compileGuard(FALLBACK_GUARD))
+    if (answer.state === 'on') parts.push(answer.guard)
+    else if (answer.state === 'unknown') parts.push(compileGuard(FALLBACK_GUARD))
   }
-  if (on.length === 0) return null
-  return { reason: on[0].reason, reads: on.flatMap((g) => g.reads), tools: on.flatMap((g) => g.tools) }
+  if (parts.length === 0) return null
+  return { parts }
 }
 
-// The deny text for one subagent call, or null to let it through. `call` carries the tool's name
-// and the call's fields as tool.call hands them over.
+// The deny text for one subagent call, or null to let it through. `guard` is what combineGuards
+// answered (or one compiled guard); the first guard that refuses the call gives its reason.
+// `call` carries the tool's name and the call's fields as tool.call hands them over.
 export function guardVerdict(guard, call) {
   if (!guard || !call) return null
   const tool = typeof call.tool === 'string' ? call.tool : ''
-  if (guard.tools.some((re) => re.test(tool))) return guard.reason
-  if (tool === 'Read') {
-    const file = typeof call.file_path === 'string' ? call.file_path : ''
-    if (guard.reads.some((re) => re.test(file))) return guard.reason
+  const file = tool === 'Read' && typeof call.file_path === 'string' ? call.file_path : null
+  for (const part of Array.isArray(guard.parts) ? guard.parts : [guard]) {
+    if (part.tools.some((re) => re.test(tool))) return part.reason
+    if (file !== null && part.reads.some((re) => re.test(file))) return part.reason
   }
   return null
 }

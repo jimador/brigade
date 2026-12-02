@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import { performance } from 'node:perf_hooks'
 import assert from 'node:assert/strict'
 import { identify, roleFromAct, activityOf, emptyFleet, applyEvent, prune } from '../../hooks/board/lib/fleet.mjs'
+import { budget } from '../timing.mjs'
 
 const DISH = '/path/to/repo/.brigade/dishes/obsidian-example'
 
@@ -331,7 +332,7 @@ test("the main session's role is still set once and kept", () => {
 // A shell command or path can be any length an agent likes, and the role checks run on every tool
 // call, so each one has to take time in step with the length of its input.
 describe('working out a role costs time in step with the input', () => {
-  const LIMIT_MS = 50
+  const LIMIT_MS = budget(50)
   const SIZES = [8_000, 100_000]
 
   // Repeats a piece until the text is at least `size` characters long.
@@ -630,7 +631,7 @@ describe('an activity event', () => {
 // This runs on every tool call of every agent, and a command or path can be any length, so each
 // answer has to come back quickly whatever it is handed, and still be short and drawable.
 describe('working out an activity is quick and short for hostile input', () => {
-  const LIMIT_MS = 20
+  const LIMIT_MS = budget(20)
   const SIZES = [10_000, 100_000]
 
   function grow(piece, size) {

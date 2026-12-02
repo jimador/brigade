@@ -517,10 +517,25 @@ function findingFormat(redTeam) {
   return ['```text', ...lines, '```', '', note].join('\n')
 }
 
+// The lenses the find pass looks through: the red-team lenses, then the ones the active
+// station adds in `review.lenses`, so a lights or media dish is hunted through its own lenses
+// without the planner pasting them in. A station lens with the same id as a red-team lens takes
+// its place. The code station adds none, so its brief is unchanged.
+function findLenses(config) {
+  const lenses = enabled(config.review.redTeam.lenses)
+  for (const l of enabled(config.review.lenses)) {
+    if (typeof l.id !== 'string' || typeof l.title !== 'string' || typeof l.lens !== 'string') continue
+    const at = lenses.findIndex((x) => x.id === l.id)
+    if (at === -1) lenses.push(l)
+    else lenses[at] = l
+  }
+  return lenses
+}
+
 // The brief both passes read: the range, the lenses, the finding format and the verify rules.
 // It opens with the brigade envelope (doc: red_team_brief) so brigade-validate can check it
 // alongside the dish's other reports.
-function brief(redTeam, plan) {
+function brief(redTeam, lenses, plan) {
   const severities = enabled(redTeam.severities).map((s) => `\`${s.id}\` (${s.meaning})`).join(', ')
   const front = [
     '---',
@@ -532,7 +547,7 @@ function brief(redTeam, plan) {
     `created: ${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')}`,
     `head: ${plan.head}`,
     `range: ${plan.base}...${plan.head}`,
-    `lenses: [${enabled(redTeam.lenses).map((l) => l.id).join(', ')}]`,
+    `lenses: [${lenses.map((l) => l.id).join(', ')}]`,
     '---',
     '',
   ].join('\n')
@@ -548,7 +563,7 @@ verify pass tries to refute each candidate. Only what survives is reported.
 Read the changed code, the code it calls and the tests. Then go through each lens and try to
 make the change fail:
 
-${enabled(redTeam.lenses).map((l) => `- ${l.title}. ${l.lens}`).join('\n')}
+${lenses.map((l) => `- ${l.title}. ${l.lens}`).join('\n')}
 
 Write each candidate in the finding format below. Keep candidates you are unsure of; the
 verify pass decides.
@@ -577,6 +592,7 @@ Severity: ${severities}.
 
 function cmdRedteam(root, config, flags, print) {
   const redTeam = config.review.redTeam
+  const lenses = findLenses(config)
   const author = flags.author ?? 'claude'
   const base = flags.base ?? config.mainBranch
   let head
@@ -617,12 +633,12 @@ function cmdRedteam(root, config, flags, print) {
     sameTool: plan.find !== null && plan.find === plan.verify,
     skipped: plan.skipped,
     brief: briefPath,
-    lenses: enabled(redTeam.lenses).map((l) => l.id),
+    lenses: lenses.map((l) => l.id),
   }
   if (briefPath) {
     fs.mkdirSync(path.dirname(briefPath), { recursive: true })
     const dish = briefPath.match(/[\\/]\.brigade[\\/]dishes[\\/]([^\\/]+)[\\/]/)
-    fs.writeFileSync(briefPath, brief(redTeam, { base, head, dish: dish ? dish[1] : null }))
+    fs.writeFileSync(briefPath, brief(redTeam, lenses, { base, head, dish: dish ? dish[1] : null }))
   }
   if (flags.json) print(JSON.stringify(doc, null, 2))
   else {

@@ -116,7 +116,6 @@
         "kinds": [
           {
             "id": "show",
-            "agent": "brigade:brigade-cook",
             "gate": [
               "./scripts/check-show --strict"
             ]

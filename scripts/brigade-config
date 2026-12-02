@@ -252,8 +252,9 @@ function profileFieldNames() {
 }
 
 // Check one value against its spec, adding a problem (with the dotted field name) for each
-// way it is wrong.
-function checkField(spec, value, where, problems) {
+// way it is wrong. With partial set, a missing field is fine and only types and unknown keys
+// count: that is how an override's fragment is checked, since the merge fills in the rest.
+function checkField(spec, value, where, problems, partial = false) {
   const bad = (msg) => problems.push(where + ' ' + msg)
   switch (spec.type) {
     case 'any':
@@ -324,7 +325,8 @@ function checkField(spec, value, where, problems) {
         bad('must be none, champion, or an object with mode: champion')
         return
       }
-      checkField(spec.object, value, where, problems)
+      checkField(spec.object, value, where, problems, partial)
+      if (partial) return
       for (const [label, judge] of [['', value], ['.fallback', value.fallback]]) {
         if (label && judge === undefined) continue
         if (!isPlainObject(judge)) continue
@@ -339,10 +341,10 @@ function checkField(spec, value, where, problems) {
       }
       for (const [name, child] of Object.entries(spec.fields)) {
         if (value[name] === undefined) {
-          if (child.required) problems.push(where + '.' + name + ' is required')
+          if (child.required && !partial) problems.push(where + '.' + name + ' is required')
           continue
         }
-        checkField(child, value[name], where + '.' + name, problems)
+        checkField(child, value[name], where + '.' + name, problems, partial)
       }
       if (!spec.open) {
         for (const name of Object.keys(value)) {
@@ -359,7 +361,7 @@ function checkField(spec, value, where, problems) {
       const seen = new Set()
       value.forEach((entry, i) => {
         const label = spec.key && isPlainObject(entry) && typeof entry[spec.key] === 'string' ? '[' + entry[spec.key] + ']' : '[' + i + ']'
-        checkField(spec.of, entry, where + label, problems)
+        checkField(spec.of, entry, where + label, problems, partial)
         if (spec.key && isPlainObject(entry) && typeof entry[spec.key] === 'string') {
           if (seen.has(entry[spec.key])) problems.push(where + label + ' appears twice')
           seen.add(entry[spec.key])
@@ -551,6 +553,17 @@ function mergeStationFragment(config, provenance, fragment, layerName) {
   mergeLayer(config, provenance, fragment, layerName)
 }
 
+// The station fields an override may set. Its settings and overrides stay as the station
+// declared them, so an override can never switch other overrides on or off.
+const overridable = (key) => key in STATION_FIELDS && key !== 'overrides' && key !== 'settings'
+
+// The part of an override's set that resolve merges in: only the fields an override may set.
+const overrideFragment = (o) => Object.fromEntries(Object.entries(o.set).filter(([k]) => overridable(k)))
+
+// What resolve and get call an override that is on: the setting and the value that switched it
+// on, like override:preview.target=controller.
+const overrideSource = (setting, value) => 'override:' + setting + '=' + (typeof value === 'string' ? value : JSON.stringify(value))
+
 // Apply the station's overrides once its settings are known: each override whose setting
 // value is in its 'in' list patches the profile with its 'set' fragment, in the order the
 // overrides are listed. Also fills stationSettings.<id> with declared defaults so 'get'
@@ -580,8 +593,7 @@ function applyStationSettings(config, provenance, stationId) {
     if (!isPlainObject(o) || !isPlainObject(o.when) || !isPlainObject(o.set) || !Array.isArray(o.when.in)) return
     if (!declared.has(o.when.setting)) return
     if (!o.when.in.includes(values[o.when.setting])) return
-    const fragment = Object.fromEntries(Object.entries(o.set).filter(([k]) => k in STATION_FIELDS && k !== 'overrides' && k !== 'settings'))
-    mergeStationFragment(config, provenance, fragment, 'override:' + o.when.setting)
+    mergeStationFragment(config, provenance, overrideFragment(o), overrideSource(o.when.setting, values[o.when.setting]))
   })
 }
 
@@ -593,13 +605,20 @@ function sourceOfProblem(problem, provenance, layers) {
   if (!m) return null
   const parts = m[1].replace(/\[([^\]]*)\]/g, '.$1').split('.').filter((p) => p !== '' && !/^\d+$/.test(p))
   const order = layers.map((l) => l.name)
+  // An override that is on patched the profile after every layer, so it ranks above them all.
+  const rank = (name) => (name.startsWith('override:') ? order.length : order.indexOf(name))
   for (let n = parts.length; n > 0; n--) {
     const prefix = parts.slice(0, n).join('.')
     const names = Object.entries(provenance)
       .filter(([key]) => key === prefix || key.startsWith(prefix + '.'))
       .map(([, name]) => name)
     if (!names.length) continue
-    const best = names.sort((a, b) => order.indexOf(b) - order.indexOf(a))[0]
+    const best = names.sort((a, b) => rank(b) - rank(a))[0]
+    if (best.startsWith('override:')) {
+      // Name the override, and the file that declared it.
+      const owner = layers.find((l) => l.name === provenance.overrides)
+      return { name: best, file: owner && !owner.builtin ? owner.file : null }
+    }
     const layer = layers.find((l) => l.name === best)
     if (layer) return { name: layer.name, file: layer.builtin ? null : layer.file }
   }
@@ -620,8 +639,9 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
   problems.push(...settingsProblems(config.settings))
   const { problems: valueProblems, declared } = stationSettingValues(config, stationId)
   problems.push(...valueProblems)
-  // Each override must name a declared setting, and the profile it would produce must
-  // still pass every check above.
+  // Each override must name a declared setting. Its set is a fragment, so on its own it is
+  // checked only for types and unknown keys: a kind it patches need not restate its agent. The
+  // profile it would produce, merged the way resolve merges it, must pass every check above.
   const overrides = Array.isArray(config.overrides) ? config.overrides : []
   overrides.forEach((o, i) => {
     if (!isPlainObject(o) || !isPlainObject(o.when)) return
@@ -630,17 +650,19 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
       return
     }
     if (!isPlainObject(o.set)) return
-    for (const key of Object.keys(o.set)) {
-      if (!(key in STATION_FIELDS) || key === 'overrides' || key === 'settings') problems.push('overrides[' + i + '].set.' + key + ' is not a station field an override can set')
+    for (const [key, value] of Object.entries(o.set)) {
+      if (!overridable(key)) problems.push('overrides[' + i + '].set.' + key + ' is not a station field an override can set')
+      else checkField(STATION_FIELDS[key], value, 'overrides[' + i + '].set.' + key, problems, true)
     }
     const patched = JSON.parse(JSON.stringify(config))
-    mergeStationFragment(patched, {}, o.set, 'override')
+    mergeStationFragment(patched, {}, overrideFragment(o), 'override')
     const inner = []
     for (const [name, spec] of Object.entries(STATION_FIELDS)) {
-      if (patched[name] === undefined || name === 'overrides' || name === 'settings') continue
+      if (patched[name] === undefined || !overridable(name)) continue
       checkField(spec, patched[name], name, inner)
     }
     inner.push(...kindReviewerProblems(patched, agentModelOf))
+    inner.push(...agentSpecProblems(patched))
     inner.push(...compareJudgeProblems(patched, agentModelOf))
     for (const p of inner) if (!problems.includes(p)) problems.push('overrides[' + i + '] would leave the profile broken: ' + p)
   })
@@ -2071,9 +2093,20 @@ function printGet(dotted, json) {
     console.error(`brigade-config: no such key "${dotted}"`)
     return 1
   }
-  if (json) console.log(JSON.stringify({ key: dotted, value, from: provenance[dotted] || 'defaults' }, null, 2))
+  if (json) console.log(JSON.stringify({ key: dotted, value, from: sourceOfKey(provenance, dotted) }, null, 2))
   else console.log(typeof value === 'string' ? value : JSON.stringify(value))
   return 0
+}
+
+// Where a key's value came from. A list merged entry by entry, like kinds, records a source for
+// each entry rather than for the whole list, so when an override that is on changed an entry,
+// that override is what last shaped the value and gets named instead of the defaults.
+function sourceOfKey(provenance, dotted) {
+  if (provenance[dotted]) return provenance[dotted]
+  const overrides = Object.entries(provenance)
+    .filter(([key, name]) => key.startsWith(dotted + '.') && name.startsWith('override:'))
+    .map(([, name]) => name)
+  return overrides.length ? overrides[overrides.length - 1] : 'defaults'
 }
 
 // The writing rules and checks that apply in this repo. `--json` prints exactly the

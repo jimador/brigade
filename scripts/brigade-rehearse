@@ -55,6 +55,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
+import { expandPluginRoot } from './lib/plugin-root.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -443,9 +444,11 @@ function checkStationVerify(open, sections, kinds, exec) {
       say('info', `OK ${item.slug}`, 'runner declared; probe skipped')
       continue
     }
+    // A station may write its runner as "${CLAUDE_PLUGIN_ROOT}/scripts/...", and the variable is
+    // often unset here, so it is swapped for this plugin's folder before the probe runs.
     const probe = typeof kind.verify?.probe === 'string' && kind.verify.probe.trim() !== ''
-      ? spawnSync('sh', ['-c', kind.verify.probe], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] })
-      : spawnSync('sh', ['-c', `${runner} --help`], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] })
+      ? spawnSync('sh', ['-c', expandPluginRoot(kind.verify.probe)], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawnSync('sh', ['-c', `${expandPluginRoot(runner)} --help`], { encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] })
     const what = typeof kind.verify?.probe === 'string' && kind.verify.probe.trim() !== ''
       ? `probe ${kind.verify.probe}` : `${runner} --help`
     if (probe.status === 0) say('info', `OK ${item.slug}`, what)

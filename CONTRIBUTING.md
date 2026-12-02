@@ -83,9 +83,20 @@ claude plugin validate .claude-plugin/plugin.json
 claude plugin validate .claude-plugin/marketplace.json
 node --test test/board/*.test.mjs
 node --test test/scripts/*.test.mjs
-claude plugin test .
+test/plugin-test.sh
 ./test/regression.sh
 ```
+
+The gate starts by sourcing `test/hermetic.sh`, which clears `BRIGADE_STATION` and every
+`BRIGADE_USER_*` setting a Claude Code session with the plugin loaded exports, so it gives the
+same result from inside a session as from a plain shell. `test/regression.sh` does the same when
+run alone.
+
+Tests that time their work take their budgets from `test/timing.mjs`: a budget is what the test
+says on a quiet machine and stretches by the load average per core when the machine is busier
+than that. `BRIGADE_TEST_TIME_SCALE=1` holds a busy machine to the quiet budgets.
+`test/plugin-test.sh` runs `claude plugin test .`, whose kit limits every test to 5 seconds;
+when every failure is that limit and the machine is busy, it says so and runs the tests once more.
 
 The config contract lives in `types/config.d.ts`. `scripts/brigade-schema` turns it into the
 committed `schemas/brigade-config.schema.json` (run it after editing the types), `--check`

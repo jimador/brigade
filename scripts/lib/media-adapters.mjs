@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process'
 import {
   EXIT, UsageError, parseFlags, metricLine, unavailableLine, which, mediaSetting, printLine,
 } from './media-metrics.mjs'
+import { expandPluginRoot } from './plugin-root.mjs'
 
 const WHISPER_MODEL = 'mlx-community/whisper-large-v3-turbo'
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi'])
@@ -190,7 +191,9 @@ function parseSimilarity(stdout) {
 // The configured command for an adapter. An empty setting, or a command whose program is not
 // on PATH, prints the unavailable line and reports not ok.
 function adapterCommand(setting, envName, metric, label) {
-  const command = String(mediaSetting('adapters.' + setting, envName) || '').trim()
+  // The setting may name the plugin's own scripts through ${CLAUDE_PLUGIN_ROOT}, which is often
+  // unset when this runs from an agent's shell, so it is swapped for the plugin folder here.
+  const command = expandPluginRoot(String(mediaSetting('adapters.' + setting, envName) || '').trim())
   if (!command) {
     printLine(unavailableLine(metric, 'no ' + label + ' command set in stationSettings.media.adapters.' + setting))
     return { ok: false }

@@ -1,11 +1,12 @@
 ---
 description: Review a branch, PR, or commit range along the configured dimensions (advisory, tier-scaled)
-argument-hint: [branch|range|PR] [--tier star]
+argument-hint: "[branch|range|PR] [--ids <id,...>] [--folder <path>] [--tier star]"
 ---
 
 Arguments: $ARGUMENTS
 
-Resolve the input ref: the first non-flag argument, else ask. Resolve the tier: an
+Resolve the input ref: the first non-flag argument, else ask (unless `--ids` or `--folder` is
+given: see Outputs reviews below). Resolve the tier: an
 explicit `--tier <star>` flag wins; otherwise `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config" resolve --json`'s
 `.config.tier`. Resolve `mainLine`: that same call's `.config.mainBranch`; if unset, fall
 back to `git symbolic-ref --short refs/remotes/origin/HEAD` (strip the `origin/` prefix),
@@ -22,6 +23,26 @@ Before building the Workflow args, run `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-r
 --json` over the resolved input's changed files: `--range <mainLine>...<ref>` for branch,
 `--range <ref>` for range, `--files` from `gh pr diff --name-only <n>` for pr (no fetch
 needed yet). If escalate, bump `tier` one level (capped at three-star), note categories.
+
+**Outputs reviews.** `--ids <id>[,<id>...]` and `--folder <path>` review stored outputs
+(renders, recordings, metric files) instead of a git ref. Either flag makes it an outputs review,
+and both may be given together. Then skip the input-kind inference and `brigade-risk` (there are
+no changed files), and:
+
+- Build `input: { kind: "outputs", ids: [<id>, ...], folder: "<path>" }`, leaving out whichever
+  was not given. Ids are stored object ids (letters, digits, `.`, `_`, `:` and `-`). A
+  relative folder is read from the repo root.
+- Add `storeRoot`: the path `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-config" get store.root`
+  prints. When the folder sits inside a dish folder, also add `dishDir`: that dish's absolute
+  `.brigade/dishes/<dish-slug>` path. A folder outside both is refused before any reviewer runs.
+- Resolve `reviewSlug` with `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord" review-key
+  outputs-<first id, else the folder's last segment>`.
+
+The workflow lists the files without opening them, then reviews them through the active
+station's `review.lenses` when it has any, otherwise the eight dimensions. With the station's
+`review.outputsRead: metadata`, media files (video, audio, images) are listed as "not read:
+metadata only" and no reviewer opens them. The report records `input: { kind: outputs, ref }`
+and `range: none`. See docs/reviews.md for the details.
 
 Acquire coordination key `review-<reviewSlug>` as `claude` before creating the review
 worktree or report. If held, stay read-only and report the holder. Retain the owner token

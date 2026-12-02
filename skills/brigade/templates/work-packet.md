@@ -94,11 +94,11 @@ Only when they apply — omit the section if neither does:
   interception) in the language's DEFAULT shape, asserting the mechanism FIRED, not that it
   is wired.
 - **Bug-fix self-falsification.** A packet fixing a bug requires the Cook to reintroduce the
-  bug, paste the red run, restore the fix, and paste the green run — a fix whose test never
-  goes red on the broken code is tautological. The same red-to-green requirement applies to
-  any packet whose hazard class is async/ordering/hang or stale-reference, heavy-flagged or
-  not: every falsified item across two dishes passed inspection first-attempt; every one
-  without a falsify step failed at least once.
+  bug, paste the red run under a `mutation:` line naming what was put back, restore the fix,
+  and paste the green run: a fix whose test never goes red on the broken code is
+  tautological. The same red-to-green requirement applies to any packet whose hazard class is
+  async/ordering/hang or stale-reference, heavy-flagged or not: every falsified item across two
+  dishes passed inspection first-attempt; every one without a falsify step failed at least once.
 - **Banned pattern.** A packet that forbids a specific code pattern includes a mechanical
   gate in its Verify (`git diff <base>...HEAD | grep -c '<pattern>'` expected 0) AND pastes
   the literal correct replacement in the Implement step — a prose-only ban does not change
@@ -122,10 +122,11 @@ Only when they apply — omit the section if neither does:
   unchanged — state each one as a numbered clause (`R1` requires, `E1` ensures, `I1` invariant,
   `L1` law) with the input domain it holds over, and require one test per clause, named with
   its id. On a `heavy: true` or data-correctness item, the Verify also falsifies each `E`, `I`
-  and `L` clause: break the clause in the code, paste the red run of its test, restore, paste
-  the green run. A clause test that never went red is not proven to see the clause. State a
-  `requires` for every input an `exactly when` or `never` clause ranges over; a guarantee
-  without its domain fails at the boundary nobody wrote down.
+  and `L` clause: break the clause in the code, paste the red run of its test under a
+  `mutation:` line naming the break, restore, paste the green run. A clause test that never
+  went red is not proven to see the clause. State a `requires` for every input an `exactly
+  when` or `never` clause ranges over; a guarantee without its domain fails at the boundary
+  nobody wrote down.
 - **Externally mutable state.** A packet reading state that can change under it (git HEAD, a
   cursor, a high-water mark) resolves it ONCE and threads the captured value through every
   use, and the falsification step proves the resolve-once property: inject a change between
@@ -199,10 +200,14 @@ If the plan declares `writing: <preset>`, write the steps and hazards to the S r
 anything a scout brief flagged. e.g. "imports at top; exhaustive switch with never default;
 no new dependencies.">
 
-Name the commit shape if the repo has one, but never quote a literal attribution trailer: say
-"the session's mandated attribution trailer" and let the cook write what its own session
-mandates. A dictated model name makes every cook choose between the packet and its session, and
-the choice becomes a finding either way — one dish spent a fifth of its findings on exactly that.
+Name the commit shape if the repo has one. A commit trailer (a `Co-Authored-By:` line, say) is
+required only when this section quotes it, word for word. When the operator's own session
+mandates one, copy that exact line in here: a headless cook's session may mandate none, so the
+packet is the only place a cook can learn it. Quote nothing and the commit carries no trailer:
+the cook adds none, and the inspector never fails a commit for lacking one. A cook never invents
+a trailer, not even one its own session suggests. With the quoted line as the one source, no
+cook has to choose between the packet and its session; a vague "the session's trailer" left one
+inspector failing a commit for having none while another passed it, and a retry made one up.
 
 ### Out of scope
 

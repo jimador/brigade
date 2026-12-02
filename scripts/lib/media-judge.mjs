@@ -12,6 +12,7 @@ import path from 'node:path'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { EXIT, UsageError, parseFlags, which, mediaSetting, printLine } from './media-metrics.mjs'
+import { expandPluginRoot } from './plugin-root.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const CONFIG_SCRIPT = path.resolve(HERE, '..', 'brigade-config')
@@ -265,7 +266,8 @@ export function packImage(pack, side) {
 
 // The runner command and its program, or the reason there is none to run.
 function runnerCommand() {
-  const command = mediaSetting('judge.localCommand', 'BRIGADE_JUDGE_LOCAL_CMD').trim()
+  // The plugin's own folder stands in for ${CLAUDE_PLUGIN_ROOT}, which is often unset here.
+  const command = expandPluginRoot(mediaSetting('judge.localCommand', 'BRIGADE_JUDGE_LOCAL_CMD').trim())
   if (!command) return { unavailable: 'no local judge command is set (judge.localCommand, or BRIGADE_JUDGE_LOCAL_CMD)' }
   const program = firstWord(command)
   if (!which(program)) return { unavailable: program + ' is not on PATH and is not an executable file' }

@@ -68,12 +68,16 @@ test('brigade_station is station show, for the active station or a named one', (
   assert.equal(python.result, byHand(fx, 'brigade-config', 'station', 'show', 'python').stdout)
 })
 
+// With no store budget the busser reports how full the real disk is, which moves between two runs
+// on a busy machine, so the two answers are compared with that one live number masked.
+const steadyDisk = (json) => json.replace(/"budget_used_pct": [0-9.]+/g, '"budget_used_pct": <live>')
+
 test('busser_dry_run is the busser dry run as JSON, for one dish or all, and never applies', () => {
   const fx = repo()
   const one = argvFor('busser_dry_run', { dish: 'tidy-docs' }, PLUGIN).argv
-  assert.equal(answerOf('busser_dry_run', run(one, fx)).result, byHand(fx, 'brigade-busser', '--dish', 'tidy-docs', '--json').stdout)
+  assert.equal(steadyDisk(answerOf('busser_dry_run', run(one, fx)).result), steadyDisk(byHand(fx, 'brigade-busser', '--dish', 'tidy-docs', '--json').stdout))
   const all = argvFor('busser_dry_run', {}, PLUGIN).argv
-  assert.equal(answerOf('busser_dry_run', run(all, fx)).result, byHand(fx, 'brigade-busser', '--all', '--json').stdout)
+  assert.equal(steadyDisk(answerOf('busser_dry_run', run(all, fx)).result), steadyDisk(byHand(fx, 'brigade-busser', '--all', '--json').stdout))
   for (const argv of [one, all]) assert.ok(!argv.includes('--apply') && !argv.includes('--record'))
   assert.equal(JSON.parse(answerOf('busser_dry_run', run(all, fx)).result).tool, 'brigade-busser')
 })

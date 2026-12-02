@@ -64,14 +64,19 @@ pass routes it to that station's guidance instead of the shared skill (`RETRO.md
   cook-model change; indicative, not proof.
 - source: local-skills-best-practices (docs/experiments.md E-001)
 
-### 2026-09-12 Never dictate a literal attribution trailer
+### 2026-09-12 Quote the commit trailer in the packet, or none at all
 
 - status: active
-- rule: A packet's Conventions name the session's mandated attribution trailer; they never quote
-  a literal `Co-Authored-By: <model name>`.
+- rule: A packet's Conventions quote, word for word, the attribution trailer the operator's
+  session mandates, or quote none; the cook adds exactly that line and never invents one, and
+  with none quoted the commit carries no trailer and the inspector never fails it for lacking one.
 - evidence: A dish whose packets quoted one model name drew a finding on roughly a fifth of its
   items, every cook correctly preferring its own session's instruction, and cost a
-  normalize-every-commit pass at handoff.
+  normalize-every-commit pass at handoff. The first fix told packets to say "the session's
+  mandated attribution trailer" and quote nothing, which broke headless cooks whose sessions
+  mandate none: one inspector failed a commit for having no trailer, another passed the same
+  shape, and a retry invented a `Co-Authored-By` line. Copying the operator's line into the
+  packet makes it the one source, so a cook's own session never competes with it.
 - source: local-skills-best-practices
 
 ### 2026-09-12 Budget turns in an over-ceiling packet

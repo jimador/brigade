@@ -133,15 +133,21 @@ alone. Telemetry is provisional until disk-verified; where they disagree, the ar
 and the discrepancy is itself a finding.
 
 For each item: mirror `status` and `attempts` (each `{agentType, result}`) into PLAN.md,
-record `landedRange` beside it when present, and transition a board-ticket item live per
+record `landedRange` beside it when present, copy a non-empty `reconstructed` list into the
+item's `reconstructed:`, and transition a board-ticket item live per
 SKILL.md's Status mapping (in-progress → done, or → blocked), never batched. Then run the
 retro-readiness check: every `done` item has a populated `attempts:` entry in PLAN.md and
 both a surviving `reports/<item>-cook.md` and `reports/<item>-verdict.md` on disk —
 subagents have returned verdicts to the ledger without writing the file, leaving resume and
 retro blind on exactly the items most worth auditing. Reconstruct any missing artifact from
 the ledger's structured data (attributed as such) before the dish counts as retro-ready, and
-report it as healed, never folded into a clean pass. A reconstructed verdict that gated a
-heavy or otherwise high-risk item gets a real re-inspection: rebuilding it from telemetry
+report it as healed, never folded into a clean pass. A rebuilt report, whether the steward
+or you wrote it, keeps the cook's original (copied to `<report>.invalid` when one existed,
+never overwritten or deleted), carries `reconstructed_by:` in its frontmatter, and is listed
+in the item's `reconstructed:` even when the ledger said `[]`: `brigade-validate` fails a
+rebuilt report its plan item does not list. A rebuild holds no command output, so it is never
+the cook's evidence; cite the inspector's own re-run for that item instead. A reconstructed
+verdict that gated a heavy or otherwise high-risk item gets a real re-inspection: rebuilding it from telemetry
 drops the gate-rerun evidence that made it worth anything. Then act on status:
 
 - `done` — landed and cleaned up; nothing further.

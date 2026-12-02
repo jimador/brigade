@@ -34,6 +34,12 @@ rework with the bisect log as its finding, and remove the scratch worktree. Neve
 last item to touch the failing file: a later item that only reshapes the code there is the
 usual wrong answer, and bisect costs log₂(N) gate runs.
 
+**Rebuilt reports are not evidence.** Run `brigade-validate` on the dish folder before handoff. A
+cook report the steward rebuilt (a `reconstructed_by:` line, or the cook's original kept beside
+it as `.invalid`) must be listed in its item's `reconstructed:` in PLAN.md; when the ledger left
+it out, fix the record, never the evidence, and never delete the `.invalid` original. Handoff
+text names the rebuilt items and cites the inspector's re-run for them, never the rebuilt file.
+
 Also run a whole-feature adversarial review of the assembled behavior when the dish built
 one feature incrementally across items, contains a heavy data-correctness item, or —
 regardless of tier — has one item write a config or data value another consumes: per-item

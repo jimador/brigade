@@ -132,7 +132,10 @@ const WRITING = A.writing
 // reading the wall clock or generating randomness directly, so every timestamp
 // below comes from A.now — never a fresh read — and replays stay deterministic.
 
-const gateBlock = (item) => ((item ? routeFor(item).gate : A.gate) || []).map((cmd) => `  ${cmd}`).join('\n')
+// An item that runs in a station gets its gate commands with the plugin folder filled in for
+// ${CLAUDE_PLUGIN_ROOT} (see stationCommand below); a command that does not name it, and every
+// gate of a dish with no station, reads exactly as written.
+const gateBlock = (item) => ((item ? routeFor(item).gate : A.gate) || []).map((cmd) => `  ${item && stationOf(item) ? stationCommand(cmd) : cmd}`).join('\n')
 
 const findingsHistoryBlock = (findingsHistory) => {
   if (findingsHistory.length === 0) return ''
@@ -182,7 +185,7 @@ ${findingsHistoryBlock(findingsHistory)}
 ${ledgerBlock(item, attemptIndex)}
 THE PACKET (your entire contract):
 
-${item.packet}
+${item.packet}${pluginRootNote(item)}
 
 Report schema — follow this shape exactly:
 ${MD_SCHEMA_BLOCKS.report}
@@ -198,7 +201,7 @@ Stamp for verdict frontmatter (created:): ${A.now}
 
 THE PACKET the cook worked against:
 
-${item.packet}
+${item.packet}${pluginRootNote(item)}
 
 Cook's report: ${reportPath}
 FIRST verify that report file exists with doc: report frontmatter (head -3 it).
@@ -412,6 +415,36 @@ const VALIDATOR_FALLBACK = A.validator
 // A validator that exits 0 and prints nothing did not run, for example because Node loaded it
 // as the wrong module type. Reading that as "file invalid" or "file missing" sends the
 // workflow off to rewrite a verdict that is fine, so the stewards are told to say so instead.
+// The plugin folder, two levels up from the validator the planner passed; null without one.
+// Station commands written with ${CLAUDE_PLUGIN_ROOT} (a media metric, a compare or fallback
+// judge, a correction, a gate) get this folder in place of the variable before an agent sees
+// them, because the variable is often empty in a workflow agent's shell.
+const PLUGIN_ROOT = pluginRootFromValidator(A.validator)
+const stationCommand = (command) => expandPluginRoot(command, PLUGIN_ROOT)
+// True when the folder can stand in for the variable at all (an absolute path with no
+// character the shell would read as more than text).
+const PLUGIN_ROOT_USABLE = stationCommand('$CLAUDE_PLUGIN_ROOT') !== '$CLAUDE_PLUGIN_ROOT'
+
+// The config of the item's kind in its station, or null when it has none.
+const kindConfigOf = (item) => {
+  if (!item || item.kind == null) return null
+  const station = rawStationConfig(item)
+  const kinds = Array.isArray(station.kinds) ? station.kinds : []
+  return kinds.find((k) => k && k.id === item.kind) || null
+}
+
+// A note naming the plugin folder, for an item of a station kind whose packet or kind config names
+// ${CLAUDE_PLUGIN_ROOT}: the packet, the run recipe or the agent's own instructions may carry
+// such a command, and the agent's shell may not have the variable. Empty for every other item,
+// so its prompts read exactly as before.
+const pluginRootNote = (item) => {
+  const kind = kindConfigOf(item)
+  if (!PLUGIN_ROOT_USABLE || !kind) return ''
+  const text = String(item.packet || '') + JSON.stringify(kind)
+  if (!text.includes('CLAUDE_PLUGIN_ROOT')) return ''
+  return `\n\nPlugin root: ${PLUGIN_ROOT}\nCLAUDE_PLUGIN_ROOT may be empty in your shell. Wherever the packet, the recipe or your instructions write \${CLAUDE_PLUGIN_ROOT} or $CLAUDE_PLUGIN_ROOT, use ${PLUGIN_ROOT} in its place.`
+}
+
 const SILENT_VALIDATOR = 'If the validator prints nothing at all, it is broken, not the file: say "validator printed nothing" in your detail.'
 
 // The line the landing steward starts its detail with when the item's commits landed but its
@@ -1085,8 +1118,7 @@ const rawStationConfig = (item) => {
 const compareSpecFor = (item) => {
   if (item.kind == null) return null
   const station = rawStationConfig(item)
-  const kinds = Array.isArray(station.kinds) ? station.kinds : []
-  const kind = kinds.find((k) => k && k.id === item.kind)
+  const kind = kindConfigOf(item)
   const compare = kind ? kind.compare : null
   if (compare === 'champion') return { agent: null, command: null, requireLabels: [], fallback: null }
   if (!compare || typeof compare !== 'object' || compare.mode !== 'champion') return null
@@ -1178,7 +1210,7 @@ const judgeCommandPrompt = (item, pair, critic, command, verdictPath) => `
 You are the Steward running a local comparison judge. Run exactly this command, once, and change
 nothing else:
 
-  ${command} --bar ${championQuote(item.champion.bar)} --a ${championQuote(pair.a_pack)} --b ${championQuote(pair.b_pack)} --lens ${championQuote(critic.id)} --out ${championQuote(verdictPath)}
+  ${stationCommand(command)} --bar ${championQuote(item.champion.bar)} --a ${championQuote(pair.a_pack)} --b ${championQuote(pair.b_pack)} --lens ${championQuote(critic.id)} --out ${championQuote(verdictPath)}
 
 Put its exit status in exitCode. Only when it exited 0, validate what it wrote:
   ${VALIDATOR} ${championQuote(verdictPath)} --json
@@ -1752,7 +1784,9 @@ const proxyHeader = (item, mode, runDir, reportPath) => {
     (item.ledger ? 'Recipe ledger: ' + item.ledger + ' (--experiment ' + (item.experiment || item.slug) + (item.parent ? ' --parent ' + item.parent : '') + ')\n' : 'Recipe ledger: none named, so skip the ledger append.\n') +
     '\nLease lines (res-acquire in launch, res-release when the run is finished or fails):\n' +
     (leases.length ? leases.map((l) => '  ' + l.acquire + '\n  ' + l.release).join('\n') : '  none: this item holds no resources') + '\n' +
-    (corrections.length ? '\nStation correction commands (use only those the recipe lists, within its bounds):\n' + corrections.map((c) => '  ' + c.name + ': ' + c.command + ' (bounds ' + JSON.stringify(c.bounds) + ')').join('\n') + '\n' : '')
+    (corrections.length ? '\nStation correction commands (use only those the recipe lists, within its bounds):\n' + corrections.map((c) => '  ' + c.name + ': ' + stationCommand(c.command) + ' (bounds ' + JSON.stringify(c.bounds) + ')').join('\n') + '\n' : '') +
+    // The recipe's metric commands are copies of the station's, so they may name the variable too.
+    (pluginRootNote(item) ? pluginRootNote(item).slice(1) + '\n' : '')
 }
 
 const proxyLaunchPrompt = (item, runDir) => proxyHeader(item, 'launch', runDir, null) + '\n' +

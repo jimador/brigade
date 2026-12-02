@@ -216,7 +216,7 @@ field name, one per line.
 | `kinds.compare.fallback` | What judges when the first judge cannot run. |
 | `kinds.compare.fallback.agent` | The fallback judging agent. |
 | `kinds.compare.fallback.command` | The fallback judging command. |
-| `evidence` | Extra evidence kinds the station recognises. |
+| `evidence` | Extra evidence kinds the station recognises. `brigade-evidence` reads the active station's on its own. |
 | `evidence.kinds` | Each extra kind: an `id` and the command `patterns` that count as it. |
 | `evidence.kinds.id` | The evidence kind's name. |
 | `evidence.kinds.patterns` | Regular expressions over a command that mark it as this kind. |
@@ -243,12 +243,12 @@ field name, one per line.
 | `storage.budgetGb` | The disk the store may use, in GB; wins over `store.budgetGb` while the station is active. |
 | `storage.minFreeGb` | Free disk to keep, in GB. |
 | `storage.patterns` | Paths that go to the store instead of git. |
-| `toolGuard` | Tool calls refused for subagents while the station is active: `reason`, `denyReads`, `denyTools`. |
+| `toolGuard` | Tool calls refused for subagents while the station is in play, as the repo's station or an open dish's plan station: `reason`, `denyReads`, `denyTools`. |
 | `toolGuard.reason` | The refusal text a guarded agent sees. |
 | `toolGuard.denyReads` | Regular expressions over a file path; a matching Read is refused. |
 | `toolGuard.denyTools` | Regular expressions over a tool name; a matching tool is refused. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
-| `review.lenses` | Extra review lenses for this station. |
+| `review.lenses` | Extra review lenses for this station. `brigade-pr redteam` adds the active station's to the red-team brief. |
 | `review.lenses.id` | The lens id. |
 | `review.lenses.title` | The lens title in reports. |
 | `review.lenses.lens` | What the reviewer hunts for through this lens. |
@@ -270,7 +270,7 @@ field name, one per line.
 | `overrides.when` | The condition: a setting and the values that switch the override on. |
 | `overrides.when.setting` | The setting the condition reads. |
 | `overrides.when.in` | The values that switch it on. |
-| `overrides.set` | The profile fields merged in when it is on. |
+| `overrides.set` | A piece of the profile merged in when it is on; nothing in it is required. |
 | `stationSettings` | The values you chose for a station's settings, under the station's id. |
 | `events` | Where execute reports item transitions; any layer except a committed team file may set it. |
 | `events.sink` | `{ "file": <path> }` or `{ "command": [argv] }`; gets one JSON line per transition and never blocks the dish. |
@@ -322,7 +322,8 @@ station, and Brigade itself declares none. Three fields work together:
 - `settings` declares each setting: a dotted `name`, an optional `type` (`enum` or
   `string`) and `values`, a `default` and a one-line `description`.
 - `overrides` lists profile changes: `when` a setting's value is `in` a list, `set` merges a
-  fragment into the station's fields.
+  fragment into the station's fields. Kinds merge by `id` and resources by `name`, so a fragment
+  names only what changes: a kind's `id` and its new `gate`, without restating its `agent`.
 - `stationSettings` holds the values you pick, in any layer, under the station id. A dotted
   name maps onto nested JSON.
 
@@ -351,7 +352,11 @@ The value, in `.brigade/config.local.json` or any other layer:
 
 `brigade-config get stationSettings.lights.preview.target` prints the value and the layer it
 came from, or the declared default. `doctor` fails an undeclared setting, a value outside
-`values`, and an override that names an unknown setting.
+`values`, and an override that names an unknown setting. It checks an override's `set` on its
+own only for types and unknown keys, then checks the station as it would be with the override
+merged in, so a fragment that adds a kind with no `agent` fails. When an override is on,
+`brigade-config get kinds --json` names it as the source, like
+`override:preview.target=controller`.
 
 ## Jobs
 
@@ -417,6 +422,13 @@ A command judge (`compare.command`) is run as
 means the verdict was written, 3 means the judge is unavailable (try the fallback), anything
 else is a judge error. Before `review.compare.gating` is set, score the judge with
 `brigade-judge-score` on pairs with known answers.
+
+Any station command (a station's gate, `kinds.verify`, a metric, a correction, a compare or
+fallback judge, a media adapter or local judge setting) may name the plugin's own scripts as
+`"${CLAUDE_PLUGIN_ROOT}/scripts/..."`. That variable is often empty in a workflow agent's or
+subagent's shell, so execute puts the plugin folder (two levels up from the validator the
+planner passes) in its place before handing the command on, and the scripts put in their own
+plugin folder before running one. A command that does not name the variable runs as written.
 
 On a win the store keeps the new champion under `champion` and moves the old one to
 `superseded`, which is never pruned. The old champion stays on disk and in `previous`, so the
@@ -513,6 +525,34 @@ store's budget when one is set, with `budget_warning` at 90% or more.
 
 ## Not acted on yet
 
-`doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
-`corrections`, `kinds.metrics` (beyond the quality bar's gates) and `kinds.rubric`.
+`doctor` checks every field in the table, but these still change nothing when set:
+
+- `kinds.evidence`, `kinds.forbid` and `kinds.prompt`: no script, workflow or hook reads them,
+  and execute adds no kind prompt to an agent's. Quote what an item needs into its packet.
+- `kinds.metrics`, beyond the quality bar's metric gates: a job item's proxy measures the metrics
+  its recipe lists, not its kind's, and nothing enforces `required`. Copy the metrics an item needs
+  into its recipe or packet.
+- `kinds.rubric`: `brigade-rehearse` counts a kind with a rubric as one a reviewer can verify,
+  but no reviewer is handed the rubric.
+- `storage.classes` and `storage.minFreeGb`: the store keeps its own fixed retention classes and
+  checks no free disk.
+
 Setting them is safe; they change nothing until their mechanism lands.
+
+These act:
+
+- `resources`: execute leases each one an item names through `brigade-coord res-acquire`, for
+  cooks and job items alike (see Jobs).
+- `corrections`: execute hands a job item's proxy the station's correction commands, and the
+  proxy applies only those its recipe lists, within their bounds.
+- `knowledge.tag`: the tag a `station-{station}` segment in `kb.search_args` and
+  `kb.ingest_args` expands to, and the tag `brigade-ledger note` files a champion's note under
+  (see Lessons).
+- `storage.budgetGb` is the store's disk budget (see The artifact store), and `/brigade:onboard`
+  writes `storage.patterns` into a `# brigade store` block in `.gitignore`.
+- `review.lenses`: `brigade-pr redteam` adds the active station's lenses to the red-team brief,
+  after the `review.redTeam` lenses.
+- `kinds.compare` and `review.bar`: execute runs champion review through `brigade-champion` (see
+  Champion review), judging against the bar the plan locks, which starts from `review.bar`.
+- `review.outputsRead`: with `metadata`, execute's comparative review and an outputs review read
+  only the outputs' metadata, never the media itself.

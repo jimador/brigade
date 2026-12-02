@@ -181,7 +181,7 @@ only versioned headings, so it is never applied before then.
   `local-only` judges with a local runner (`judge.localCommand`; Brigade ships no model), reads
   metadata only in review, turns the qa rubric off, and sets the station's new `toolGuard`.
 - what (tool guard): any station may set `toolGuard: { reason, denyReads, denyTools }` to have
-  subagent reads of matching files and calls of matching tools refused while it is active. The
+  subagent reads of matching files and calls of matching tools refused while it is in play. The
   main session is never guarded. A string `review.bar` in a station file now resolves against
   that file's folder.
 - what (media checks): `scripts/brigade-media-check` measures clips with ffmpeg only (`qa`:
@@ -270,6 +270,58 @@ only versioned headings, so it is never applied before then.
   other dishes longer than the new `leases.waitMinutes` setting (default 30). An exhausted
   budget blocks only the items that draw on it.
 - change: none. A plan without these fields runs exactly as before.
+
+#### Polish
+
+- touches: dishes
+- what (evidence): `brigade-evidence` (`classify`, `cover`) uses the active station's
+  `evidence.kinds` on its own, so a station dish no longer has to pass `--station`. An explicit
+  `--station` still wins, and the code station classifies exactly as before.
+- what (red team): `brigade-pr redteam` adds the active station's `review.lenses` after the
+  `review.redTeam` lenses in the brief and its lens list; a station lens with the same id
+  replaces the red-team one. The code station's brief is unchanged byte for byte.
+- what (commit trailer): a commit trailer is required only when the packet's Conventions quote one
+  word for word, copied by the planner from what the operator's session mandates. With none
+  quoted, the commit carries none, a cook never invents one, and an inspector never fails a
+  commit for lacking one.
+- what (red runs): the report schema, the packet template and the cook agents say that a red run
+  names what it broke on a `mutation:` line, which the validator already asked for.
+- what (rebuilt reports): a cook report the steward rebuilds carries `reconstructed_by:`, keeps
+  the cook's original as `<report>.invalid`, and is listed under its plan item's new
+  `reconstructed:` key once the item is done. `brigade-validate` fails a rebuilt report that
+  breaks either rule, and handoff never cites a rebuilt report as the cook's evidence.
+- what (station overrides): an override's `set` is a fragment, so a kind it patches names only
+  its `id` and what changes. Doctor checks the fragment for types and unknown keys and the
+  merged station in full, naming the override behind a problem. `get kinds --json` and
+  `resolve --json` name an active override as the source, as
+  `override:<setting>=<value>` (it was `override:<setting>`). The shipped lights and media
+  overrides no longer restate `agent`.
+- what (tool guard): a station's `toolGuard` applies to subagents while the station is in play,
+  as the repo's station or any open dish's plan station, with no limit on how many dishes; a
+  refused call shows the reason of the guard that refused it.
+- what (job monitor): the `job-watch` monitor stands down when the hooks module already watches
+  jobs, so a job's change of state is told once.
+- what (plugin folder): a station command that names `${CLAUDE_PLUGIN_ROOT}` (the media judge and
+  its fallback, kind gates, proxy corrections, `kinds.verify`, the media check adapters and local
+  judge) gets the real plugin folder filled in before it runs or reaches an agent, so it works
+  where the variable is unset. Commands that do not name it run exactly as before.
+- what (outputs reviews): `/brigade:review --ids <id,...>` or `--folder <path>` reviews stored
+  outputs instead of a git range; `docs/reviews.md` explains which folders are allowed and how
+  `review.outputsRead: metadata` limits what reviewers read.
+- what (docs): `STATIONS.md` § Not acted on yet lists exactly the fields nothing acts on yet and
+  what acts on the rest, and a test keeps that list true to the code. Every shipped template with
+  a `doc:` type validates, apart from the fill-in `templates/quality-bar.md`.
+- what (gate): the gate and `test/regression.sh` clear `BRIGADE_STATION` and every
+  `BRIGADE_USER_*` setting first, so they pass from inside a session. Timing budgets stretch by
+  machine load (`BRIGADE_TEST_TIME_SCALE` sets the factor), and the plugin tests run once more
+  only when every failure is the kit's 5-second limit on a busy machine.
+- find: open packets whose Conventions say "the session's mandated attribution trailer"; dishes
+  with a `reports/*-cook.md.invalid` file, or a cook report with `reconstructed_by:`, whose item
+  is `done` and does not list that report under `reconstructed:`.
+- change: in a `todo` or `rework` packet, quote the operator's literal trailer in Conventions or
+  drop the sentence. For a rebuilt report, add `reconstructed_by: steward` when it is missing
+  and list `reports/<file>` under the item's `reconstructed:`; never delete the `.invalid`
+  original.
 
 ### 0.55.0
 

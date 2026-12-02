@@ -326,6 +326,196 @@
       ],
       "type": "object"
     },
+    "KindFragment": {
+      "additionalProperties": false,
+      "description": "A kind as an override fragment gives it: every field optional. The fragment merges into the kind with the same id, so it names only what changes; a kind the station does not have yet still needs an agent once merged, and doctor checks that.",
+      "properties": {
+        "agent": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "agentSpec": {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "description": "When to hand work to this agent: the line the model reads in its agent listing.",
+              "type": "string"
+            },
+            "disallowedTools": {
+              "description": "Tools the agent may never call.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "effort": {
+              "description": "How hard the agent thinks.",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            "model": {
+              "description": "An alias like sonnet or opus, a full model id, or inherit.",
+              "type": "string"
+            },
+            "offered": {
+              "description": "false keeps the agent out of the model's agent listing, so only execute dispatches it. Defaults to true.",
+              "type": "boolean"
+            },
+            "prompt": {
+              "description": "Path to a markdown file holding the agent's whole system prompt, relative to the file that set it.",
+              "type": "string"
+            },
+            "tools": {
+              "description": "Tools the agent may call. Absent means every tool the parent session has.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "compare": {
+          "anyOf": [
+            {
+              "const": "none",
+              "type": "string"
+            },
+            {
+              "const": "champion",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "$ref": "#/definitions/AgentRef"
+                },
+                "command": {
+                  "type": "string"
+                },
+                "fallback": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "agent": {
+                      "$ref": "#/definitions/AgentRef"
+                    },
+                    "command": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "mode": {
+                  "const": "champion",
+                  "type": "string"
+                },
+                "requireLabels": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "forbid": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gate": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "heavy": {
+          "type": "boolean"
+        },
+        "heavyAgent": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "id": {
+          "$ref": "#/definitions/KebabId"
+        },
+        "ladder": {
+          "items": {
+            "$ref": "#/definitions/AgentRef"
+          },
+          "type": "array"
+        },
+        "metrics": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "threshold": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "rubric": {
+          "type": [
+            "boolean",
+            "string"
+          ]
+        },
+        "triggers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "verify": {
+          "additionalProperties": false,
+          "properties": {
+            "probe": {
+              "type": "string"
+            },
+            "runner": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "LeaseSettings": {
       "additionalProperties": {},
       "description": "Resource leases: the holds runs take on shared things like a GPU, a render slot or a budget.",
@@ -669,9 +859,9 @@
       ],
       "type": "object"
     },
-    "StationFields": {
+    "StationFragment": {
       "additionalProperties": false,
-      "description": "The station fields. A station file holds any of them, plus any other config key.",
+      "description": "What an override merges into its station: any piece of the station fields apart from settings and overrides, with nothing required at any depth. The merge fills the rest in from the station, the same way one config layer patches another, and doctor checks the station as merged.",
       "properties": {
         "corrections": {
           "items": {
@@ -685,11 +875,6 @@
                 "type": "string"
               }
             },
-            "required": [
-              "name",
-              "command",
-              "bounds"
-            ],
             "type": "object"
           },
           "type": "array"
@@ -711,10 +896,6 @@
                     "type": "array"
                   }
                 },
-                "required": [
-                  "id",
-                  "patterns"
-                ],
                 "type": "object"
               },
               "type": "array"
@@ -743,11 +924,6 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "dryRun",
-                "command",
-                "effects"
-              ],
               "type": "object"
             },
             "review": {
@@ -757,14 +933,11 @@
               "type": "array"
             }
           },
-          "required": [
-            "review"
-          ],
           "type": "object"
         },
         "kinds": {
           "items": {
-            "$ref": "#/definitions/Kind"
+            "$ref": "#/definitions/KindFragment"
           },
           "type": "array"
         },
@@ -776,42 +949,6 @@
             }
           },
           "type": "object"
-        },
-        "overrides": {
-          "description": "Profile changes switched on by a setting's value, applied after the settings resolve.",
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "set": {
-                "$ref": "#/definitions/StationFields"
-              },
-              "when": {
-                "additionalProperties": false,
-                "properties": {
-                  "in": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "setting": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "setting",
-                  "in"
-                ],
-                "type": "object"
-              }
-            },
-            "required": [
-              "when",
-              "set"
-            ],
-            "type": "object"
-          },
-          "type": "array"
         },
         "packet": {
           "additionalProperties": false,
@@ -832,10 +969,6 @@
                   "type": "number"
                 }
               },
-              "required": [
-                "files",
-                "lines"
-              ],
               "type": "object"
             },
             "template": {
@@ -866,10 +999,6 @@
                 "type": "string"
               }
             },
-            "required": [
-              "name",
-              "kind"
-            ],
             "type": "object"
           },
           "type": "array"
@@ -878,30 +1007,6 @@
           "additionalProperties": {},
           "properties": {
             "bar": {},
-            "compare": {
-              "additionalProperties": {},
-              "properties": {
-                "critics": {
-                  "description": "How many comparative critics run; null means one per station review lens. A whole number, 1 or more.",
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "gating": {
-                  "description": "true lets the judge's outcome gate promotions; while false each promotion is marked judge unvalidated.",
-                  "type": "boolean"
-                },
-                "scoreRecord": {
-                  "description": "Path to a saved passing brigade-judge-score output; null when there is none.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                }
-              },
-              "type": "object"
-            },
             "lenses": {
               "items": {
                 "additionalProperties": false,
@@ -916,11 +1021,6 @@
                     "type": "string"
                   }
                 },
-                "required": [
-                  "id",
-                  "title",
-                  "lens"
-                ],
                 "type": "object"
               },
               "type": "array"
@@ -934,12 +1034,6 @@
             }
           },
           "type": "object"
-        },
-        "settings": {
-          "items": {
-            "$ref": "#/definitions/StationSetting"
-          },
-          "type": "array"
         },
         "storage": {
           "additionalProperties": false,
@@ -957,7 +1051,6 @@
         },
         "toolGuard": {
           "additionalProperties": false,
-          "description": "Tool calls refused for subagents while this station is active: a Read of a file whose path matches denyReads, or any tool whose name matches denyTools. Patterns are case-insensitive regular expressions. The main session is never guarded.",
           "properties": {
             "denyReads": {
               "items": {
@@ -975,9 +1068,6 @@
               "type": "string"
             }
           },
-          "required": [
-            "reason"
-          ],
           "type": "object"
         }
       },
@@ -1422,7 +1512,7 @@
         "additionalProperties": false,
         "properties": {
           "set": {
-            "$ref": "#/definitions/StationFields"
+            "$ref": "#/definitions/StationFragment"
           },
           "when": {
             "additionalProperties": false,

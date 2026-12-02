@@ -20,10 +20,13 @@
 //   cover     do the commands actually run cover each claimed kind at FULL scope?
 //             exit 1 when a claimed kind is missing or only covered by a targeted run.
 //
-// With --station <id>, the kinds that station declares (evidence.kinds in the resolved
-// configuration, read through brigade-config) are tried first, on top of the shipped code
-// kinds. Each station pattern is a case-insensitive regular expression matched against the
-// whole command, so a plain phrase works as a substring match.
+// The kinds the active station declares (evidence.kinds in the resolved configuration, read
+// through brigade-config) are tried first, on top of the shipped code kinds. The active station
+// is the one brigade-config picks on its own (BRIGADE_STATION, then the `station` key, then
+// code); --station <id> names a different one. On the code station nothing is added, so a repo
+// with no station classifies exactly as before. Each station pattern is a case-insensitive
+// regular expression matched against the whole command, so a plain phrase works as a substring
+// match.
 //
 // Exit codes: 0 = clean, 1 = coverage failure or bad usage.
 
@@ -87,16 +90,21 @@ function tokenize(command) {
   return out
 }
 
-// Kinds a station adds, tried before the shipped ones. Set once from --station.
+// Kinds a station adds, tried before the shipped ones. Set once, before any command is read.
 let stationKinds = []
 
 // The station's evidence kinds, read from the resolved config. An unknown station or a station
-// with no evidence kinds (the code station) adds nothing.
+// with no evidence kinds adds nothing. With an id (from --station), a config that can't be read
+// is an error. With no id, brigade-config picks the active station; when that is code, or the
+// config can't be read at all, nothing is added, so the plain code kinds classify as they always
+// have.
 function loadStationKinds(id) {
   const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-config')
-  const r = spawnSync(process.execPath, [script, 'resolve', '--station', id, '--json'],
+  const args = id === null ? ['resolve', '--json'] : ['resolve', '--station', id, '--json']
+  const r = spawnSync(process.execPath, [script, ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 })
   if (r.error || r.status !== 0) {
+    if (id === null) return []
     console.error(`brigade-evidence: could not resolve station ${id}: ${(r.stderr || r.error?.message || '').trim()}`)
     process.exit(1)
   }
@@ -104,8 +112,13 @@ function loadStationKinds(id) {
   try {
     out = JSON.parse(r.stdout)
   } catch {
+    if (id === null) return []
     console.error(`brigade-evidence: brigade-config printed no JSON for station ${id}`)
     process.exit(1)
+  }
+  if (id === null) {
+    id = out?.station?.id ?? out?.config?.station
+    if (typeof id !== 'string' || id === 'code') return []
   }
   const kinds = out?.config?.evidence?.kinds
   if (!Array.isArray(kinds)) return []
@@ -195,13 +208,11 @@ function main() {
     process.exit(1)
   }
 
-  if (flags.station !== null) {
-    if (flags.station === '') {
-      console.error('brigade-evidence: --station needs an id')
-      process.exit(1)
-    }
-    stationKinds = loadStationKinds(flags.station)
+  if (flags.station === '') {
+    console.error('brigade-evidence: --station needs an id')
+    process.exit(1)
   }
+  stationKinds = loadStationKinds(flags.station)
   const results = flags.commands.map(classify)
 
   if (mode === 'classify') {

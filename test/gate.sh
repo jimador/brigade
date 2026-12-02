@@ -3,6 +3,8 @@
 # Stops at the first failing command. Prints GATE OK when every check passes.
 set -e
 cd "$(dirname "$0")/.."
+# Keep the session's plugin settings out of every check below.
+. test/hermetic.sh
 
 for f in install.sh scripts/brigade-status hooks/*.sh; do bash -n "$f" || exit 1; done
 for f in scripts/* stations/*/checks/* stations/*/corrections/*; do
@@ -27,7 +29,7 @@ claude plugin validate .claude-plugin/plugin.json
 claude plugin validate .claude-plugin/marketplace.json
 node --test test/board/*.test.mjs
 node --test test/scripts/*.test.mjs
-claude plugin test .
+test/plugin-test.sh
 ./test/regression.sh
 
 echo "GATE OK"
