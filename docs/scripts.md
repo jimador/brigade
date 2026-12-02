@@ -35,6 +35,7 @@ What they have in common:
 | [`brigade-config`](#brigade-config) | What settings win, from which layer, and are they valid? |
 | [`brigade-validate`](#brigade-validate) | Do these artifacts match their schemas? |
 | [`brigade-coord`](#brigade-coord) | Who holds this dish, and which paths are leased? |
+| [`brigade-event`](#brigade-event) | What happened in this dish, phase by phase, for a mirror to follow? |
 | [`brigade-evidence`](#brigade-evidence) | What does a verification command actually prove? |
 | [`brigade-risk`](#brigade-risk) | Should this change escalate? |
 | [`brigade-scope`](#brigade-scope) | Did an item change only the files its packet lists? |
@@ -188,6 +189,28 @@ Exit codes:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord" acquire acme-42 claude
+```
+
+## brigade-event
+
+Adds the planner's dish and phase changes to a dish's event log, `.brigade/dishes/<slug>/events.jsonl`, in the same format the execute workflow uses for item and attempt changes, so one file tells the whole story of a dish. The Planner runs it at each phase boundary.
+
+```text
+brigade-event emit <dish-dir> <event> [--station <id>] [--status <s>] [--detail <text>] [--json]
+brigade-event last <dish-dir>
+```
+
+- `emit`: appends one line, `{ "v": 1, "dish", "seq", "event", "role": "planner", "station"?, "status"?, "detail"?, "ts" }`. `<event>` is one of `intake`, `plan-approved`, `execute`, `handoff`, `retro` and `resumed`. `seq` carries on from the last line in the file that parses, whoever wrote it, so a resumed dish never repeats a number and readers can dedupe on `dish` and `seq`.
+- `last`: prints the last `seq` in the file, or 0.
+- `--station`: resolve the config, and so `events.sink`, for that station.
+- `--json`: print the line that was written.
+
+After the local file is written, the same line goes to `events.sink` when one is set: `{ "file": <path> }` gets it appended, and `{ "command": [program, arg, ...] }` runs that program directly, never through a shell, with the line on its stdin. A command sink runs only when it comes from your own config (global, local, the environment or `--set`); one from a committed team file or a shipped station file is refused. A sink that fails or is refused prints one warning and changes nothing else.
+
+Exit codes: 0 written (sink warnings included), 1 the event log could not be written, 2 usage error or an unknown event.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-event" emit .brigade/dishes/acme-42 plan-approved
 ```
 
 ## brigade-evidence
