@@ -201,7 +201,20 @@ commands:
 ---
 ```
 
-Optional keys: `committed` (false when a policy refusal blocked the commit), `findings_addressed` on rework, and `ledger`. Body sections in order: `## Summary`, `## Evidence`, `## Decisions`, `## Out of scope`, an optional `## Confusions`, and `## Blocked` when blocked. Budget: 120 lines.
+Optional keys: `committed` (false when a policy refusal blocked the commit), `findings_addressed` on rework, `ledger`, and `artifacts` for outputs the cook stored outside git.
+
+A report for an item that produces stored outputs instead of a code change lists them:
+
+```yaml
+artifacts:
+  - { id: 3f9c2a7d41b0e865, name: out/teaser.mp4, sha256: <64 hex characters>, class: final }
+files_changed: []
+```
+
+Each entry is the store row's `id`, the `name` the item declared in its `outputs`, the
+`sha256` and the retention `class` (see [Stored outputs](#stored-outputs)). A report with
+stored artifacts may leave out `branch` and have `files_changed: []`; a report with none still
+needs `branch`. `brigade-scope --report` checks each name against the item's `outputs`. Body sections in order: `## Summary`, `## Evidence`, `## Decisions`, `## Out of scope`, an optional `## Confusions`, and `## Blocked` when blocked. Budget: 120 lines.
 
 ## verdict
 
@@ -375,6 +388,35 @@ receipts:
 ```
 
 `state` is `proposed`, `approved` or `applied`. `op` is `create_node`, `update_node`, `publish`, `link` or `status`. Write `[]` for an empty list. Body sections in order: `## Proposal`, `## Dispositions`.
+
+## Stored outputs
+
+Large outputs live in the artifact store, outside git, under `store.root` (default
+`.brigade/store`). [`brigade-store`](scripts.md#brigade-store) is the only writer. The store
+is plain files:
+
+- `objects/<first two hex>/<sha256>`: each distinct content once.
+- `manifest.jsonl`: one JSON row per stored output, appended and never rewritten:
+  `{ "id", "sha256", "bytes", "class", "dish", "by", "name", "path", "created" }`. `by` is the
+  item slug, `name` the path the item declared in `outputs`. Pruning appends
+  `{ "id", "pruned", "by": "prune" }` instead of deleting the row.
+- `labels.jsonl`: free-text labels, `{ "id", "label", "created" }`. The store gives no label a
+  meaning; a station or a reviewer does.
+
+Retention classes decide what may ever be removed:
+
+| Class | Meaning | Prunable |
+| --- | --- | --- |
+| `source` | inputs the work was made from | never |
+| `final` | the delivered output | never |
+| `champion` | the current best, the one new work is judged against | never |
+| `superseded` | a former champion, kept so a person can go back | never |
+| `evidence` | proof an item was checked | never |
+| `lost` | an output that lost a comparison | yes |
+| `intermediate` | working files on the way to an output | yes |
+
+The busser prunes `intermediate` and `lost` objects a finished dish stored after it started,
+and nothing else.
 
 ## review_report
 

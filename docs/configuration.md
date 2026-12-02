@@ -16,7 +16,7 @@ without restating everything above it.
 | 1 | defaults | shipped with the plugin | n/a | what Brigade does with no config |
 | 2 | config.md | `.brigade/config.md`, `## Repo` section | no | only `tier`, `main_branch`, `verification_gate` and `station` |
 | 3 | global | `~/.brigade/config.json` | no | you, every repo |
-| 4 | `/config` | the plugin's **Default station** row | n/a | only `station` |
+| 4 | `/config` | the plugin's **Default station**, **Store folder** and **Store disk budget** rows | n/a | only `station`, `store.root` and `store.budgetGb` |
 | 5 | team | `brigade.config.json` at the repo root | yes | everyone in this repo |
 | 6 | local | `.brigade/config.local.json` | no | you, this repo |
 
@@ -323,6 +323,22 @@ Brigade skips it silently, so no vendor is ever required. Without a knowledge ba
 heuristics collect in `.brigade/LEARNINGS.md`, and a team may commit them to
 `skills/brigade/policies/heuristics.md`.
 
+## Leases
+
+```json
+{ "leases": { "staleAfterMinutes": 60 } }
+```
+
+Resource leases are the holds runs take on shared things such as a GPU, a render slot or a
+budget (see `brigade-coord` in [Scripts](scripts.md#brigade-coord)). A lease never expires on
+its own, so a run that died keeps its hold until someone proves it dead and releases it.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `leases.staleAfterMinutes` | `60` | `brigade-status` adds `(stale)` to a hold whose run has not written a heartbeat for longer than this many minutes. A hint only; nothing is released. |
+
+`doctor` fails a value that is not a number above 0.
+
 ## Context sources
 
 Prior art pulled in before decomposition. Sources merge by `id`, so a later layer can retune
@@ -349,6 +365,31 @@ or disable one without restating the list.
 
 Every source soft-fails: an unreachable MCP server or a missing file is logged, never fatal.
 The Planner writes the gathered digest to `.brigade/dishes/<slug>/CONTEXT.md`.
+
+## Resource leases
+
+```json
+{
+  "leases": { "waitMinutes": 30 },
+  "resources": [{ "name": "gpu", "kind": "capacity", "limit": 1, "unit": "slots" }]
+}
+```
+
+Some work needs a scarce thing that several dishes share: a GPU, a render slot, a spending
+budget. A station lists those in `resources` (`kind` is `mutex`, `capacity` or `budget`),
+and a plan adds its own budgets, approved with the plan. Each plan item names the resources it
+uses. Execute then never runs items past a resource's capacity or budget, and the cook running
+an item holds a `brigade-coord` lease, so other dishes see the hold.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `leases.waitMinutes` | `30` | how long an item waits for a resource other dishes hold before execute reports it blocked |
+
+Waiting on another item of the same dish never times out, since that item always finishes. A
+budget that runs out blocks only the items that draw on it; the rest of the dish carries on,
+and nobody is asked for more budget mid-dish. `doctor` rejects a `waitMinutes` that is not a
+number above 0. `brigade-coord res-status` shows every resource, what is left and who holds it
+(see [Scripts](scripts.md#brigade-coord)).
 
 ## Review dimensions
 
@@ -392,6 +433,30 @@ brigade-pr size --base main                            # changed lines in this l
 
 Every key and its default is in
 [`skills/brigade/CONFIG.md`](../skills/brigade/CONFIG.md) under Red team and PR template.
+
+## Store
+
+```json
+{ "store": { "root": ".brigade/store", "budgetGb": 50 } }
+```
+
+The artifact store keeps large outputs, such as renders, frames and datasets, out of git, as
+plain files with a manifest ([`brigade-store`](scripts.md#brigade-store)). Every worktree of a
+repo shares one store.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `store.root` | `.brigade/store` | The store folder. A relative path is read from the main checkout and `~` is your home folder. It may sit outside the repo. `brigade-config get store.root` prints the absolute path. |
+| `store.budgetGb` | `null` | The disk the store may use, in GB. `brigade-store du`, `brigade-status` and the busser measure against it and warn at 90%. `null` sets no budget. |
+
+A station can set its own budget as `storage.budgetGb` in its profile, and that wins over
+`store.budgetGb` while the station is active. You can also set the folder and the budget in
+the plugin's `/config` menu (**Store folder** and **Store disk budget**); like the station row,
+they sit after your global file and before the repo's files.
+
+`doctor` fails an unknown `store` key, a root that is the repo itself or sits inside `.git`,
+and a budget that is not `null` or a number above 0. `brigade-store put` also refuses a root
+that holds files git tracks.
 
 ## Writing rules
 

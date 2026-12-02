@@ -270,6 +270,27 @@
       ],
       "type": "object"
     },
+    "LeaseSettings": {
+      "additionalProperties": {},
+      "description": "Resource leases: the holds runs take on shared things like a GPU, a render slot or a budget.",
+      "properties": {
+        "staleAfterMinutes": {
+          "description": "brigade-status marks a resource hold stale once its run's heartbeat is older than this many minutes. Only a hint: a lease never expires on its own.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "waitMinutes": {
+          "description": "Minutes an item waits for a resource that other dishes hold before execute reports it blocked. Waiting on an item of the same run never times out, since that item always ends.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "waitMinutes",
+        "staleAfterMinutes"
+      ],
+      "type": "object"
+    },
     "Policy": {
       "additionalProperties": {},
       "properties": {
@@ -880,6 +901,28 @@
       ],
       "type": "object"
     },
+    "StoreSettings": {
+      "additionalProperties": false,
+      "description": "The artifact store: where large outputs live outside git, and how much disk it may use.",
+      "properties": {
+        "budgetGb": {
+          "description": "The disk the store may use, in GB; null sets no budget. A station's storage.budgetGb wins over it.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "root": {
+          "description": "The store folder. A relative path is read from the main checkout and ~ is your home folder.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "budgetGb"
+      ],
+      "type": "object"
+    },
     "Tier": {
       "description": "How much process a dish gets.",
       "enum": [
@@ -1154,6 +1197,10 @@
       },
       "type": "object"
     },
+    "leases": {
+      "$ref": "#/definitions/LeaseSettings",
+      "description": "Resource leases: how long an item waits for a resource other dishes hold, and when status calls a hold stale."
+    },
     "mainBranch": {
       "type": "string"
     },
@@ -1401,6 +1448,10 @@
       },
       "type": "object"
     },
+    "store": {
+      "$ref": "#/definitions/StoreSettings",
+      "description": "The artifact store for outputs that stay out of git."
+    },
     "tier": {
       "$ref": "#/definitions/Tier"
     },
@@ -1459,12 +1510,14 @@
     "kb",
     "worktreeRoot",
     "remotePr",
+    "store",
     "contextSources",
     "review",
     "prTemplate",
     "prompts",
     "writing",
-    "busser"
+    "busser",
+    "leases"
   ],
   "type": "object"
 }

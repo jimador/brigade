@@ -6,17 +6,26 @@
 // because changing another contract's paths is how a merged contract changes. Pure data in,
 // verdict out: no model, no judgment.
 //
+// With --report it checks a cook report instead: every artifact the report says it stored must
+// be named inside the item's `outputs` list in the plan, which uses the same dialect as `files`
+// (an entry ending in `/` covers everything under that folder, any other entry exactly that
+// path). The plan defaults to the PLAN.md of the dish the report sits in, one folder above the
+// report's reports/ folder.
+//
 // Usage:
 //   brigade-scope [--json] [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>
+//   brigade-scope [--json] --report <path> --item <slug> [<PLAN.md>]
 //
 // Exit codes: 0 scope holds, 1 violations found, 2 usage or I/O error.
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parsePlan } from './lib/plan.mjs'
+import { parseReportArtifacts } from './lib/store.mjs'
 
 function usage() {
   console.error('usage: brigade-scope [--json] [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>')
+  console.error('       brigade-scope [--json] --report <path> --item <slug> [<PLAN.md>]')
   return 2
 }
 
@@ -57,11 +66,113 @@ function isTree(head, p) {
   }
 }
 
+// A YAML scalar without its quotes, the way plan.mjs hands back list entries.
+function unquote(s) {
+  const t = s.trim()
+  if (t.length >= 2 && t[0] === "'" && t[t.length - 1] === "'") return t.slice(1, -1).replace(/''/g, "'")
+  if (t.length >= 2 && t[0] === '"' && t[t.length - 1] === '"') return t.slice(1, -1).replace(/\\(.)/g, '$1')
+  return t
+}
+
+// The item's declared outputs. When the plan reader gives a parsed list we use it; otherwise we
+// read the item's raw text for the key, which is a flow list such as "[out/a.mp4, out/frames/]"
+// or a single path. A missing or empty key means the item declared no outputs.
+function itemOutputs(item) {
+  if (Array.isArray(item.outputs)) return item.outputs.filter((o) => typeof o === 'string' && o.trim() !== '')
+  const raw = item.raw && typeof item.raw.outputs === 'string' ? item.raw.outputs.trim() : ''
+  if (raw === '') return []
+  const body = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw
+  return body.split(',').map(unquote).filter((o) => o !== '')
+}
+
+// The lines between a report's opening and closing `---`, or null when it has none. A byte
+// order mark at the start is dropped first.
+function frontmatterLines(text) {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  const lines = clean.replace(/\r\n?/g, '\n').split('\n')
+  if (lines[0] !== '---') return null
+  const end = lines.indexOf('---', 1)
+  return end < 0 ? null : lines.slice(1, end)
+}
+
+// The report's own `item:` value, without quotes or a trailing comment, or '' when absent.
+function reportItem(lines) {
+  const line = lines.find((l) => /^item:/.test(l))
+  return line ? unquote(line.slice('item:'.length).replace(/\s+#.*$/, '')) : ''
+}
+
+// Checks a cook report's stored artifacts against its item's outputs. Bad input (a missing
+// report or plan, no frontmatter, an unreadable artifacts list, the wrong item) exits 2 so a
+// caller never reads a broken check as a clean one.
+function checkArtifacts({ json, reportArg, slug, planArg }) {
+  let reportText
+  try {
+    reportText = fs.readFileSync(path.resolve(reportArg), 'utf8')
+  } catch (err) {
+    console.error(`could not read report ${reportArg}: ${err.message}`)
+    return 2
+  }
+  const fm = frontmatterLines(reportText)
+  if (fm === null) {
+    console.error(`report ${reportArg} has no frontmatter`)
+    return 2
+  }
+  const named = reportItem(fm)
+  if (named !== slug) {
+    console.error(`report ${reportArg} is for item ${named || '(none)'}, not ${slug}`)
+    return 2
+  }
+  const parsed = parseReportArtifacts(fm)
+  if (parsed.errors.length > 0) {
+    for (const e of parsed.errors) console.error(`report ${reportArg}: ${e}`)
+    return 2
+  }
+
+  // A report lives at <dish>/reports/<name>.md, so its plan is <dish>/PLAN.md.
+  const plan = planArg ?? path.join(path.dirname(path.dirname(reportArg)), 'PLAN.md')
+  let planText
+  try {
+    planText = fs.readFileSync(path.resolve(plan), 'utf8')
+  } catch (err) {
+    console.error(`could not read plan ${plan}: ${err.message}`)
+    return 2
+  }
+  const item = parsePlan(planText).items.find((it) => it.slug === slug)
+  if (!item) {
+    console.error(`no item named ${slug} in ${plan}`)
+    return 2
+  }
+
+  // An artifact with no name cannot be shown to sit inside the outputs, so it is flagged too.
+  const outputs = itemOutputs(item).map(normalize)
+  const artifacts = parsed.entries
+  const outsideOutputs = []
+  for (const a of artifacts) {
+    const name = typeof a.name === 'string' ? normalize(a.name) : ''
+    if (name === '' || !outputs.some((entry) => covers(entry, name))) {
+      outsideOutputs.push({ id: a.id ?? '', name })
+    }
+  }
+  const ok = outsideOutputs.length === 0
+
+  if (json) {
+    console.log(JSON.stringify({ item: slug, report: reportArg, plan, outputs, artifacts, outsideOutputs, ok }))
+  } else if (ok) {
+    console.log(`artifacts OK: ${artifacts.length} stored artifacts within ${slug}`)
+  } else {
+    for (const a of outsideOutputs) console.log(`artifact outside outputs: ${a.name || '(no name)'} (${a.id})`)
+  }
+  return ok ? 0 : 1
+}
+
 function main() {
   const argv = process.argv.slice(2)
   let json = false
   let base = null
   let head = 'HEAD'
+  let refSeen = false
+  let reportArg = null
+  let itemArg = null
   const positional = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -71,9 +182,21 @@ function main() {
       if (value === undefined || value.startsWith('--')) return usage()
       if (arg === '--base') base = value
       else head = value
+      refSeen = true
+      i++
+    } else if (arg === '--report' || arg === '--item') {
+      const value = argv[i + 1]
+      if (value === undefined || value.startsWith('--')) return usage()
+      if (arg === '--report') reportArg = value
+      else itemArg = value
       i++
     } else if (arg.startsWith('--')) return usage()
     else positional.push(arg)
+  }
+  if (reportArg !== null || itemArg !== null) {
+    // The artifact check reads no git history, so refs make no sense with it.
+    if (reportArg === null || itemArg === null || refSeen || positional.length > 1) return usage()
+    return checkArtifacts({ json, reportArg, slug: itemArg, planArg: positional[0] })
   }
   if (positional.length !== 2) return usage()
   const [planArg, slug] = positional
