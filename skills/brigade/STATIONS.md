@@ -310,6 +310,6 @@ only what the dry run proves safe, and refuses dirty or unmerged work and lists 
 
 ## Not acted on yet
 
-`doctor` checks these fields, but nothing acts on them yet: `resources`, `storage`,
+`doctor` checks these fields, but nothing acts on them yet: `storage`,
 `knowledge`, `corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.
