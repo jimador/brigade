@@ -109,7 +109,10 @@ committed. A full sweep is operator-invoked, not part of the per-commit gate. Th
 plugin-level suite is `claude plugin eval . --trust-plugin --scaffold --runs 1
 --allow-tools Write Edit --model sonnet --judge-model haiku --no-publish --max-cost-usd
 25` — it loads the plugin the way a user's session does and reports a with/without delta
-per case; `--max-cost-usd 0` is a free load check (exit 2 = every case loaded). Results
+per case; `--max-cost-usd 0` is a free load check (exit 2 = every case loaded). The
+manifest's `experimental.evals` names the `evals/` folder, so `claude plugin eval .` finds the
+suite with no `--eval-dir`. Agent cases ported from `agents/evals.json` carry an `agent-`
+prefix (`evals/agent-busser-*` dispatch the busser agent and grade its reply). Results
 land in `evals/results/` and are never committed. The writing-rules experiment kit in
 `evals/experiments/writing-rules/` (E-004) and the mutant-kill kit in
 `evals/experiments/contract-tests/` (E-005) are operator-run too: nothing in the gate runs
