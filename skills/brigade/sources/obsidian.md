@@ -71,7 +71,8 @@ Edit `status` frontmatter. Confirm by re-read. Unknown status → fail with path
 
 ## Op 4 — Post a comment
 
-Append `- <ISO timestamp> [<author>] <text>` under `## Activity`.
+Append `- <ISO timestamp> [<author>] <text>` under `## Activity`. Take the timestamp from
+`date -u +%Y-%m-%dT%H:%M:%SZ`, run just before you append, never from memory.
 
 ## UI samples (Designer)
 
@@ -83,7 +84,8 @@ writing the section (the operator may be editing in Obsidian).
 
 ## Optional — Create a ticket
 
-Write a new file; refuse overwrite. Prefer Templater from Obsidian for humans.
+Write a new file; refuse overwrite. Prefer Templater from Obsidian for humans. `created:` is
+the date part of `date -u +%Y-%m-%dT%H:%M:%SZ`.
 A handoff follow-up sets `status: backlog`, the current ticket's `project`, and
 `related: [<current ticket id>]`.
 

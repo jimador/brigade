@@ -124,6 +124,8 @@ Asking and stopping:
   one question per turn; assumptions only at very high confidence.
 - Ticket comments are for humans on the board: plain language, no local paths, no brigade jargon,
   no secrets.
+- Take every timestamp you write (a comment line, a `created:` date, a ledger row) from
+  `date -u +%Y-%m-%dT%H:%M:%SZ`, run just before you write it, never from memory: you have no clock.
 - Never skip a due Analyst pass silently; defer only with an explicit note to the operator.
 
 ## Zero-token helpers

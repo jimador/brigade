@@ -125,7 +125,8 @@ jq -n --arg pid "$PAGE_ID" --arg text "$COMMENT_TEXT" \
 ```
 
 Comments are read by humans on the board: plain language, what/why/how-verified, no local
-paths, no brigade jargon, no secrets. Build the JSON with `jq -n --arg` as shown so
+paths, no brigade jargon, no secrets. The service stamps each comment; a time written in the
+text itself comes from `date -u +%Y-%m-%dT%H:%M:%SZ`, never from memory. Build the JSON with `jq -n --arg` as shown so
 quotes/newlines in the text can't break the payload.
 
 ## Optional — Create a ticket (idea intake)
