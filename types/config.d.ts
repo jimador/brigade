@@ -82,7 +82,8 @@ export interface Kind {
 export interface StationSetting {
   /** A dotted name. One setting's name is never a prefix of another's. */
   name: string
-  type?: 'enum' | 'string'
+  /** A number setting's default and chosen value must be numbers. */
+  type?: 'enum' | 'string' | 'number'
   values?: string[]
   default: unknown
   description: string

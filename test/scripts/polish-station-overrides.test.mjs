@@ -96,3 +96,25 @@ test('get kinds --json names the override that changed a kind', () => {
   assert.deepEqual(off.value[0].gate, ['./scripts/check-show'])
   assert.notEqual(off.from, 'override:preview.target=controller')
 })
+
+test('a number setting needs a number as its default and as its chosen value', () => {
+  const withNumber = (dflt) => {
+    const p = tinsel(STRICT)
+    p.settings.push({ name: 'preview.brightness', type: 'number', default: dflt, description: 'How bright the show plays.' })
+    return p
+  }
+  const write = (box, value) => fs.writeFileSync(path.join(box.repo, '.brigade', 'config.local.json'),
+    JSON.stringify({ stationSettings: { tinsel: { preview: { brightness: value } } } }))
+  assert.equal(config(sandbox(withNumber(0.5)), ['doctor']).status, 0)
+  const good = sandbox(withNumber(0.5))
+  write(good, 0.8)
+  assert.equal(config(good, ['doctor']).status, 0)
+  const bad = config(sandbox(withNumber('bright')), ['doctor'])
+  assert.equal(bad.status, 1, bad.out)
+  assert.ok(bad.out.includes('settings[preview.brightness].default "bright" must be a number'), bad.out)
+  const picked = sandbox(withNumber(0.5))
+  write(picked, 'full')
+  const r = config(picked, ['doctor'])
+  assert.equal(r.status, 1, r.out)
+  assert.ok(r.out.includes('stationSettings.tinsel.preview.brightness is "full", not a number'), r.out)
+})

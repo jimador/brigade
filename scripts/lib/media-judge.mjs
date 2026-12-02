@@ -3,15 +3,23 @@
 // is whatever command the media station's judge.localCommand setting (or the
 // BRIGADE_JUDGE_LOCAL_CMD environment variable) names.
 //
-// The runner only ever sees the two sides as "A" and "B". It gets the two images and a prompt
-// file through environment variables, and must answer with one JSON object. An answer that
-// cannot be read is an error with no verdict, never a guessed outcome.
+// It judges in one of two modes (judge.mode, or --mode). In pairwise mode the runner sees both
+// images at once, labelled only "A" and "B", and picks a side. In separate mode, the default,
+// the runner is called once per image and only ever sees that one image: it scores it from 1 to
+// 5 on each bar dimension, and this file compares the two sets of scores. A small local model
+// tends to favour whichever image it is shown first, and separate mode cannot be tipped by that,
+// because neither call knows there is another image.
+//
+// Either way the runner gets its image or images and a prompt file through environment
+// variables, and must answer with one JSON object. An answer that cannot be read is an error
+// with no verdict, never a guessed outcome.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { EXIT, UsageError, parseFlags, which, mediaSetting, printLine } from './media-metrics.mjs'
+import { EXIT, UsageError, parseFlags, which, mediaSetting, mediaSettingValue, printLine } from './media-metrics.mjs'
+import { parseYaml } from './quality.mjs'
 import { expandPluginRoot } from './plugin-root.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -19,6 +27,9 @@ const CONFIG_SCRIPT = path.resolve(HERE, '..', 'brigade-config')
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp'])
 const RUNNER_TIMEOUT_MS = 10 * 60 * 1000
 const OUTCOMES = { A: 'WIN', B: 'LOSE', TIE: 'TIE' }
+const MODES = ['separate', 'pairwise']
+const DEFAULT_MODE = 'separate'
+const DEFAULT_TIE_MARGIN = 0.5
 
 // A problem with the inputs or the runner's answer. It ends the run with exit 2 and no verdict.
 class JudgeError extends Error {}
@@ -29,8 +40,10 @@ export async function run(command, argv) {
   for (const name of ['bar', 'a', 'b', 'lens', 'out']) {
     if (!flags[name]) throw new UsageError('judge needs --' + name)
   }
+  const mode = judgeMode(flags)
+  const tieMargin = mode === 'separate' ? judgeTieMargin(flags) : null
   try {
-    return judge(flags)
+    return mode === 'separate' ? judgeSeparately(flags, tieMargin) : judge(flags)
   } catch (err) {
     if (err instanceof JudgeError) {
       process.stderr.write('judge: ' + err.message + '\n')
@@ -55,7 +68,7 @@ function judge(flags) {
 
   const lens = lensText(flags.lens)
   const prompt = buildPrompt(dimensions, lens, [flags.a, flags.b, imageA, imageB])
-  const answer = askRunner(runner.command, prompt, imageA, imageB)
+  const answer = askRunner(runner.command, prompt, { JUDGE_IMAGE_A: imageA, JUDGE_IMAGE_B: imageB })
   const result = readAnswer(answer, dimensions)
 
   const outcome = OUTCOMES[result.outcome]
@@ -70,6 +83,80 @@ function judge(flags) {
   fs.writeFileSync(flags.out, text)
   printLine({ judge: 'local', model, outcome, out: flags.out })
   return EXIT.ok
+}
+
+// Separate mode: one runner call per side, each with only that side's image and a prompt that
+// is the same, byte for byte, for both calls. The verdict compares the two sets of scores.
+function judgeSeparately(flags, tieMargin) {
+  const dimensions = readBar(flags.bar)
+  const written = barWording(flags.bar)
+  const imageA = packImage(flags.a, 'A')
+  const imageB = packImage(flags.b, 'B')
+
+  const runner = runnerCommand()
+  if (runner.unavailable) {
+    const line = 'judge unavailable: ' + runner.unavailable + '\n'
+    process.stderr.write(line)
+    process.stdout.write(line)
+    return EXIT.unavailable
+  }
+
+  const lens = lensText(flags.lens)
+  const prompt = buildSinglePrompt(dimensions, written, lens, [flags.a, flags.b, imageA, imageB])
+  const score = (image, side) => {
+    try {
+      return readSingleAnswer(askRunner(runner.command, prompt, { JUDGE_MODE: 'single', JUDGE_IMAGE: image }, ['JUDGE_IMAGE_A', 'JUDGE_IMAGE_B']), dimensions)
+    } catch (err) {
+      if (err instanceof JudgeError) throw new JudgeError('scoring pack ' + side + ': ' + err.message)
+      throw err
+    }
+  }
+  const result = combineScores(dimensions, score(imageA, 'A'), score(imageB, 'B'), tieMargin)
+
+  const outcome = OUTCOMES[result.outcome]
+  const losing = result.scores.filter((s) => s.a < s.b)
+  const model = 'local:' + path.basename(runner.program)
+  const separate = { tieMargin, meanDifference: result.meanDifference }
+  const text = verdictText({ flags, dimensions, result, outcome, losing, model, program: runner.program, separate })
+  fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true })
+  fs.writeFileSync(flags.out, text)
+  printLine({ judge: 'local', model, mode: 'separate', outcome, out: flags.out })
+  return EXIT.ok
+}
+
+// The mode from --mode, else the judge.mode setting, else separate.
+function judgeMode(flags) {
+  const picked = flags.mode !== undefined ? flags.mode : mediaSettingValue('judge.mode')
+  if (picked === undefined || picked === null || picked === '') return DEFAULT_MODE
+  if (!MODES.includes(picked)) throw new UsageError('judge mode must be separate or pairwise, got ' + JSON.stringify(picked))
+  return picked
+}
+
+// The tie margin from --tie-margin, else the judge.tieMargin setting, else 0.5.
+function judgeTieMargin(flags) {
+  const picked = flags['tie-margin'] !== undefined ? flags['tie-margin'] : mediaSettingValue('judge.tieMargin')
+  if (picked === undefined || picked === null || picked === '') return DEFAULT_TIE_MARGIN
+  const margin = typeof picked === 'string' && picked.trim() !== '' ? Number(picked) : picked
+  if (typeof margin !== 'number' || !Number.isFinite(margin) || margin < 0) {
+    throw new UsageError('judge tie margin must be a number of at least 0, got ' + JSON.stringify(picked))
+  }
+  return margin
+}
+
+// Puts two separate answers side by side. Per dimension, a is A's score and b is B's. A wins
+// when the mean of a - b is at least the tie margin, B wins when it is at most minus the
+// margin, and anything between is a tie. A zero difference is always a tie, so swapping the
+// packs always gives the mirrored outcome. Blockers keep the side they were seen on.
+export function combineScores(dimensions, a, b, tieMargin) {
+  const scores = dimensions.map((d) => ({ dimension: d.id, a: a.scores.get(d.id), b: b.scores.get(d.id) }))
+  // The sum of whole-number differences is exact, so A and B are treated exactly alike.
+  const sum = scores.reduce((t, s) => t + (s.a - s.b), 0)
+  const needed = tieMargin * scores.length
+  let outcome = 'TIE'
+  if (sum > 0 && sum >= needed) outcome = 'A'
+  else if (sum < 0 && -sum >= needed) outcome = 'B'
+  const blockers = [...a.blockers.map((t) => 'A: ' + t), ...b.blockers.map((t) => 'B: ' + t)]
+  return { outcome, scores, blockers, meanDifference: sum / scores.length }
 }
 
 // --- the quality bar ---------------------------------------------------------------------
@@ -145,6 +232,32 @@ export function barDimensions(text) {
     }
     return pick(fields)
   }).filter(Boolean)
+}
+
+// The words a single-image judge scores against: each dimension's anchors, by score, and the
+// bar's blockers. Read with the same YAML reader brigade-validate uses for bars.
+export function barWording(file) {
+  let fm
+  try {
+    const text = fs.readFileSync(file, 'utf8')
+    const lines = text.split(/\r?\n/)
+    const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---')
+    fm = parseYaml(lines.slice(1, end).join('\n')) || {}
+  } catch (err) {
+    throw new JudgeError('cannot read the anchors and blockers in the bar ' + file + ': ' + err.message)
+  }
+  const anchors = new Map()
+  for (const d of Array.isArray(fm.dimensions) ? fm.dimensions : []) {
+    if (!d || typeof d !== 'object' || typeof d.id !== 'string') continue
+    const written = d.anchors && typeof d.anchors === 'object' && !Array.isArray(d.anchors) ? d.anchors : {}
+    const list = Object.keys(written)
+      .filter((k) => /^[1-5]$/.test(k) && typeof written[k] === 'string' && written[k].trim())
+      .sort()
+      .map((k) => [Number(k), written[k].trim()])
+    anchors.set(d.id, list)
+  }
+  const blockers = (Array.isArray(fm.blockers) ? fm.blockers : []).filter((b) => typeof b === 'string' && b.trim()).map((b) => b.trim())
+  return { anchors, blockers }
 }
 
 function flowEntry(raw) {
@@ -334,7 +447,48 @@ export function buildPrompt(dimensions, lens, paths) {
   return text
 }
 
-function askRunner(command, prompt, imageA, imageB) {
+// The prompt for one image in separate mode. Both calls get exactly this text. It speaks of one
+// picture only: no other image, no sides and no roles, so the runner has nothing to lean on but
+// the picture and the bar. Pack and image paths are withheld as in the pairwise prompt.
+export function buildSinglePrompt(dimensions, written, lens, paths) {
+  const lines = [
+    'You are scoring one picture against a quality bar.',
+    'The picture is the file named by JUDGE_IMAGE.',
+    '',
+    'Lens: ' + lens.id + (lens.text ? ' (' + lens.text + ')' : ''),
+    'Judge the picture through this lens.',
+    '',
+    'Dimensions. Score the picture from 1 (worst) to 5 (best) on every one of these, as whole numbers.',
+    'Each score means what the anchor written for it says; pick the anchor that best describes what you see.',
+  ]
+  for (const d of dimensions) {
+    lines.push('- ' + d.id + ': ' + d.title)
+    for (const [n, text] of written.anchors.get(d.id) || []) lines.push('  ' + n + ': ' + text)
+  }
+  lines.push(
+    '',
+    'Blockers: list anything in the picture that should stop it from shipping whatever its scores,',
+    'each as a short sentence saying what you saw. Watch for these in particular:',
+    ...(written.blockers.length ? written.blockers.map((b) => '- ' + b) : ['- (the bar names none)']),
+    'Use an empty list when there are none.',
+    '',
+    'Answer with exactly one JSON object and nothing else, in this shape:',
+    JSON.stringify({
+      scores: dimensions.map((d) => ({ dimension: d.id, score: '<1-5>' })),
+      blockers: ['<what you saw>'],
+    }),
+    '',
+  )
+  let text = lines.join('\n').replace(/champion|challenger/gi, 'output')
+  for (const p of paths) {
+    if (p && p.length > 3) text = text.split(p).join('[path withheld]')
+  }
+  return text
+}
+
+// Runs the runner once. images holds the image variables to set; unset names variables that
+// must not reach the runner at all.
+function askRunner(command, prompt, images, unset = []) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brigade-judge-'))
   try {
     const promptFile = path.join(tmp, 'prompt.md')
@@ -344,7 +498,7 @@ function askRunner(command, prompt, imageA, imageB) {
       timeout: RUNNER_TIMEOUT_MS,
       maxBuffer: 16 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, JUDGE_IMAGE_A: imageA, JUDGE_IMAGE_B: imageB, JUDGE_PROMPT_FILE: promptFile },
+      env: runnerEnv(images, unset, promptFile),
     })
     if (r.error) throw new JudgeError('runner failed to run: ' + r.error.message)
     if (r.signal) throw new JudgeError('runner was stopped by ' + r.signal)
@@ -356,6 +510,49 @@ function askRunner(command, prompt, imageA, imageB) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+}
+
+function runnerEnv(images, unset, promptFile) {
+  const env = { ...process.env, ...images, JUDGE_PROMPT_FILE: promptFile }
+  for (const name of unset) delete env[name]
+  return env
+}
+
+// Checks a separate-mode answer, {"scores":[{"dimension","score"}],"blockers":[...]}, against
+// the bar. Like the pairwise reader it refuses every problem and fills nothing in. Returns the
+// scores by dimension id and the blockers as plain text.
+export function readSingleAnswer(stdout, dimensions) {
+  const text = stdout.trim()
+  let answer
+  try {
+    answer = JSON.parse(text)
+  } catch {
+    throw new JudgeError('runner answer is not one JSON object: ' + JSON.stringify(text.slice(0, 120)))
+  }
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw new JudgeError('runner answer is not a JSON object')
+  for (const key of Object.keys(answer)) {
+    if (!['scores', 'blockers'].includes(key)) throw new JudgeError('runner answer has an unexpected key: ' + key)
+  }
+  if (!Array.isArray(answer.scores)) throw new JudgeError('runner answer has no scores list')
+  const ids = new Set(dimensions.map((d) => d.id))
+  const scores = new Map()
+  for (const s of answer.scores) {
+    if (!s || typeof s !== 'object') throw new JudgeError('runner score is not an object')
+    if (!ids.has(s.dimension)) throw new JudgeError('runner scored an unknown dimension: ' + JSON.stringify(s.dimension))
+    if (scores.has(s.dimension)) throw new JudgeError('runner scored ' + s.dimension + ' twice')
+    if (!Number.isInteger(s.score) || s.score < 1 || s.score > 5) {
+      throw new JudgeError('runner score for ' + s.dimension + ' must be a whole number from 1 to 5, got ' + JSON.stringify(s.score))
+    }
+    scores.set(s.dimension, s.score)
+  }
+  const missing = dimensions.filter((d) => !scores.has(d.id)).map((d) => d.id)
+  if (missing.length) throw new JudgeError('runner left out dimension ' + missing.join(', '))
+  if (!Array.isArray(answer.blockers)) throw new JudgeError('runner answer has no blockers list')
+  const blockers = answer.blockers.map((b) => {
+    if (typeof b === 'string' && b.trim()) return b.trim()
+    throw new JudgeError('runner blocker must be some text: ' + JSON.stringify(b))
+  })
+  return { scores, blockers }
 }
 
 // Checks the runner's answer against the shape the prompt asked for. Every problem is an
@@ -418,7 +615,8 @@ function yamlValue(s) {
   return plain ? s : JSON.stringify(s)
 }
 
-function verdictText({ flags, dimensions, result, outcome, losing, model, program }) {
+// separate is set only in separate mode, with the tie margin and the mean score difference.
+function verdictText({ flags, dimensions, result, outcome, losing, model, program, separate = null }) {
   const verdict = outcome === 'LOSE' ? 'FAIL' : 'PASS'
   const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
   const title = new Map(dimensions.map((d) => [d.id, d.title]))
@@ -456,6 +654,7 @@ function verdictText({ flags, dimensions, result, outcome, losing, model, progra
     '  a: ' + yamlValue(flags.a),
     '  b: ' + yamlValue(flags.b),
     '  lens: ' + yamlValue(flags.lens),
+    ...(separate ? ['  mode: separate'] : []),
     '  scores:',
     ...result.scores.map((s) => '    - { dimension: ' + yamlValue(s.dimension) + ', a: ' + s.a + ', b: ' + s.b + ' }'),
   )
@@ -484,7 +683,17 @@ function verdictText({ flags, dimensions, result, outcome, losing, model, progra
     '## Evidence check',
     '',
     'No gate was re-run: this is a picture judgment by a local runner (' + program + '), which is why reran_gate is false.',
-    'The scores below are the runner\'s JSON answer, checked against the bar\'s dimensions:',
+  )
+  if (separate) {
+    const mean = separate.meanDifference
+    body.push(
+      'Mode separate: the runner scored A and B in two calls, each shown only its own image and the same prompt.',
+      'The outcome comes from the mean score difference, A minus B, against a tie margin of ' + separate.tieMargin +
+        ': here ' + (mean > 0 ? '+' : '') + Number(mean.toFixed(2)) + '.',
+      'The scores below are the runner\'s two JSON answers, checked against the bar\'s dimensions:',
+    )
+  } else body.push('The scores below are the runner\'s JSON answer, checked against the bar\'s dimensions:')
+  body.push(
     '',
     ...result.scores.map((s) => '- ' + s.dimension + ': A ' + s.a + ', B ' + s.b),
     '',

@@ -232,9 +232,27 @@ percent allowed.
 `brigade-media-check judge --bar <bar> --a <pack> --b <pack> --lens <id> --out <verdict.md>`
 compares two packs through one lens with a vision runner on your machine and writes a
 comparative verdict. Brigade ships no model: set `stationSettings.media.judge.localCommand` to
-a runner that reads `JUDGE_IMAGE_A`, `JUDGE_IMAGE_B` and `JUDGE_PROMPT_FILE` and prints
-`{ "outcome": "A" | "B" | "TIE", "scores": [...], "blockers": [] }`. With no runner it exits 3,
-"judge unavailable", and champion review is skipped.
+your runner. With no runner it exits 3, "judge unavailable", and champion review is skipped.
+
+By default the judge scores each pack on its own (`judge.mode: separate`). It calls the runner
+once per pack with `JUDGE_MODE=single`, the pack's image in `JUDGE_IMAGE` and a prompt in
+`JUDGE_PROMPT_FILE` that describes one picture and the bar's anchors and blockers, and never
+mentions another image. The runner prints
+`{ "scores": [{ "dimension": "<id>", "score": 1-5 }], "blockers": ["<what it saw>"] }`. The judge
+then compares the scores: A wins when its mean score beats B's by at least `judge.tieMargin`
+(0.5 unless you set it), B wins the other way, and anything closer is a tie. Because neither
+call knows which side it is scoring, swapping the packs always mirrors the result.
+
+```json
+{ "stationSettings": { "media": { "judge": { "localCommand": "/path/to/runner", "mode": "separate", "tieMargin": 0.5 } } } }
+```
+
+`judge.mode: pairwise` shows the runner both images at once, in `JUDGE_IMAGE_A` and
+`JUDGE_IMAGE_B`, and reads `{ "outcome": "A" | "B" | "TIE", "scores": [...], "blockers": [] }`.
+Small local models favour whichever image comes first (one picked A in every comparison it was
+given), so keep pairwise for runners that pass `brigade-judge-score` with swapped pairs. Your
+runner must handle `JUDGE_MODE=single` either way; `--mode` and `--tie-margin` override the
+settings for one run.
 
 ## Onboarding and cleanup
 
