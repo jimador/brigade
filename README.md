@@ -45,7 +45,7 @@ model a dish buys with [service tiers](docs/tiers.md): say `brigade heavy` or
 
 ## Roadmaps
 
-New in 0.53.0: `/brigade:roadmap` plans work too big for one ticket. It grills the intent,
+`/brigade:roadmap` plans work too big for one ticket. It grills the intent,
 inventories the affected systems with read-only scouts, proposes epics, and drills them down
 in rounds you confirm until each leaf is a ready ticket on your board. Nothing cooks during
 a roadmap session; a dish starts when you pick a published leaf.
@@ -58,6 +58,24 @@ the dependency graph, a board per epic, and coverage of the systems and requirem
 Read the [roadmap guide](docs/roadmap.md) or walk through the
 [roadmap demo](docs/roadmap-demo.md).
 
+## Stations
+
+A station sets the same fleet up for another kind of work. Code is the default, so a repo
+that never picks a station works as described above. Brigade ships four language stations,
+`java`, `python`, `typescript`, and `kotlin`, that add each toolchain's gate commands to
+code. Two text stations plan a smart home (`home`) and a holiday light show (`lights`). The
+`media` station is for short video, and its checks run on your machine with ffmpeg and local
+tools. Onboarding asks which station a repo works as. Read [Stations](docs/stations.md) for
+what changes and what stays the same.
+
+## The busser
+
+The busser clears the leftovers of finished dishes: merged item worktrees and branches,
+scratch folders, and a stale lease. It always starts with a dry run and shows you every row
+it would remove, keep, or refuse. It removes nothing until you say yes, and the durable
+record (plan, reports, briefs, and state) always stays. Run it with `/brigade:busser`. See
+[Commands](docs/commands.md#brigadebusser).
+
 ## Install
 
 ```bash
@@ -65,15 +83,17 @@ claude plugin marketplace add jimador/brigade
 claude plugin install brigade@brigade
 ```
 
-Then, in a repo, run `/brigade:onboard` (or say `set up brigade`), and once that is done,
-say `work my board`. Requirements, updating, and upgrading open work across versions are on
-the [installation page](docs/installation.md).
+If this is your first time, follow the [Quickstart](docs/quickstart.md) to make a one-ticket
+local board in your repo. Then, in that repo, run `/brigade:onboard` (or say
+`set up brigade`), and once that is done, say `work my board`. Requirements, updating, and
+upgrading open work across versions are on the [installation page](docs/installation.md).
 
 ## Documentation
 
-- [Quickstart](docs/quickstart.md): from nothing to a landed change in ten minutes.
+- [Quickstart](docs/quickstart.md): from nothing to a landed change in about ten minutes.
 - [Concepts](docs/concepts.md): the nouns, one or two sentences each.
 - [Run a dish](docs/usage.md): start, approve, resume and hand off a dish. Every command is in [Commands](docs/commands.md) and every helper in [Scripts](docs/scripts.md).
+- [Stations](docs/stations.md): set the same fleet up for work other than code.
 - [Configuration](docs/configuration.md) and [overrides](docs/overrides.md): settings
   layers and prompt overrides.
 - [Architecture](docs/architecture.md): the pipeline, the roles, and why it is built
