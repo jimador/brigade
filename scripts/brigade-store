@@ -1,0 +1,581 @@
+#!/usr/bin/env node
+// brigade-store: keeps large outputs outside source control. A file goes in by its sha256,
+// with an append-only manifest row that says which retention class it belongs to, which dish
+// and item stored it and what the item called it. Labels are free text kept in a file beside
+// the manifest; the store gives none of them a meaning.
+//
+// The store is plain files under store.root (default .brigade/store in the main checkout, read
+// through brigade-config, so a worktree uses the same store as the repo it belongs to). No
+// daemon and no database: a mkdir lock keeps concurrent writers from interleaving rows.
+//
+// Usage:
+//   brigade-store classes [--json]
+//   brigade-store put <file> --class <c> --dish <d> --by <item> [--name <n>] [--label <l>]... [--json]
+//   brigade-store get <id> [--out <file> | --path]
+//   brigade-store label <id> <label>
+//   brigade-store labels <id>
+//   brigade-store list [--class <c>] [--dish <d>] [--json]
+//   brigade-store du [--json] [--if-any]
+//   brigade-store prune (--dish <d> | --all) --class <c> --before <YYYY-MM-DD> [--since <time>] [--id <id>]...
+//                       [--apply] [--json]
+//         --since keeps rows stored before that time; --id narrows it to rows a dry run listed.
+//   brigade-store root
+//   brigade-store recover-lock [--force]
+//
+// Every command also takes --station <id>, passed on to brigade-config.
+//
+// Exit codes: 0 ok, 1 refused or failed a check (a tracked root, a hash mismatch, a protected
+// class, an unknown id), 2 usage or I/O error, 5 the store stayed locked.
+import { execFileSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  CLASSES, PROTECTED_CLASSES, PRUNABLE_CLASSES, MANIFEST, LABELS, TMP, SLUG, ROW_ID,
+  normalClass, isClass, isProtectedClass, objectPath, rowId, readManifest, labelsFor,
+  rowObject, withLock, lockState, appendRows, StoreBusy,
+} from './lib/store.mjs'
+
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
+const DEFAULT_ROOT = '.brigade/store'
+
+class Exit extends Error {
+  constructor(code, message) {
+    super(message)
+    this.code = code
+  }
+}
+const usage = (m) => new Exit(2, m)
+const refuse = (m) => new Exit(1, m)
+
+// --- where things are ------------------------------------------------------------
+
+function git(cwd, args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+}
+
+// The main checkout, even from inside a linked worktree, because every worktree shares one
+// store. Outside git, the project folder or the current one.
+function mainRoot() {
+  const start = process.env.BRIGADE_PROJECT_DIR || process.cwd()
+  try {
+    return fs.realpathSync(path.dirname(git(start, ['rev-parse', '--path-format=absolute', '--git-common-dir'])))
+  } catch {
+    return path.resolve(start)
+  }
+}
+
+let stationFlag = null
+
+// The resolved config, from brigade-config. When it cannot answer, the built-in defaults.
+function config(root) {
+  const args = [path.join(SELF_DIR, 'brigade-config'), 'resolve', '--json']
+  if (stationFlag) args.push('--station', stationFlag)
+  try {
+    const out = execFileSync(process.execPath, args, {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, BRIGADE_PROJECT_DIR: root },
+    })
+    return JSON.parse(out).config || {}
+  } catch {
+    process.stderr.write('brigade-store: brigade-config could not resolve the config; using the default store root\n')
+    return {}
+  }
+}
+
+function expandHome(p) {
+  if (p === '~' || p.startsWith('~/')) return path.join(os.homedir(), p.slice(1))
+  return p
+}
+
+// The store's settings: its absolute root and the disk budget that applies. A station's
+// storage.budgetGb wins over store.budgetGb when it is set.
+function settings() {
+  const repo = mainRoot()
+  const cfg = config(repo)
+  const store = cfg.store && typeof cfg.store === 'object' ? cfg.store : {}
+  const raw = typeof store.root === 'string' && store.root.trim() !== '' ? store.root : DEFAULT_ROOT
+  const root = path.resolve(repo, expandHome(raw))
+  const storage = cfg.storage && typeof cfg.storage === 'object' ? cfg.storage : {}
+  let budgetGb = null
+  let budgetFrom = null
+  if (typeof storage.budgetGb === 'number' && storage.budgetGb > 0) {
+    budgetGb = storage.budgetGb
+    budgetFrom = 'storage.budgetGb'
+  } else if (typeof store.budgetGb === 'number' && store.budgetGb > 0) {
+    budgetGb = store.budgetGb
+    budgetFrom = 'store.budgetGb'
+  }
+  return { repo, root, budgetGb, budgetFrom }
+}
+
+function inside(child, parent) {
+  const rel = path.relative(parent, child)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+// A store inside git's own data, at the repo root, or over tracked files would put large
+// binaries where git would pick them up, so put refuses it. A root outside the repo is fine.
+function writableRootProblem(repo, root) {
+  if (root === repo) return 'the store root must not be the repo root'
+  const gitDir = path.join(repo, '.git')
+  if (root === gitDir || inside(root, gitDir)) return 'the store root must not be inside .git'
+  if (!inside(root, repo)) return null
+  let tracked = ''
+  try {
+    tracked = git(repo, ['ls-files', '-z', '--', path.relative(repo, root)])
+  } catch {
+    return null
+  }
+  return tracked.replace(/\0/g, '') !== '' ? 'the store root ' + root + ' holds files git tracks; pick an untracked folder for store.root' : null
+}
+
+// --- small helpers ---------------------------------------------------------------
+
+function now() {
+  return new Date().toISOString().replace(/\.\d+Z$/, 'Z')
+}
+
+function liveById(root, id) {
+  if (!ROW_ID.test(String(id))) throw usage('an id is 16 hex characters (got ' + JSON.stringify(id) + ')')
+  const row = readManifest(root).live.find((r) => r.id === id)
+  if (!row) throw refuse('no stored object with id ' + id)
+  return row
+}
+
+function checkLabel(label) {
+  if (typeof label !== 'string' || label.trim() === '' || /[\r\n]/.test(label) || label.length > 200) {
+    throw usage('a label is one line of 1 to 200 characters')
+  }
+  return label
+}
+
+// Hashes a file as it copies it into tmp/, so a large file is read once and never held in
+// memory. Returns the hash, the size and the temporary copy.
+async function streamIn(root, file) {
+  const tmpDir = path.join(root, TMP)
+  fs.mkdirSync(tmpDir, { recursive: true })
+  const tmp = path.join(tmpDir, crypto.randomUUID())
+  const hash = crypto.createHash('sha256')
+  let bytes = 0
+  await new Promise((resolve, reject) => {
+    const input = fs.createReadStream(file)
+    const output = fs.createWriteStream(tmp, { flags: 'wx' })
+    input.on('data', (chunk) => {
+      hash.update(chunk)
+      bytes += chunk.length
+    })
+    input.on('error', reject)
+    output.on('error', reject)
+    output.on('finish', resolve)
+    input.pipe(output)
+  })
+  return { sha256: hash.digest('hex'), bytes, tmp }
+}
+
+async function hashFile(file) {
+  const hash = crypto.createHash('sha256')
+  let bytes = 0
+  await new Promise((resolve, reject) => {
+    const input = fs.createReadStream(file)
+    input.on('data', (chunk) => {
+      hash.update(chunk)
+      bytes += chunk.length
+    })
+    input.on('error', reject)
+    input.on('end', resolve)
+  })
+  return { sha256: hash.digest('hex'), bytes }
+}
+
+function human(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = bytes
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return (i === 0 ? String(v) : v.toFixed(1)) + ' ' + units[i]
+}
+
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+
+// --- argument reading ----------------------------------------------------------------
+
+function parseArgs(argv, spec) {
+  const out = { _: [] }
+  for (const [k, v] of Object.entries(spec)) if (v === 'list') out[k] = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (!a.startsWith('--')) {
+      out._.push(a)
+      continue
+    }
+    const eq = a.indexOf('=')
+    const name = eq > 0 ? a.slice(2, eq) : a.slice(2)
+    const kind = spec[name]
+    if (!kind) throw usage('unknown option --' + name)
+    if (kind === 'flag') {
+      if (eq > 0) throw usage('--' + name + ' takes no value')
+      out[name] = true
+      continue
+    }
+    let value
+    if (eq > 0) value = a.slice(eq + 1)
+    else {
+      value = argv[++i]
+      if (value === undefined) throw usage('--' + name + ' needs a value')
+    }
+    if (kind === 'list') out[name].push(value)
+    else out[name] = value
+  }
+  return out
+}
+
+// --- commands ------------------------------------------------------------------
+
+function cmdClasses(args) {
+  const a = parseArgs(args, { json: 'flag' })
+  if (a._.length) throw usage('classes takes no arguments')
+  console.log(a.json ? JSON.stringify(CLASSES) : CLASSES.join('\n'))
+}
+
+async function cmdPut(args) {
+  const a = parseArgs(args, { class: 'value', dish: 'value', by: 'value', name: 'value', label: 'list', json: 'flag' })
+  if (a._.length !== 1) throw usage('put needs exactly one file')
+  const file = a._[0]
+  if (!a.class || !isClass(a.class)) throw usage('--class must be one of ' + CLASSES.join(', '))
+  if (!a.dish || !SLUG.test(a.dish)) throw usage('--dish must match ' + SLUG)
+  if (!a.by || !SLUG.test(a.by)) throw usage('--by must be the item slug and match ' + SLUG)
+  const name = a.name === undefined ? path.basename(file) : a.name
+  if (typeof name !== 'string' || name.trim() === '' || /[\r\n]/.test(name)) throw usage('--name must be one line')
+  a.label.forEach(checkLabel)
+  let st
+  try {
+    st = fs.statSync(file)
+  } catch (err) {
+    throw usage('cannot read ' + file + ': ' + err.code)
+  }
+  if (!st.isFile()) throw usage(file + ' is not a file')
+
+  const { repo, root } = settings()
+  const problem = writableRootProblem(repo, root)
+  if (problem) throw refuse(problem)
+
+  const { sha256, bytes, tmp } = await streamIn(root, file)
+  const rel = objectPath(sha256)
+  const target = path.join(root, rel)
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    let have = null
+    try {
+      have = fs.lstatSync(target)
+    } catch { /* not stored yet */ }
+    // Same hash and size means the same content is already there. Anything else at that name
+    // is damage, and the fresh copy replaces it in one rename.
+    if (have && have.isFile() && have.size === bytes) fs.unlinkSync(tmp)
+    else fs.renameSync(tmp, target)
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp)
+    } catch { /* already moved */ }
+    throw err
+  }
+
+  const cls = normalClass(a.class)
+  const row = { id: rowId({ sha256, class: cls, dish: a.dish, by: a.by, name }), sha256, bytes, class: cls, dish: a.dish, by: a.by, name, path: rel, created: now() }
+  let existed = false
+  withLock(root, () => {
+    const live = readManifest(root).live
+    const found = live.find((r) => r.id === row.id)
+    if (found) {
+      existed = true
+      Object.assign(row, found)
+    } else {
+      appendRows(path.join(root, MANIFEST), [row])
+    }
+    const have = labelsFor(root, row.id)
+    const created = now()
+    const fresh = [...new Set(a.label)].filter((l) => !have.includes(l)).map((label) => ({ id: row.id, label, created }))
+    appendRows(path.join(root, LABELS), fresh)
+  })
+  if (a.json) console.log(JSON.stringify({ ...row, existed }))
+  else console.log((existed ? 'already stored ' : 'stored ') + row.id + ' ' + sha256 + ' ' + bytes)
+}
+
+async function cmdGet(args) {
+  const a = parseArgs(args, { out: 'value', path: 'flag' })
+  if (a._.length !== 1) throw usage('get needs exactly one id')
+  if (a.out !== undefined && a.path) throw usage('pass --out or --path, not both')
+  const { root } = settings()
+  const row = liveById(root, a._[0])
+  const where = rowObject(root, row)
+  if (!where.abs) throw refuse('refusing to read object ' + row.id + ': ' + where.reason)
+  if (where.missing) throw refuse('object ' + row.id + ' is missing from the store')
+  // Size first, because it is cheap, then the hash over every byte.
+  const st = fs.statSync(where.abs)
+  if (st.size !== row.bytes) throw refuse('object ' + row.id + ' has ' + st.size + ' bytes, the manifest says ' + row.bytes)
+  const seen = await hashFile(where.abs)
+  if (seen.sha256 !== row.sha256) throw refuse('object ' + row.id + ' does not match its sha256')
+  if (a.path) {
+    console.log(where.abs)
+    return
+  }
+  if (a.out !== undefined) {
+    const dest = path.resolve(a.out)
+    const tmp = dest + '.tmp-' + crypto.randomUUID()
+    fs.copyFileSync(where.abs, tmp)
+    fs.renameSync(tmp, dest)
+    return
+  }
+  await new Promise((resolve, reject) => {
+    const input = fs.createReadStream(where.abs)
+    input.on('error', reject)
+    input.on('end', resolve)
+    input.pipe(process.stdout, { end: false })
+  })
+}
+
+function cmdLabel(args) {
+  const a = parseArgs(args, {})
+  if (a._.length !== 2) throw usage('label needs an id and a label')
+  const [id, label] = a._
+  checkLabel(label)
+  const { root } = settings()
+  liveById(root, id)
+  withLock(root, () => {
+    if (!labelsFor(root, id).includes(label)) appendRows(path.join(root, LABELS), [{ id, label, created: now() }])
+  })
+}
+
+function cmdLabels(args) {
+  const a = parseArgs(args, { json: 'flag' })
+  if (a._.length !== 1) throw usage('labels needs one id')
+  const { root } = settings()
+  const id = a._[0]
+  liveById(root, id)
+  const labels = labelsFor(root, id)
+  if (a.json) console.log(JSON.stringify(labels))
+  else if (labels.length) console.log(labels.join('\n'))
+}
+
+function filterRows(rows, a) {
+  let out = rows
+  if (a.class !== undefined) {
+    if (!isClass(a.class)) throw usage('--class must be one of ' + CLASSES.join(', '))
+    out = out.filter((r) => normalClass(r.class) === normalClass(a.class))
+  }
+  if (a.dish !== undefined) out = out.filter((r) => r.dish === a.dish)
+  return out
+}
+
+function cmdList(args) {
+  const a = parseArgs(args, { class: 'value', dish: 'value', json: 'flag' })
+  if (a._.length) throw usage('list takes options only')
+  const { root } = settings()
+  const rows = filterRows(readManifest(root).live, a)
+  if (a.json) {
+    console.log(JSON.stringify(rows))
+    return
+  }
+  for (const r of rows) console.log([r.id, r.class, r.dish, r.by, r.bytes, r.created, r.name].join('\t'))
+}
+
+// Bytes per class and in total. Content stored twice is one object on disk, so the total
+// counts each hash once; a class counts each hash it holds once.
+function usageOf(root) {
+  const { live } = readManifest(root)
+  const classes = {}
+  const all = new Map()
+  for (const r of live) {
+    const cls = normalClass(r.class)
+    const c = classes[cls] || (classes[cls] = { objects: 0, bytes: 0, seen: new Set() })
+    const bytes = Number.isFinite(r.bytes) ? r.bytes : 0
+    if (!c.seen.has(r.sha256)) {
+      c.seen.add(r.sha256)
+      c.objects++
+      c.bytes += bytes
+    }
+    all.set(r.sha256, bytes)
+  }
+  let total = 0
+  for (const b of all.values()) total += b
+  const out = {}
+  for (const cls of [...CLASSES, ...Object.keys(classes).filter((c) => !CLASSES.includes(c)).sort()]) {
+    if (classes[cls]) out[cls] = { objects: classes[cls].objects, bytes: classes[cls].bytes }
+  }
+  return { rows: live.length, objects: all.size, bytes: total, classes: out }
+}
+
+function cmdDu(args) {
+  const a = parseArgs(args, { json: 'flag', 'if-any': 'flag' })
+  if (a._.length) throw usage('du takes options only')
+  const { root, budgetGb, budgetFrom } = settings()
+  const exists = fs.existsSync(path.join(root, MANIFEST))
+  if (a['if-any'] && !exists) return
+  const u = usageOf(root)
+  const usedPct = budgetGb ? Math.round((u.bytes / (budgetGb * 1024 ** 3)) * 1000) / 10 : null
+  if (a.json) {
+    console.log(JSON.stringify({ root, exists, ...u, budget_gb: budgetGb, budget_from: budgetFrom, used_pct: usedPct, warning: usedPct !== null && usedPct >= 90 }))
+    return
+  }
+  console.log('root: ' + root)
+  for (const [cls, c] of Object.entries(u.classes)) console.log(cls + ': ' + plural(c.objects, 'object') + ', ' + human(c.bytes))
+  const tail = budgetGb
+    ? ' of ' + budgetGb + ' GB budget (' + usedPct + '%, ' + budgetFrom + ')' + (usedPct >= 90 ? ' WARNING: at or over 90%' : '')
+    : ' (no budget set)'
+  console.log('total: ' + plural(u.objects, 'object') + ', ' + human(u.bytes) + tail)
+}
+
+// The start of a UTC day, from YYYY-MM-DD, or null.
+function dayStart(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text))
+  if (!m) return null
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  const d = new Date(ms)
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]) ? ms : null
+}
+
+function cmdPrune(args) {
+  const a = parseArgs(args, { dish: 'value', all: 'flag', class: 'value', before: 'value', since: 'value', id: 'list', apply: 'flag', json: 'flag' })
+  if (a._.length) throw usage('prune takes options only')
+  if (!a.class) throw usage('prune needs --class')
+  // The refusal comes before anything is read, so a protected class can never lose a file or
+  // a row, whatever else was passed.
+  if (isProtectedClass(a.class)) throw refuse('refusing to prune class ' + normalClass(a.class) + ': ' + PROTECTED_CLASSES.join(', ') + ' are never pruned')
+  if (!isClass(a.class)) throw usage('--class must be one of ' + PRUNABLE_CLASSES.join(', '))
+  if (a.dish !== undefined && a.all) throw usage('pass --dish <slug> or --all, not both')
+  if (a.dish === undefined && !a.all) throw usage('pass --dish <slug>, or --all to prune every dish')
+  if (a.dish !== undefined && !SLUG.test(a.dish)) throw usage('--dish must match ' + SLUG)
+  const before = dayStart(a.before)
+  if (before === null) throw usage('--before must be a date, YYYY-MM-DD (UTC)')
+  let since = null
+  if (a.since !== undefined) {
+    since = Date.parse(a.since)
+    if (!Number.isFinite(since)) throw usage('--since must be a date or time')
+  }
+  const cls = normalClass(a.class)
+  const { root } = settings()
+
+  const pick = (live) => live.filter((r) => {
+    if (normalClass(r.class) !== cls) return false
+    if (a.dish !== undefined && r.dish !== a.dish) return false
+    if (a.id.length && !a.id.includes(r.id)) return false
+    const t = Date.parse(r.created)
+    if (!Number.isFinite(t) || t >= before) return false
+    return since === null || t >= since
+  })
+
+  const result = { mode: a.apply ? 'apply' : 'dry-run', class: cls, dish: a.dish === undefined ? null : a.dish, before: a.before, since: a.since || null, root, would_prune: [], pruned: [], skipped: [], bytes_freed: 0 }
+  const survey = (live) => {
+    const ok = []
+    for (const r of pick(live)) {
+      const where = rowObject(root, r)
+      const entry = { id: r.id, sha256: r.sha256, bytes: r.bytes, class: r.class, dish: r.dish, by: r.by, name: r.name, created: r.created }
+      if (!where.abs) result.skipped.push({ ...entry, path: r.path, reason: where.reason })
+      else ok.push({ row: r, entry, where })
+    }
+    return ok
+  }
+
+  if (!a.apply) {
+    for (const { entry } of survey(readManifest(root).live)) result.would_prune.push(entry)
+  } else if (fs.existsSync(path.join(root, MANIFEST))) {
+    withLock(root, () => {
+      const live = readManifest(root).live
+      const chosen = survey(live)
+      const going = new Set(chosen.map((c) => c.row.id))
+      // An object another live row still uses stays on disk; only this row goes.
+      const keepSha = new Set(live.filter((r) => !going.has(r.id)).map((r) => r.sha256))
+      const removedSha = new Set()
+      const stamp = now()
+      const tombstones = []
+      for (const { row, entry, where } of chosen) {
+        let freed = 0
+        if (!where.missing && !keepSha.has(row.sha256) && !removedSha.has(row.sha256)) {
+          try {
+            const size = fs.statSync(where.abs).size
+            fs.unlinkSync(where.abs)
+            removedSha.add(row.sha256)
+            freed = size
+          } catch (err) {
+            result.skipped.push({ ...entry, path: row.path, reason: 'remove-failed: ' + err.code })
+            continue
+          }
+        }
+        tombstones.push({ id: row.id, pruned: stamp, by: 'prune' })
+        result.pruned.push({ ...entry, freed })
+        result.bytes_freed += freed
+      }
+      appendRows(path.join(root, MANIFEST), tombstones)
+    })
+  }
+  if (a.json) {
+    console.log(JSON.stringify(result))
+    return
+  }
+  const rows = a.apply ? result.pruned : result.would_prune
+  for (const r of rows) console.log((a.apply ? 'pruned ' : 'would prune ') + r.id + ' ' + human(r.bytes) + ' ' + r.name)
+  for (const s of result.skipped) console.log('skipped ' + s.id + ' ' + JSON.stringify(s.path) + ': ' + s.reason)
+  console.log(result.mode + ': ' + plural(rows.length, 'object') + (a.apply ? ', ' + human(result.bytes_freed) + ' freed' : '') + ', ' + result.skipped.length + ' skipped')
+}
+
+function cmdRoot(args) {
+  if (args.length) throw usage('root takes no arguments')
+  console.log(settings().root)
+}
+
+// Clears a lock its holder left behind. Without --force it only clears a lock whose holder is
+// gone (or that never said who held it and is older than ten minutes). The folder is renamed
+// aside, not deleted, so there is something to look at afterwards.
+function cmdRecoverLock(args) {
+  const a = parseArgs(args, { force: 'flag' })
+  if (a._.length) throw usage('recover-lock takes only --force')
+  const { root } = settings()
+  const state = lockState(root)
+  if (!state.held) {
+    console.log('no store lock at ' + root)
+    return
+  }
+  if (!state.stale && !a.force) {
+    throw refuse('the store lock is held by a live process (pid ' + (state.owner && state.owner.pid) + '); pass --force only if you are sure it is stuck')
+  }
+  const aside = path.join(root, '.lock-broken-' + now().replace(/[-:]/g, '') + '-' + crypto.randomUUID().slice(0, 8))
+  fs.renameSync(state.dir, aside)
+  console.log('recovered the store lock; the old one is at ' + aside)
+}
+
+const COMMANDS = {
+  classes: cmdClasses, put: cmdPut, get: cmdGet, label: cmdLabel, labels: cmdLabels, list: cmdList,
+  du: cmdDu, prune: cmdPrune, root: cmdRoot, 'recover-lock': cmdRecoverLock,
+}
+
+async function main(argv) {
+  const rest = []
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--station') {
+      stationFlag = argv[++i]
+      if (stationFlag === undefined) throw usage('--station needs a value')
+    } else if (argv[i].startsWith('--station=')) stationFlag = argv[i].slice('--station='.length)
+    else rest.push(argv[i])
+  }
+  const [command, ...args] = rest
+  const run = COMMANDS[command]
+  if (!run) throw usage('usage: brigade-store ' + Object.keys(COMMANDS).join('|') + ' ...')
+  await run(args)
+}
+
+main(process.argv.slice(2)).catch((err) => {
+  if (err instanceof Exit) {
+    process.stderr.write('brigade-store: ' + err.message + '\n')
+    process.exit(err.code)
+  }
+  if (err instanceof StoreBusy) {
+    process.stderr.write('brigade-store: ' + err.message + '\n')
+    process.exit(5)
+  }
+  process.stderr.write('brigade-store: ' + (err && err.message ? err.message : String(err)) + '\n')
+  process.exit(2)
+})

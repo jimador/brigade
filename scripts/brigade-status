@@ -343,6 +343,34 @@ if [ -n "$stale" ]; then
   }'
 fi
 
+# --- store and resource leases ----------------------------------------------
+# The artifact store's size by retention class against its disk budget, from brigade-store, and
+# the resource holds brigade-coord reports. A hold whose run has not beaten for longer than
+# leases.staleAfterMinutes gets "(stale)": a hint for the operator and the busser, since a lease
+# never expires on its own. Both read through node and awk only, so text mode needs no jq or
+# python. Nothing prints when there is no store and no resource, or when a tool can't answer.
+STATUS_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+store_text="$(BRIGADE_PROJECT_DIR="$ROOT" node "$STATUS_SCRIPTS/brigade-store" du --if-any 2>/dev/null || true)"
+if [ -n "$store_text" ]; then
+  echo "## store"
+  printf '%s\n' "$store_text" | sed 's/^/  /'
+fi
+
+resource_text="$(BRIGADE_PROJECT_DIR="$ROOT" node "$STATUS_SCRIPTS/brigade-coord" res-status 2>/dev/null || true)"
+if [ -n "$resource_text" ] && [ "$resource_text" != "no resources" ]; then
+  stale_minutes="$(BRIGADE_PROJECT_DIR="$ROOT" "$STATUS_SCRIPTS/brigade-config" get leases.staleAfterMinutes 2>/dev/null || true)"
+  case "$stale_minutes" in ''|*[!0-9.]*) stale_minutes=60 ;; esac
+  echo "## resources"
+  printf '%s\n' "$resource_text" | awk -v limit="$stale_minutes" '{
+    line = $0
+    if (match(line, /heartbeat [0-9]+s ago/)) {
+      age = substr(line, RSTART + 10, RLENGTH - 15) + 0
+      if (age > limit * 60) line = line " (stale)"
+    }
+    print "  " line
+  }'
+fi
+
 # --- busser hint -------------------------------------------------------------
 # Suggests /brigade:busser once finished dishes hold more scratch than busser.warnScratchMb.
 # brigade-busser does the measuring; this only prints. Any failure prints nothing.

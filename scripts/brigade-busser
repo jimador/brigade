@@ -4,6 +4,11 @@
 // merged and clean, the dish folder's scratch, and the dish's own leftover coordination lease.
 // Everything else is kept, with the reason.
 //
+// With an artifact store (brigade-store), it also lists the dish's intermediate and lost store
+// rows stored since the dish started, and prunes them through brigade-store on --apply. A plan
+// may name caches it no longer needs under disposable_caches; those go too, and every other
+// cache in the store's cache folder is only listed with its size.
+//
 // It is a dry run unless you pass --apply, and --apply only acts on rows the dry run listed,
 // checking each one again right before it acts. It never forces anything: worktrees go
 // through "git worktree remove" with no force, branches through "git branch -d", and every
@@ -33,6 +38,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
+import { PRUNABLE_CLASSES, ROW_ID, normalClass, rowObject } from './lib/store.mjs'
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
@@ -439,6 +445,10 @@ function survey(ctx, slug) {
 
   // The dish's own coordination lease, if one was left behind.
   surveyLease(ctx, slug, report)
+
+  // Store rows and caches, when the plan or the store has any.
+  surveyStore(ctx, slug, state, report)
+  surveyCaches(ctx, state, report)
   return { report, state }
 }
 
@@ -515,6 +525,8 @@ function surveyLease(ctx, slug, report) {
 // Disk budget: with busser.diskBudgetGb set, the share of it that .brigade/ uses; without
 // it, the share of the disk that is in use, read from df -k.
 function budget(ctx) {
+  const fromStore = storeBudget(ctx)
+  if (fromStore) return fromStore
   const extra = {}
   if (ctx.diskBudgetGb) {
     let used = sizeOf(path.join(ctx.root, '.brigade'))
@@ -535,6 +547,228 @@ function budget(ctx) {
   }
   if (typeof extra.budget_used_pct === 'number') extra.budget_warning = extra.budget_used_pct >= 90
   return extra
+}
+
+// --- the artifact store and caches -----------------------------------------------------
+// When the repo has an artifact store, a finished dish's intermediate and lost outputs can go,
+// through brigade-store prune so the store's own rules and lock still apply. Caches a plan marks
+// disposable can go too; every other cache under the store is only listed with its size.
+
+// Runs brigade-store from the repo root and returns its parsed JSON, or null when it fails.
+function storeJson(ctx, args) {
+  try {
+    const out = execFileSync(process.execPath, [path.join(SELF_DIR, 'brigade-store'), ...args], {
+      cwd: ctx.root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, BRIGADE_PROJECT_DIR: ctx.root },
+    })
+    return JSON.parse(out)
+  } catch {
+    return null
+  }
+}
+
+// What brigade-store du says about the store, asked once per run. Null when it can't answer.
+function storeInfo(ctx) {
+  if (ctx.storeInfo === undefined) {
+    const du = storeJson(ctx, ['du', '--json'])
+    ctx.storeInfo = du && typeof du.root === 'string' ? du : null
+  }
+  return ctx.storeInfo
+}
+
+function storeExists(ctx) {
+  const info = storeInfo(ctx)
+  return Boolean(info && info.exists)
+}
+
+// When the dish started: the plan's created time when it reads as one, else the day PLAN.md
+// was made. Store rows from before this belong to some earlier work, not to this dish.
+function dishStart(dir) {
+  const planFile = path.join(dir, 'PLAN.md')
+  const t = Date.parse(frontmatterValue(planFile, 'created') || '')
+  if (Number.isFinite(t)) return t
+  try {
+    const st = fs.statSync(planFile)
+    return st.birthtimeMs > 0 ? st.birthtimeMs : st.ctimeMs
+  } catch {
+    return Infinity
+  }
+}
+
+// The dish's intermediate and lost store rows. Rows stored since the dish started may go;
+// older ones are kept. Rows of every other class are left out: they are never pruned.
+function surveyStore(ctx, slug, state, report) {
+  if (!storeExists(ctx)) return
+  const root = storeInfo(ctx).root
+  const rows = storeJson(ctx, ['list', '--dish', slug, '--json'])
+  if (!Array.isArray(rows)) return
+  const start = dishStart(state.dir)
+  for (const row of rows) {
+    if (!row || !PRUNABLE_CLASSES.includes(normalClass(row.class))) continue
+    const where = rowObject(root, row)
+    const shown = where.abs || (typeof row.path === 'string' && row.path !== '' ? path.resolve(root, row.path) : root)
+    if (!ROW_ID.test(String(row.id)) || !where.abs) {
+      report.refused.push({ path: shown, reason: where.abs ? 'bad-id' : where.reason })
+      continue
+    }
+    const created = Date.parse(row.created)
+    if (!Number.isFinite(created) || created < start) {
+      report.kept.push({ path: where.abs, reason: 'predates-dish' })
+      continue
+    }
+    report.would_remove.push({ kind: 'store', id: row.id, class: normalClass(row.class), path: where.abs, bytes: Number.isFinite(row.bytes) ? row.bytes : 0 })
+  }
+}
+
+// Prunes the store rows that are still listed, one brigade-store call per class. With --from,
+// only ids the saved dry run listed are pruned. Freed bytes go to extra.bytes_freed_store,
+// never to bytes_freed, because they come from the store rather than the dish or the repo.
+function applyStore(ctx, slug, wanted, surveyed, state, report) {
+  if (wanted.length === 0) return
+  const ids = new Set(wanted.map((r) => r.id))
+  const current = surveyed.filter((r) => ids.has(r.id))
+  for (const r of wanted) {
+    if (!current.some((c) => c.id === r.id)) {
+      report.kept.push({ path: typeof r.path === 'string' ? r.path : String(r.id), reason: 'changed-since-dry-run: gone' })
+    }
+  }
+  if (current.length === 0) return
+  const root = storeInfo(ctx).root
+  const since = new Date(dishStart(state.dir)).toISOString()
+  const before = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
+  for (const cls of PRUNABLE_CLASSES) {
+    const rows = current.filter((r) => r.class === cls)
+    if (rows.length === 0) continue
+    const args = ['prune', '--dish', slug, '--class', cls, '--before', before, '--since', since]
+    for (const r of rows) args.push('--id', r.id)
+    const out = storeJson(ctx, [...args, '--apply', '--json'])
+    if (!out || !Array.isArray(out.pruned)) {
+      for (const r of rows) report.kept.push({ path: r.path, reason: 'remove-failed: brigade-store prune failed' })
+      continue
+    }
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    const done = new Set()
+    for (const p of out.pruned) {
+      const row = byId.get(p.id)
+      if (!row) continue
+      const freed = Number.isFinite(p.freed) ? p.freed : 0
+      report.removed.push({ kind: 'store', id: p.id, path: row.path, bytes: freed })
+      report.extra.bytes_freed_store = (report.extra.bytes_freed_store || 0) + freed
+      done.add(p.id)
+    }
+    for (const s of out.skipped || []) {
+      const row = byId.get(s.id)
+      const shown = row ? row.path : typeof s.path === 'string' ? path.resolve(root, s.path) : root
+      report.refused.push({ path: shown, reason: s.reason || 'skipped' })
+      done.add(s.id)
+    }
+    for (const r of rows) if (!done.has(r.id)) report.kept.push({ path: r.path, reason: 'not-pruned' })
+  }
+}
+
+// A top-level list in a file's frontmatter, as plain strings. Reads a flow list
+// (key: [a, "b"]), a block list of "- a" lines, or a single value. Empty when the key is absent.
+function frontmatterList(file, key) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return []
+  }
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  if (lines[0] !== '---') return []
+  const end = lines.indexOf('---', 1)
+  const fm = lines.slice(1, end < 0 ? lines.length : end)
+  const at = fm.findIndex((l) => l.startsWith(key + ':'))
+  if (at < 0) return []
+  const unquote = (s) => s.trim().replace(/^(["'])(.*)\1$/, '$2')
+  const head = fm[at].slice(key.length + 1).replace(/\s+#.*$/, '').trim()
+  if (head.startsWith('[')) {
+    if (!head.endsWith(']')) return []
+    return (head.slice(1, -1).match(/"[^"]*"|'[^']*'|[^,]+/g) || []).map(unquote).filter((s) => s !== '')
+  }
+  if (head !== '') return [unquote(head)]
+  const out = []
+  for (const line of fm.slice(at + 1)) {
+    if (line.trim() === '') continue
+    const m = /^\s*-\s+(.*)$/.exec(line)
+    if (!m) break
+    const v = unquote(m[1].replace(/\s+#.*$/, ''))
+    if (v !== '') out.push(v)
+  }
+  return out
+}
+
+// Decides whether one disposable cache path from a plan may be removed. Returns { path, why },
+// where why is null when it may go. The path must be relative to the repo and lead either into
+// the store's cache folder, or somewhere in the repo that passes the same checks as a manifest
+// path (ignored, untracked, not in a worktree, not a protected file).
+function classifyCachePath(ctx, raw) {
+  if (typeof raw !== 'string' || raw === '') return { path: String(raw), why: 'bad-entry' }
+  if (path.isAbsolute(raw) || raw.startsWith('~') || raw.split(/[\\/]+/).includes('..')) {
+    return { path: raw.startsWith('~') ? raw : path.resolve(ctx.root, raw), why: 'outside-roots' }
+  }
+  const abs = path.resolve(ctx.root, raw)
+  if (isSymlink(abs)) return { path: abs, why: 'symlink' }
+  if (!fs.existsSync(abs)) return { path: abs, why: 'gone' }
+  const parent = realOrNull(path.dirname(abs))
+  const real = parent && path.join(parent, path.basename(abs))
+  if (!real) return { path: abs, why: 'outside-roots' }
+  const info = storeInfo(ctx)
+  const storeReal = info && realOrNull(info.root)
+  if (storeReal && (real === storeReal || inside(real, storeReal))) {
+    const segs = path.relative(storeReal, real).split(path.sep)
+    return segs[0] === 'cache' && segs.length >= 2 ? { path: real, why: null } : { path: real, why: 'off-limits' }
+  }
+  if (!inside(real, ctx.root)) return { path: real, why: 'outside-roots' }
+  return classifyManifestPath(ctx, raw)
+}
+
+// The plan's disposable caches become removable rows; every other folder in the store's
+// cache folder is kept and listed with its size. extra.caches lists them all.
+function surveyCaches(ctx, state, report) {
+  const listed = frontmatterList(path.join(state.dir, 'PLAN.md'), 'disposable_caches')
+  state.disposableCaches = listed
+  const seen = []
+  for (const raw of listed) {
+    const { path: p, why } = classifyCachePath(ctx, raw)
+    if (why === null) {
+      const bytes = sizeOf(p)
+      report.would_remove.push({ kind: 'cache', path: p, bytes })
+      seen.push({ path: p, bytes, disposable: true })
+    } else if (why === 'gone' || why === 'bad-entry') report.kept.push({ path: p, reason: why })
+    else report.refused.push({ path: p, reason: why })
+  }
+  const info = storeInfo(ctx)
+  const cacheDir = info && realOrNull(path.join(info.root, 'cache'))
+  if (cacheDir && !isSymlink(path.join(info.root, 'cache'))) {
+    let names = []
+    try {
+      names = fs.readdirSync(cacheDir).sort()
+    } catch { /* unreadable: nothing to list */ }
+    for (const name of names) {
+      const p = path.join(cacheDir, name)
+      let st
+      try {
+        st = fs.lstatSync(p)
+      } catch {
+        continue
+      }
+      if (!st.isDirectory() || seen.some((c) => c.path === p)) continue
+      const bytes = sizeOf(p)
+      report.kept.push({ path: p, reason: 'cache-not-disposable', bytes })
+      seen.push({ path: p, bytes, disposable: false })
+    }
+  }
+  if (seen.length > 0) report.extra.caches = seen
+}
+
+// With an artifact store that has a budget (store.budgetGb, or a station's storage.budgetGb),
+// the budget is the store's own reading. Null otherwise, so the older busser budget applies.
+function storeBudget(ctx) {
+  const info = storeInfo(ctx)
+  if (!info || !info.exists || info.budget_gb === null || info.budget_gb === undefined || typeof info.used_pct !== 'number') return null
+  return { budget_basis: info.budget_from, budget_used_pct: info.used_pct, budget_warning: info.used_pct >= 90 }
 }
 
 // Re-checks one row right before acting on it. Returns null when the row is still safe to
@@ -575,6 +809,13 @@ function recheck(ctx, slug, row, state) {
     const listed = (state.manifest || []).some((e) => typeof e.path === 'string' && path.resolve(ctx.root, e.path) === path.resolve(row.path))
     if (!listed) return 'not-in-manifest'
     return classifyManifestPath(ctx, row.path).why
+  }
+  if (row.kind === 'cache') {
+    // Still named by the plan, and still safe by the same checks the dry run used.
+    const checks = (state.disposableCaches || []).map((raw) => classifyCachePath(ctx, raw))
+    const match = checks.find((c) => c.path === row.path)
+    if (!match) return 'not-disposable'
+    return match.why
   }
   if (row.kind === 'lease') {
     if (row.path !== path.join(ctx.root, '.brigade', 'coordination', slug + '.lease')) return 'not-this-dish'
@@ -651,6 +892,9 @@ function act(ctx, slug, row, state) {
     removePath(row.path, [state.dir], ctx.root)
   } else if (row.kind === 'manifest') {
     removePath(row.path, [ctx.root], ctx.root)
+  } else if (row.kind === 'cache') {
+    const info = storeInfo(ctx)
+    removePath(row.path, [ctx.root, info ? info.root : ctx.root], ctx.root)
   } else if (row.kind === 'lease') {
     // Released as its owner, with the owner token the lease file itself names, so
     // brigade-coord's own checks still apply and nothing is forced.
@@ -683,11 +927,15 @@ function apply(ctx, slug, fromRows, manifest) {
   const { report, state } = surveyAll(ctx, slug, manifest)
   report.mode = 'apply'
   let rows = fromRows || report.would_remove
+  const surveyedStore = report.would_remove.filter((r) => r.kind === 'store')
   report.would_remove = []
   // An unfinished dish gives up nothing of its own; manifest rows don't depend on the dish.
   if (slug !== null && !report.finished) rows = rows.filter((r) => r && r.kind === 'manifest')
+  // Store rows go through brigade-store prune, after the rest.
+  const storeRows = rows.filter((r) => r && r.kind === 'store' && typeof r.id === 'string')
+  rows = rows.filter((r) => !(r && r.kind === 'store'))
   // Worktrees go before their branches; a branch can't be deleted while it is checked out.
-  const order = { worktree: 0, scratch: 1, manifest: 1, lease: 2, branch: 3 }
+  const order = { worktree: 0, scratch: 1, manifest: 1, cache: 1, lease: 2, branch: 3 }
   for (const row of [...rows].sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9))) {
     const why = recheck(ctx, slug, row, state)
     if (why) {
@@ -704,6 +952,7 @@ function apply(ctx, slug, fromRows, manifest) {
       report.kept.push({ path: row.path, reason: 'remove-failed: ' + gitError(err) })
     }
   }
+  if (slug !== null) applyStore(ctx, slug, storeRows, surveyedStore, state, report)
   return report
 }
 
@@ -830,6 +1079,7 @@ function main(argv) {
     if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null, manifest)
     else report = surveyAll(ctx, slug, manifest).report
     Object.assign(report.extra, extra)
+    if (storeExists(ctx) && report.extra.bytes_freed_store === undefined) report.extra.bytes_freed_store = 0
     if (doRecord && slug !== null && fs.existsSync(path.join(ctx.dishesRoot, slug))) record(ctx, report)
     reports.push(report)
   }

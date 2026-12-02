@@ -24,10 +24,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
 import { SEVERITIES, VERDICT_VALUES, VERDICT } from './lib/schemas.mjs'
-import { createHash } from 'node:crypto'
 
 // Quality bars and comparison verdicts are read through scripts/lib/quality.mjs. It loads here
 // rather than as a static import so a copy of this script moved without its lib folder still
@@ -45,6 +45,11 @@ function needQualityLib(problems, what) {
   problems.push(`cannot check ${what}: scripts/lib/quality.mjs is missing beside brigade-validate`)
   return false
 }
+// The artifact store's helpers, used only to check a report's artifacts list. They load here
+// rather than in a static import so that a copy of this script carried somewhere without
+// lib/store.mjs still checks everything else; a report that lists artifacts then fails with
+// the load error instead of passing unchecked.
+const store = await import('./lib/store.mjs').catch((err) => ({ loadError: err }))
 
 // The station ids the config defines, as seen from a folder inside the repo, or null when
 // brigade-config cannot be run.
@@ -1122,6 +1127,175 @@ function checkContractRules(plan, problems, warnings) {
   }
 }
 
+// ---- Plan resources, outputs, recipes and budgets -------------------------------------------
+// A plan item may say which resources it uses and which outputs it makes, and may pin a recipe
+// file by its sha256. The plan may set budgets and name caches the fleet may delete. The
+// operator approves all of it with the plan, so a typo or a stale hash has to fail here, not
+// halfway through a dish. Every check below is about fields a plan may leave out: a plan
+// without them gets no new problem and no new warning.
+
+// Resource and budget names follow the rule brigade-coord uses for lease names.
+const RESOURCE_NAME = /^[a-z0-9][a-z0-9._-]*$/
+const SHA256_HEX = /^[0-9a-f]{64}$/
+const RESOURCE_CONFIG_TIMEOUT_MS = 5000
+const RESOURCES_UNRESOLVED = 'could not resolve station resources with brigade-config to check item resources'
+
+// Why a path is not a plain repo-relative path, or null when it is. `home` also turns away a
+// path starting with `~`; output patterns leave it on, since a `~` there is just a name.
+function relativePathProblem(p, home = true) {
+  if (p.trim() === '') return 'is empty'
+  if (p.startsWith('/') || p.startsWith('\\')) return 'is absolute; write it relative to the repo'
+  if (/^[A-Za-z]:/.test(p)) return 'is a Windows drive path; write it relative to the repo'
+  if (home && p.startsWith('~')) return 'starts with ~; write it relative to the repo'
+  if (p.split(/[\\/]/).includes('..')) return "has a '..' segment; keep it inside the repo"
+  return null
+}
+
+// The names of the resources a station defines (the `resources` list in its resolved config),
+// asked of the brigade-config next to this script from the plan's repo. Null when the command
+// fails, hangs or prints something we can't read.
+function stationResourceNames(repo, station) {
+  const sibling = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-config')
+  const args = [sibling, 'resolve', '--json']
+  if (station) args.push('--station', station)
+  try {
+    const out = execFileSync(process.execPath, args, {
+      cwd: repo,
+      env: { ...process.env, BRIGADE_PROJECT_DIR: repo },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: RESOURCE_CONFIG_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    })
+    const config = JSON.parse(out)?.config
+    if (!config || typeof config !== 'object') return null
+    const list = config.resources === undefined || config.resources === null ? [] : config.resources
+    if (!Array.isArray(list)) return null
+    return new Set(list.filter((r) => r && typeof r.name === 'string').map((r) => r.name))
+  } catch {
+    return null
+  }
+}
+
+// Checks the shape of every resource field, the recipe hashes against the files, that each
+// item resource is a plan budget or a station resource, and that a plan with budgets shows them
+// under `## Budgets`. Skipped when the parser could not read the plan: the caller has already
+// warned, and half a plan would only give wrong answers about which budgets exist.
+function checkPlanResources(plan, file, body, problems, warnings) {
+  if (plan.errors.length > 0) return
+  const repo = planRepo(file)
+  const positive = (n) => typeof n === 'number' && Number.isFinite(n) && n > 0
+  const has = (rec, key) => Object.prototype.hasOwnProperty.call(rec.raw, key)
+
+  // Plan budgets.
+  const budgetNames = new Set()
+  if (plan.budgets !== undefined) {
+    plan.budgets.forEach((b, k) => {
+      if (b === null) {
+        problems.push(`budgets[${k}] must be a mapping { name, limit, unit }`)
+        return
+      }
+      if (!RESOURCE_NAME.test(b.name)) {
+        problems.push(`budgets[${k}] name '${b.name}' must match ${RESOURCE_NAME.source}`)
+      } else if (budgetNames.has(b.name)) {
+        problems.push(`duplicate budget name: ${b.name}`)
+      } else budgetNames.add(b.name)
+      if (!positive(b.limit)) {
+        problems.push(`budget '${b.name}' limit '${has(b, 'limit') ? b.raw.limit : ''}' must be a positive number`)
+      }
+      if (has(b, 'unit') && b.unit.trim() === '') {
+        problems.push(`budget '${b.name}' unit must be a non-empty string when given`)
+      }
+    })
+    if (plan.budgets.length > 0 && !body.some((l) => l.startsWith('## Budgets'))) {
+      warnings.push('plan has budgets but no "## Budgets" section; the plan summary shows that table at the planning checkpoint')
+    }
+  }
+
+  // Disposable caches: folders the fleet may delete, so only plain paths inside the repo.
+  if (plan.disposableCaches !== undefined) {
+    plan.disposableCaches.forEach((p, k) => {
+      if (p === null) {
+        problems.push(`disposable_caches[${k}] must be a path string`)
+        return
+      }
+      const why = relativePathProblem(p)
+      if (why) problems.push(`disposable_caches[${k}] '${p}' ${why}`)
+    })
+  }
+
+  // Item fields. Resource names that no budget covers wait for the station check below.
+  const uncovered = []
+  for (const item of plan.items) {
+    const where = `item '${item.slug}'`
+    for (const [k, r] of (item.resources || []).entries()) {
+      if (r === null) {
+        problems.push(`${where} resources[${k}] must be a mapping { name, amount }`)
+        continue
+      }
+      const nameOk = RESOURCE_NAME.test(r.name)
+      if (!nameOk) problems.push(`${where} resources[${k}] name '${r.name}' must match ${RESOURCE_NAME.source}`)
+      if (!positive(r.amount)) problems.push(`${where} resources[${k}] amount '${r.raw.amount}' must be a positive number`)
+      if (nameOk && !budgetNames.has(r.name)) uncovered.push({ item, name: r.name })
+    }
+    for (const [k, p] of (item.outputs || []).entries()) {
+      if (p === null) {
+        problems.push(`${where} outputs[${k}] must be a path pattern string`)
+        continue
+      }
+      const why = relativePathProblem(p, false)
+      if (why) problems.push(`${where} outputs[${k}] '${p}' ${why}`)
+    }
+    const hasRecipe = item.recipe !== undefined
+    const hasHash = item.recipe_sha256 !== undefined
+    if (hasHash && !hasRecipe) problems.push(`${where} has recipe_sha256 but no recipe`)
+    if (hasHash && !SHA256_HEX.test(item.recipe_sha256)) {
+      problems.push(`${where} recipe_sha256 '${item.recipe_sha256}' must be 64 lowercase hex characters`)
+    }
+    if (!hasRecipe) continue
+    const why = relativePathProblem(item.recipe)
+    if (why) {
+      problems.push(`${where} recipe '${item.recipe}' ${why}`)
+      continue
+    }
+    if (!hasHash) {
+      problems.push(`${where} has recipe ${item.recipe} but no recipe_sha256; the hash is what the operator approves`)
+      continue
+    }
+    let bytes
+    try {
+      bytes = fs.readFileSync(path.join(repo, item.recipe))
+    } catch {
+      problems.push(`${where} recipe ${item.recipe} does not exist in the repo`)
+      continue
+    }
+    const actual = createHash('sha256').update(bytes).digest('hex')
+    if (SHA256_HEX.test(item.recipe_sha256) && actual !== item.recipe_sha256) {
+      problems.push(`${where} recipe ${item.recipe} has sha256 ${actual}, but recipe_sha256 is ${item.recipe_sha256}`)
+    }
+  }
+
+  // Station resources, asked of brigade-config once per station and only when some item needs
+  // it. An item runs in its own station, else the plan's; a malformed station is already a
+  // problem above, so its items are not checked against a station that can't exist.
+  const known = new Map()
+  for (const { item, name } of uncovered) {
+    const own = item.raw.station !== undefined ? String(item.raw.station).trim() : ''
+    const station = own !== '' ? own : (plan.frontmatter.station || '').trim()
+    if (station !== '' && !STATION_ID_PATTERN.test(station)) continue
+    if (!known.has(station)) {
+      const names = stationResourceNames(repo, station)
+      if (names === null && ![...known.values()].includes(null)) problems.push(RESOURCES_UNRESOLVED)
+      known.set(station, names)
+    }
+    const names = known.get(station)
+    if (names !== null && !names.has(name)) {
+      problems.push(`item '${item.slug}' uses resource '${name}', which no plan budget or station resource defines`)
+    }
+  }
+}
+// ---- end of plan resources -------------------------------------------------------------------
+
 function readFrontmatterAndBody(file) {
   try {
     const parts = splitFrontmatter(fs.readFileSync(file, 'utf8'), file)
@@ -1662,6 +1836,40 @@ function checkComparison(file, text, verdict, problems) {
   problems.push(...qualityLib.comparisonProblems(cmp, { dimensions, verdict, findings }))
 }
 
+// A cook report may list the outputs it put in the artifact store, one entry per stored item:
+// { id, name, sha256, class }. Each entry has to point at a real store row, so we check the id
+// and hash shapes the store writes and that the class is one the store knows.
+function readReportArtifacts(fm) {
+  if (!store.loadError) return store.parseReportArtifacts(fm)
+  const present = fm.some((l) => /^artifacts:/.test(l))
+  return { present, entries: [], errors: present ? [`cannot check it, lib/store.mjs did not load: ${store.loadError.message}`] : [] }
+}
+
+function reportArtifactProblems(artifacts, problems) {
+  for (const err of artifacts.errors) problems.push(`report artifacts: ${err}`)
+  artifacts.entries.forEach((entry, n) => {
+    const where = `report artifacts[${n}]`
+    const value = (key) => (typeof entry[key] === 'string' ? entry[key].trim() : '')
+    for (const key of ['id', 'name', 'sha256', 'class']) {
+      if (value(key) === '') problems.push(`${where}: missing ${key}`)
+    }
+    const id = value('id')
+    if (id !== '' && !store.ROW_ID.test(id)) problems.push(`${where}: invalid id: ${id} (want 16 lowercase hex characters)`)
+    const sha = value('sha256')
+    if (sha !== '' && !store.SHA256.test(sha)) problems.push(`${where}: invalid sha256: ${sha} (want 64 lowercase hex characters)`)
+    const cls = value('class')
+    if (cls !== '' && !store.CLASSES.includes(store.normalClass(cls))) {
+      problems.push(`${where}: unknown class: ${cls} (allowed: ${store.CLASSES.join('|')})`)
+    }
+  })
+}
+
+// A report that stored its outputs as artifacts may have no branch to point at, because the
+// work lives in the store rather than in git. Every other required key stays required.
+function optionalKeys(doc, artifacts) {
+  return doc === 'report' && artifacts && artifacts.entries.length > 0 ? new Set(['branch']) : new Set()
+}
+
 function validateFile(file, ticketPath = null) {
   const problems = []
   const warnings = []
@@ -1689,7 +1897,9 @@ function validateFile(file, ticketPath = null) {
     return { file, problems, warnings, doc }
   }
 
-  for (const k of contract.keys) if (!keys.has(k)) problems.push(`missing ${doc} key: ${k}`)
+  const artifacts = doc === 'report' ? readReportArtifacts(fm) : null
+  const optional = optionalKeys(doc, artifacts)
+  for (const k of contract.keys) if (!keys.has(k) && !optional.has(k)) problems.push(`missing ${doc} key: ${k}`)
   if (['report', 'verdict', 'plan_check', 'brief', 'analyst', 'roadmap', 'roadmap_node', 'roadmap_batch'].includes(doc)) {
     checkPlaceholderModel(fm, warnings)
   }
@@ -1762,6 +1972,7 @@ function validateFile(file, ticketPath = null) {
       } else {
         checkContractRules(plan, problems, warnings)
       }
+      checkPlanResources(plan, file, body, problems, warnings)
       const kind = fmValue(fm, 'kind')
       if (kind && !['build', 'research'].includes(kind)) {
         problems.push(`invalid plan kind: ${kind} (allowed: build|research)`)
@@ -1912,6 +2123,7 @@ function validateFile(file, ticketPath = null) {
           }
         }
       }
+      if (artifacts.present) reportArtifactProblems(artifacts, problems)
       checkRedRun(body, warnings)
       break
     }

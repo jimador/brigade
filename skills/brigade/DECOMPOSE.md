@@ -12,6 +12,7 @@ check cites a rule id.
 - The haiku bar
 - Heavy flags
 - Research dishes
+- Resources and budgets
 - Adversarial plan check
 - The planning checkpoint
 - Complete when
@@ -222,6 +223,28 @@ and write the synthesis yourself. Two rules:
   share the inputs that explain it — same rubric, grounding briefs, or source docs; say what
   they shared and call material overlap "consistent with shared grounding", not confirmation.
 
+## Resources and budgets
+
+Field shapes and validator rules: `SCHEMAS.md` § plan, "Resources, outputs, recipes and budgets".
+
+- Declare on each item the resources it uses (`resources: [{ name, amount }]`) and the outputs
+  it creates (`outputs`, repo-relative patterns).
+- Put every budget the dish spends (GPU hours, disk, dollars) in the plan's `budgets`, each with
+  a `limit` and a `unit`. A plan budget is the dish's own and is leased per dish; a station
+  resource (config `resources`) is shared across dishes. Every item resource names one or the
+  other, or `brigade-validate` fails the plan.
+- Pin every recipe an item runs with `recipe_sha256`, the sha256 of the file's bytes. The hash is
+  what the operator approves; a changed recipe fails validation until you re-pin it and
+  re-confirm.
+- List disposable caches as repo-relative folders only. Never an absolute path, a `~` path or a
+  `..` segment: the fleet deletes these freely.
+- Write a `## Budgets` body section, a table `name | limit | unit | items` (the items that draw
+  on each budget). The plan summary at the planning checkpoint shows it.
+- Budgets, recipes and disposable caches are approved with the plan at the planning checkpoint,
+  never mid-dish.
+- When a budget runs out, execute stops only the items that draw on it and the dish carries on.
+  Nobody is asked mid-dish.
+
 ## Adversarial plan check
 
 Policy is set by the tier (`TIERS.md`: ★★★ always; ★★ when the dish has ≥ 6 items, touches a
@@ -277,6 +300,7 @@ per D12) and get one confirmation before creating branches. When the contracts h
 set `level: implementation`, write the implementation packets, and take one more confirmation
 (item titles, DAG edges, wave layout, heavy flags, plan check verdict if any). A dish with no
 contract item has one level and one checkpoint.
+The plan summary lists the plan's budgets, recipes (path and hash) and disposable caches when it has any.
 
 When the station scores outputs against a quality bar, write the bar (`quality_bar` in
 `SCHEMAS.md`) before the plan is approved, and record its path and hash in the plan's `bar` and

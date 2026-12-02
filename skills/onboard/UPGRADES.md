@@ -104,6 +104,51 @@ only versioned headings, so it is never applied before then.
   reviews stored outputs through the station's lenses, with no git; with
   `review.outputsRead: metadata` it never reads media bytes.
 - find: none (existing plans, verdicts and review reports validate unchanged).
+#### Store
+
+- touches: none
+- what (artifact store): the new `brigade-store` script keeps large outputs out of git, as plain
+  files under `store.root` (default `.brigade/store` in the main checkout, shared by every
+  worktree): content by sha256, an append-only `manifest.jsonl` with each output's retention
+  class, dish, item and name, and free-text labels in `labels.jsonl`. Commands: `classes`,
+  `put`, `get`, `label`, `labels`, `list`, `du`, `prune`, `root` and `recover-lock`. Only
+  the `intermediate` and `lost` classes can ever be pruned.
+- what (settings): new keys `store.root`, `store.budgetGb` (a station's `storage.budgetGb`
+  wins) and `leases.staleAfterMinutes`, all checked by `doctor`. The plugin's `/config` menu
+  can set the store folder and disk budget, handed to scripts as `BRIGADE_USER_STORE_ROOT` and
+  `BRIGADE_USER_DISK_BUDGET_GB` at the same rank as the menu's station. `doctor` now also checks
+  the menu's values against the schema.
+- what (reports and scope): a cook report may list `artifacts` it stored; such a report may
+  leave out `branch` and have `files_changed: []`. `brigade-scope --report <file> --item
+  <slug>` flags a stored artifact outside the item's `outputs`. Existing reports validate
+  unchanged.
+- what (status): `brigade-status` adds a `## store` section (size by class against the budget)
+  and a `## resources` section (resource holds, `(stale)` past `leases.staleAfterMinutes`),
+  each only when there is something to show.
+- what (busser): for finished dishes the busser also prunes the store's `intermediate` and
+  `lost` objects the dish stored after it started, records `extra.bytes_freed_store`, removes
+  the plan's `disposable_caches`, lists other caches under the store's `cache/` folder with
+  their size, and measures `extra.budget_used_pct` against the store's budget when one is set.
+#### Leases
+
+- touches: none
+- what (resource leases): `brigade-coord` gains named resource leases: `res-acquire`,
+  `res-release`, `res-status` and `res-break --dead`, for `mutex`, `capacity` and `budget`
+  resources held by a dish and a run folder. Releasing or breaking a dish lease drops its
+  holds; `list` and `watch` show them in their own section. Nothing expires on a timer.
+- what (finding the repo): `brigade-coord` finds the same leases from a linked worktree or a
+  subfolder, takes `--repo <folder>`, and exits 6 with "no repository found" outside a repo
+  instead of reporting a missing lease.
+- what (plan resources): plan items may declare `resources`, `outputs`, `recipe` and
+  `recipe_sha256`; a plan may declare `budgets` and `disposable_caches`. `brigade-validate`
+  checks their shapes, the recipe hash, that every item resource is a plan budget or a station
+  resource, and keeps caches inside the repo. The plan summary at the planning checkpoint lists
+  budgets, recipes and caches.
+- what (execute): execute never runs items past a resource's capacity or budget, puts the lease
+  lines in each cook's prompt, releases a dead cook's leases, and blocks an item that waits on
+  other dishes longer than the new `leases.waitMinutes` setting (default 30). An exhausted
+  budget blocks only the items that draw on it.
+- change: none. A plan without these fields runs exactly as before.
 
 ### 0.55.0
 
