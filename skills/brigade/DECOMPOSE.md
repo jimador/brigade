@@ -278,6 +278,11 @@ set `level: implementation`, write the implementation packets, and take one more
 (item titles, DAG edges, wave layout, heavy flags, plan check verdict if any). A dish with no
 contract item has one level and one checkpoint.
 
+When the station scores outputs against a quality bar, write the bar (`quality_bar` in
+`SCHEMAS.md`) before the plan is approved, and record its path and hash in the plan's `bar` and
+`bar_sha256`. A bar change after approval is a plan change: bump its `version`, record the new
+hash, and take the confirmation again.
+
 ## Complete when
 
 PLAN.md validates (`brigade-validate`), every packet clears the bar above, the plan check

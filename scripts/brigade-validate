@@ -27,6 +27,24 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
 import { SEVERITIES, VERDICT_VALUES, VERDICT } from './lib/schemas.mjs'
+import { createHash } from 'node:crypto'
+
+// Quality bars and comparison verdicts are read through scripts/lib/quality.mjs. It loads here
+// rather than as a static import so a copy of this script moved without its lib folder still
+// checks every other type; the checks that need it report a problem when it is missing.
+let qualityLib = null
+try {
+  qualityLib = await import('./lib/quality.mjs')
+} catch (err) {
+  if (!err || err.code !== 'ERR_MODULE_NOT_FOUND') throw err
+}
+
+// Pushes a problem and returns false when quality.mjs could not be loaded.
+function needQualityLib(problems, what) {
+  if (qualityLib) return true
+  problems.push(`cannot check ${what}: scripts/lib/quality.mjs is missing beside brigade-validate`)
+  return false
+}
 
 // The station ids the config defines, as seen from a folder inside the repo, or null when
 // brigade-config cannot be run.
@@ -59,6 +77,8 @@ const TYPES = {
   brief: { keys: ['question', 'confidence', 'sources'], budget: 150 },
   // Written by brigade-busser; the frontmatter carries the same JSON the script prints.
   cleanup_report: { keys: ['dish', 'mode', 'removed', 'kept', 'refused', 'bytes_freed', 'extra'], budget: null },
+  // Written by brigade-champion record when a challenger wins.
+  champion: { keys: ['target', 'champion', 'previous', 'outcome', 'judge', 'judge_validated', 'scores'], budget: 40 },
   report: { keys: ['status', 'attempt', 'branch', 'files_changed', 'commands'], budget: 120 },
   verdict: { keys: VERDICT.keys, budget: VERDICT.budget },
   plan_check: { keys: ['blind_sketch_first'], budget: 150 },
@@ -75,6 +95,8 @@ const TYPES = {
   // checkRoadmapNode, and every other node key may be left out.
   roadmap_node: { keys: ['id', 'level', 'title', 'drill'], budget: 60 },
   roadmap_batch: { keys: ['state', 'operations', 'receipts'], budget: null },
+  // The rubric a station's outputs are judged against; checkQualityBar reads the nested parts.
+  quality_bar: { keys: ['version', 'dimensions', 'references', 'blockers', 'metric_gates'], budget: qualityLib ? qualityLib.QUALITY_BAR_BUDGET : null },
 }
 const ENVELOPE = ['doc', 'schema'] // hard-required; role/model/created are warnings
 const RECOMMENDED = ['role', 'model', 'created']
@@ -126,6 +148,33 @@ function checkCleanupReport(fm, problems) {
   const bytes = fmValue(fm, 'bytes_freed')
   if (bytes !== null && !/^\d+$/.test(bytes)) problems.push(`bytes_freed must be a whole number of bytes (got ${bytes})`)
   if (mode === 'dry-run' && bytes !== null && bytes !== '0') problems.push('a dry run frees nothing, so bytes_freed must be 0')
+}
+
+// A champion record, written by brigade-champion record when a challenger wins. Only a WIN is
+// ever recorded; the scores are the mean differences the decision was made on.
+function checkChampion(text, problems) {
+  if (!needQualityLib(problems, 'the champion record')) return
+  let fm
+  let body
+  try {
+    ;({ fm, body } = qualityLib.readDoc(text))
+  } catch (err) {
+    problems.push(`champion frontmatter does not parse: ${err.message}`)
+    return
+  }
+  const isText = (v) => typeof v === 'string' && v.trim() !== ''
+  for (const k of ['target', 'champion', 'judge']) if (fm[k] !== undefined && !isText(fm[k])) problems.push(`champion ${k} must be text`)
+  if (fm.previous !== undefined && fm.previous !== null && !isText(fm.previous)) problems.push('champion previous must be a recipe id or null')
+  if (fm.outcome !== undefined && fm.outcome !== 'WIN') problems.push(`champion outcome must be WIN (got ${fm.outcome}); only a win is recorded`)
+  if (fm.judge_validated !== undefined && typeof fm.judge_validated !== 'boolean') problems.push('champion judge_validated must be true or false')
+  if (fm.scores !== undefined) {
+    if (!Array.isArray(fm.scores)) problems.push('champion scores must be a list')
+    else for (const [i, s] of fm.scores.entries()) {
+      if (!s || typeof s !== 'object' || !isText(s.dimension)) problems.push(`champion scores[${i}] needs a dimension`)
+      else if (typeof s.mean !== 'number' || !Number.isFinite(s.mean)) problems.push(`champion score ${s.dimension} needs a numeric mean`)
+    }
+  }
+  if (!body.split('\n').some((l) => l.startsWith('## Why'))) problems.push('champion missing "## Why" section')
 }
 
 function fmValue(fm, key) {
@@ -1464,6 +1513,155 @@ function checkRoadmapBatch(fm, body, problems) {
   checkSectionOrder(body, 'roadmap_batch', BATCH_SECTIONS, problems)
 }
 
+// A review report names its subject: a branch, range or PR, which records a git range, or a set
+// of stored outputs, which has no range and records `range: none`.
+const REVIEW_INPUT_KINDS = ['branch', 'range', 'pr', 'outputs']
+function reviewReportInputProblems(fm) {
+  const problems = []
+  const input = fmValue(fm, 'input')
+  const rangeRaw = fmValue(fm, 'range')
+  const range = rangeRaw == null ? null : rangeRaw.replace(/\s+#.*$/, '').trim()
+  const kind = input ? (input.match(/\bkind:\s*([A-Za-z-]+)/) || [])[1] : null
+  if (input && !kind) problems.push('review_report input must name its kind: { kind: <kind>, ref: <ref> }')
+  if (kind && !REVIEW_INPUT_KINDS.includes(kind)) {
+    problems.push(`invalid review_report input kind: ${kind} (allowed: ${REVIEW_INPUT_KINDS.join('|')})`)
+  }
+  if (kind === 'outputs' && range && range !== 'none') {
+    problems.push(`review_report range must be none for outputs input (got ${range})`)
+  }
+  if (kind && kind !== 'outputs' && range === 'none') {
+    problems.push('review_report range: none is only for outputs input; a branch, range or pr review records <base>..<head>')
+  }
+  return problems
+}
+
+// ---- quality bars and comparative verdicts ----
+
+// Strips a trailing comment and surrounding quotes from a one-line frontmatter value.
+function plainScalar(raw) {
+  return (raw || '').replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2')
+}
+
+// The metric names a station's kinds define, read by running brigade-config resolve from a
+// folder inside the repo. Returns { names } when it could read them, { unknown: id } when the
+// named station has no file at any config location, or { error } when brigade-config could not
+// be run or printed something that is not JSON.
+function stationMetricNames(cwd, station) {
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-config')
+  const args = [script, 'resolve', '--json']
+  if (station) args.push('--station', station)
+  let out
+  try {
+    out = execFileSync(process.execPath, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch (err) {
+    out = err && typeof err.stdout === 'string' ? err.stdout : ''
+  }
+  let resolved
+  try {
+    resolved = JSON.parse(out)
+  } catch {
+    return { error: 'brigade-config resolve did not print JSON' }
+  }
+  const id = resolved.station && resolved.station.id
+  if ((resolved.problems || []).some((p) => /^unknown station\b/.test(String(p.problem || '')))) return { unknown: id || station }
+  const names = new Set()
+  for (const kind of (resolved.config && Array.isArray(resolved.config.kinds) ? resolved.config.kinds : [])) {
+    for (const metric of (kind && Array.isArray(kind.metrics) ? kind.metrics : [])) {
+      if (metric && typeof metric.name === 'string') names.add(metric.name)
+    }
+  }
+  return { names }
+}
+
+// A quality bar: dimensions with all five anchors, references, blockers, and metric gates whose
+// names are metrics of the bar's station (its station key, else the active station). A named
+// station nothing defines is a problem; when brigade-config cannot run, gate names go unchecked
+// with a warning.
+function checkQualityBar(file, text, problems, warnings) {
+  if (!needQualityLib(problems, 'the quality bar')) return
+  let fm
+  try {
+    ;({ fm } = qualityLib.readDoc(text))
+  } catch (err) {
+    problems.push(`quality bar frontmatter does not parse: ${err.message}`)
+    return
+  }
+  let station = null
+  if (fm.station !== undefined && fm.station !== null) {
+    if (typeof fm.station !== 'string' || !STATION_ID_PATTERN.test(fm.station)) {
+      problems.push(`invalid quality bar station: ${fm.station} (key 'station' must match ${STATION_ID_PATTERN.source}; leave it out for the active station)`)
+      return
+    }
+    station = fm.station
+  }
+  const read = stationMetricNames(path.dirname(path.resolve(file)), station)
+  let metricNames = null
+  if (read.unknown) {
+    problems.push(`unknown quality bar station: ${read.unknown} (no config location defines it; \`brigade-config stations\` lists the ones that exist)`)
+  } else if (read.error) {
+    warnings.push(`metric gate names unchecked: ${read.error}`)
+  } else {
+    metricNames = read.names
+  }
+  problems.push(...qualityLib.qualityBarProblems(fm, { metricNames }))
+}
+
+// A plan may lock its quality bar: bar is the bar's path relative to the plan's folder and
+// bar_sha256 the sha256 of the file's bytes when the plan was approved. Both or neither. The bar
+// must exist, still hash the same, and validate as a quality_bar itself.
+function checkPlanBar(file, fm, problems, warnings) {
+  const bar = plainScalar(fmValue(fm, 'bar'))
+  const sha = plainScalar(fmValue(fm, 'bar_sha256'))
+  if (bar === '' && sha === '') return
+  if (bar === '' || sha === '') {
+    problems.push(`a plan that locks a quality bar needs both bar and bar_sha256 (it has only ${bar === '' ? 'bar_sha256' : 'bar'})`)
+    return
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(sha)) problems.push(`bar_sha256 must be the 64-character sha256 hex of the bar file (got ${sha})`)
+  const barFile = path.resolve(path.dirname(path.resolve(file)), bar)
+  let bytes
+  try {
+    bytes = fs.readFileSync(barFile)
+  } catch {
+    problems.push(`bar file missing: ${bar} (resolved to ${barFile})`)
+    return
+  }
+  const actual = createHash('sha256').update(bytes).digest('hex')
+  if (/^[0-9a-fA-F]{64}$/.test(sha) && actual !== sha.toLowerCase()) {
+    problems.push(`bar changed after approval: ${bar} hashes to ${actual}, the plan recorded ${sha}; re-approve the plan and record the new bar_sha256`)
+  }
+  const inner = validateFile(barFile)
+  if (inner.doc !== 'quality_bar') problems.push(`bar ${bar} is not a quality_bar (doc: ${inner.doc})`)
+  for (const p of inner.problems) problems.push(`bar ${bar}: ${p}`)
+  for (const w of inner.warnings) warnings.push(`bar ${bar}: ${w}`)
+}
+
+// A verdict's optional comparison block, written by the inspector's comparative mode: scores for
+// A and B on the bar's own dimensions, side-prefixed blockers, and an outcome that agrees with
+// the verdict and its findings.
+function checkComparison(file, text, verdict, problems) {
+  if (!needQualityLib(problems, 'the comparison block')) return
+  let fm
+  try {
+    ;({ fm } = qualityLib.readDoc(text))
+  } catch (err) {
+    problems.push(`comparison verdict frontmatter does not parse: ${err.message}`)
+    return
+  }
+  const cmp = fm.comparison
+  let dimensions = null
+  if (cmp && typeof cmp === 'object' && typeof cmp.bar === 'string' && cmp.bar.trim() !== '') {
+    const barFile = qualityLib.besideFile(path.resolve(file), cmp.bar)
+    try {
+      dimensions = qualityLib.barDimensions(qualityLib.readQualityBar(barFile).fm)
+    } catch (err) {
+      problems.push(`comparison.bar ${cmp.bar} cannot be read as a quality bar: ${err.message}`)
+    }
+  }
+  const findings = Array.isArray(fm.findings) ? fm.findings.length : 0
+  problems.push(...qualityLib.comparisonProblems(cmp, { dimensions, verdict, findings }))
+}
+
 function validateFile(file, ticketPath = null) {
   const problems = []
   const warnings = []
@@ -1637,6 +1835,7 @@ function validateFile(file, ticketPath = null) {
         if (checks) checkPackets(body, fm.length + 3, checks, warnings)
         else warnings.push(WRITING_SKIPPED)
       }
+      checkPlanBar(file, fm, problems, warnings)
       break
     }
     case 'plan_check': {
@@ -1731,6 +1930,7 @@ function validateFile(file, ticketPath = null) {
         if (ids.has(id)) problems.push(`duplicate finding id: ${id}`)
         ids.add(id)
       }
+      if (keys.has('comparison')) checkComparison(file, text, verdict, problems)
       break
     }
     case 'brief': {
@@ -1742,6 +1942,10 @@ function validateFile(file, ticketPath = null) {
     }
     case 'cleanup_report': {
       checkCleanupReport(fm, problems)
+      break
+    }
+    case 'champion': {
+      checkChampion(text, problems)
       break
     }
     case 'design_swag': {
@@ -1774,6 +1978,7 @@ function validateFile(file, ticketPath = null) {
       break
     }
     case 'review_report': {
+      problems.push(...reviewReportInputProblems(fm))
       const contextTier = fmValue(fm, 'context_tier')
       if (contextTier && !CONTEXT_TIERS.includes(contextTier)) {
         problems.push(`invalid context_tier: ${contextTier} (allowed: ${CONTEXT_TIERS.join('|')})`)
@@ -1856,6 +2061,9 @@ function validateFile(file, ticketPath = null) {
     case 'roadmap_batch':
       checkRoadmapBatch(fm, body, problems)
       break
+    case 'quality_bar':
+      checkQualityBar(file, text, problems, warnings)
+      break
     default:
       break
   }
@@ -1871,7 +2079,7 @@ function collectDishTargets(dir) {
     const f = path.join(dir, rel)
     if (fs.existsSync(f)) targets.push(f)
   }
-  for (const sub of ['briefs', 'reports', 'research', 'state']) {
+  for (const sub of ['briefs', 'champions', 'reports', 'research', 'state']) {
     const d = path.join(dir, sub)
     if (!fs.existsSync(d)) continue
     for (const f of fs.readdirSync(d)) if (f.endsWith('.md')) targets.push(path.join(d, f))
