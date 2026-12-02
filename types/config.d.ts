@@ -101,6 +101,25 @@ export interface BusserSettings {
   [key: string]: unknown
 }
 
+/** Resource leases: the holds runs take on shared things like a GPU, a render slot or a budget. */
+export interface LeaseSettings {
+  /**
+   * brigade-status marks a resource hold stale once its run's heartbeat is older than this many
+   * minutes. Only a hint: a lease never expires on its own.
+   * @exclusiveMinimum 0
+   */
+  staleAfterMinutes: number
+  [key: string]: unknown
+}
+
+/** The artifact store: where large outputs live outside git, and how much disk it may use. */
+export interface StoreSettings {
+  /** The store folder. A relative path is read from the main checkout and ~ is your home folder. */
+  root: string
+  /** The disk the store may use, in GB; null sets no budget. A station's storage.budgetGb wins over it. */
+  budgetGb: number | null
+}
+
 /**
  * Where fleet transitions go, one JSON line each: appended to a file, or written to the stdin
  * of a command given as argv (no shell). Sending never blocks the fleet; a failure produces one
@@ -200,6 +219,8 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   /** Where dish worktrees go; null means <repo>/.brigade/worktrees. */
   worktreeRoot: string | null
   remotePr: boolean
+  /** The artifact store for outputs that stay out of git. */
+  store: StoreSettings
   contextSources: Array<{ id: string; type?: 'static-file' | 'mcp' | 'skill' | 'command'; enabled?: boolean; [key: string]: unknown }>
   review: Review
   prTemplate: PrTemplate
@@ -207,6 +228,8 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   writing: Writing
   /** The busser: the cleanup role that sweeps finished dishes. */
   busser: BusserSettings
+  /** Resource leases: when brigade-status calls a hold stale. */
+  leases: LeaseSettings
   events?: Events
   /** Values for each station's own settings: stationSettings.<station>.<dotted name>. */
   stationSettings?: Record<string, Record<string, unknown>>

@@ -35,6 +35,9 @@
     "diskBudgetGb": null,
     "staleLeaseHours": 24
   },
+  "leases": {
+    "staleAfterMinutes": 60
+  },
   "circuitBreaker": {
     "maxLadderExhausts": 2,
     "maxTotalFails": 4
@@ -51,6 +54,10 @@
   },
   "worktreeRoot": null,
   "remotePr": true,
+  "store": {
+    "root": ".brigade/store",
+    "budgetGb": null
+  },
   "contextSources": [],
   "review": {
     "dimensions": [],

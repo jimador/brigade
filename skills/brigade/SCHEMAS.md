@@ -315,7 +315,7 @@ model: script
 created: 2026-07-04T03:10:00Z
 mode: dry-run                     # dry-run|apply
 finished: true                    # false = the dish is not finished, so nothing is listed
-removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest", "path": "...", "bytes": 0}]
+removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest|cache|store", "path": "...", "bytes": 0}]
 kept: [{"path": "refs/heads/main", "reason": "protected"}]
 refused: [{"path": "/path/to/worktree-root/x--y", "reason": "dirty"}]
 would_remove: []                  # dry run: the rows --apply may act on
@@ -326,16 +326,22 @@ extra: {"finished_because": "acceptance-verdict", "budget_used_pct": 41.2, "budg
 Kept reasons: `protected` (main, the delivery or default branch), `not-created-by-dish`, `not-contained` (not an ancestor of main
 or the delivery branch, which includes squash merges), `checked-out`, `unknown` (a dish file the
 busser does not recognise), `not-stored` (a run folder that lists artifacts), `retention`,
-`lease-recent`, `lease-unreadable`, `gone`, `bad-entry`, `changed-since-dry-run: <why>` and
-`remove-failed: <git>`. Refused reasons: `dirty`, `symlink`, `outside-roots`, `checked-out` (a
+`lease-recent`, `lease-unreadable`, `gone`, `bad-entry`, `changed-since-dry-run: <why>`,
+`remove-failed: <git>`, and for the artifact store `predates-dish` (a store row older than the
+dish), `cache-not-disposable` (a cache the plan did not mark disposable, with `bytes`),
+`not-disposable` and `not-pruned`. Refused reasons: `dirty`, `symlink`, `outside-roots`, `checked-out` (a
 recorded branch checked out in a worktree the dish does not own, or a worktree created after the
 dish finished), and for `--manifest` rows `tracked`, `not-ignored`, `inside-worktree` and
-`off-limits`. A manifest-only run writes no report; its `dish` is null.
+`off-limits`, for `disposable_caches` rows the same reasons plus `outside-roots`, and for
+store rows the reason `brigade-store` gave (`dot-dot`, `outside-root`, `symlink-out`,
+`path-mismatch`, `bad-id`). A manifest-only run writes no report; its `dish` is null.
 
 `extra` is an open object; unknown keys are accepted. Keys the busser writes:
 `finished_because` (`acceptance-verdict`, `abandoned` or `all-items-done-and-merged`),
-`budget_basis` (`busser.diskBudgetGb` or `disk`), `budget_used_pct` and `budget_warning`
-(true at 90% or more). The validator rejects a missing `mode`, a `mode` other than
+`budget_basis` (`store.budgetGb`, `storage.budgetGb`, `busser.diskBudgetGb` or `disk`),
+`budget_used_pct` and `budget_warning` (true at 90% or more), and with an artifact store
+`bytes_freed_store` (bytes `brigade-store prune` freed; 0 on a dry run) and `caches` (every
+cache seen, `[{ "path", "bytes", "disposable" }]`). The validator rejects a missing `mode`, a `mode` other than
 `dry-run|apply`, a non-object `extra`, a list row with no `path`, and a dry run with non-zero
 `bytes_freed`. Body: one `## Summary` line. Budget: none.
 
@@ -405,6 +411,7 @@ commands:                         # every Verify command run, in order
   - bun test src/foo.test.ts
 findings_addressed: []            # rework only: finding id → how resolved
 ledger: <path|null>               # working-memory ledger, when the dispatch carried one
+artifacts: []                     # optional: outputs stored outside git, see "Stored artifacts" below
 ---
 
 Body sections, in order: `## Summary` (what changed, why, ≤ 5 lines), `## Evidence`
@@ -418,6 +425,19 @@ Authority: the working tree and the commands' real output. Budget: ≤ 120 lines
 `committed: false` (optional; absent means true) says a policy refusal blocked `git commit` and
 the packet's files are staged on the item branch; `## Evidence` quotes the refusal. The steward
 commits them before landing.
+
+**Stored artifacts.** An item whose work is an output kept outside git (a render, a dataset)
+stores it with `scripts/brigade-store put` and lists each stored row as
+`artifacts: [{ id: <16 hex>, name: <path declared in the item's outputs>, sha256: <64 hex>, class: <class> }]`
+(a block list of the same maps works too). `id` is the row id `brigade-store put` prints, `sha256` is 64 lowercase hex characters and
+`class` is one of `brigade-store classes` (`source`, `final`, `champion`, `superseded`,
+`evidence`, `lost`, `intermediate`); the validator reads that list from
+`scripts/lib/store.mjs`. A report with at least one artifact may leave out `branch` and may
+have `files_changed: []` (the key stays); a report with none still needs `branch`. A malformed
+sha, an unknown class (compared without case, as the store does) or an entry missing a field
+fails; a copy of the validator that cannot load `scripts/lib/store.mjs` fails any report that
+lists artifacts rather than passing it unchecked. `brigade-scope --report <file> --item
+<slug>` flags an artifact whose `name` is outside the item's `outputs`.
 
 ### `verdict` — inspector review (`reports/<item>-verdict.md`)
 
