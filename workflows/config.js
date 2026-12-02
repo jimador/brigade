@@ -38,6 +38,12 @@ const DEFAULT_AGENTS = {
   // The cleanup agent execute sends once at handoff. It runs on haiku (set in its own
   // agent file) and only drives the brigade-busser script, so it needs no strong model.
   busser: 'brigade:brigade-busser',
+  // The proxy rungs, for a station kind that runs a local job from a recipe instead of
+  // cooking code: the plain proxy (haiku) launches and resumes the job, and the heavy proxy
+  // (sonnet) is the heavy rung for recipes that need judgement about which allowed
+  // correction to apply. TIERS.md describes the same two rungs.
+  proxy: 'brigade:brigade-proxy',
+  proxyHeavy: 'brigade:brigade-proxy-heavy',
 }
 
 // Fold the resolved config (from `brigade-config resolve --json`, handed in as
@@ -272,7 +278,7 @@ function validateArgs(spec, A) {
 // pins that a malformed one leaves every prompt as it was rather than stopping the run.
 const ARGS_EXECUTE = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', deliveryBranch: 'string', deliverySlug: 'string', items: 'array', gate: 'string[]' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean', budgets: 'array', resourceStatus: 'object' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean', budgets: 'array', resourceStatus: 'object', resume: 'string[]' },
 }
 const ARGS_RESEARCH = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', questions: 'array' },

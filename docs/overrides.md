@@ -25,11 +25,15 @@ evidence requirements. If you need those gone, fork the agent files instead.
 | local | `.brigade/overrides/agents/<role>.md` | `.brigade/overrides/prompts/<role>.md` | no |
 
 Team and local paths are relative to the repo root. `<role>` is one of `scout`, `cook`,
-`cookHeavy`, `inspector`, `analyst`, `design`, `designer`, `steward`, `busser` or `planner`. The
+`cookHeavy`, `inspector`, `analyst`, `design`, `designer`, `steward`, `busser`, `proxy` or `planner`. The
 busser stack is `agents/busser.md` and `prompts/busser.md`, like the other roles.
 
 The `cook` stack applies to every cheap rung of the ladder, the retry included. `cookHeavy`
 applies to the heavy cook.
+
+The `proxy` role's stack applies to both proxy rungs, `brigade-proxy` and `brigade-proxy-heavy`,
+in launch and in resume mode. Use it for tool-specific rules, such as where a render tool keeps
+its cache; it can never let a proxy judge quality or apply a correction its recipe does not list.
 
 The `agents/` and `prompts/` split is for your own organization: both stack into the same
 resolved text. Use `agents/` for durable role instructions and `prompts/` for task-shaped

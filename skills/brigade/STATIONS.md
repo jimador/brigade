@@ -20,6 +20,7 @@ dish runs as the built-in `code` station, which is exactly today's fleet.
 - Profile fields
 - Recipe ledger
 - Station settings
+- Jobs
 - Kinds and routing
 - Lessons
 - Packets
@@ -355,6 +356,27 @@ own only for types and unknown keys, then checks the station as it would be with
 merged in, so a fragment that adds a kind with no `agent` fails. When an override is on,
 `brigade-config get kinds --json` names it as the source, like
 `override:preview.target=controller`.
+
+## Jobs
+
+A kind whose work is a long local job (a render, a transcription, a model run) names the proxy
+as its agent: `"agent": "brigade:brigade-proxy"` and `"heavyAgent": "brigade:brigade-proxy-heavy"`
+(`TIERS.md` § Proxy rungs). Its items carry a run recipe instead of a code packet: the plan item
+sets `recipe`, the `recipe_sha256` locked at plan approval, and the `resources` it leases
+(`SCHEMAS.md` § run_recipe and § plan).
+
+Execute launches the job and returns with the item `running` (`EXECUTE.md` § Jobs run by a
+proxy). `scripts/brigade-job` starts each job detached in its own process group and tracks it
+through files in `.brigade/dishes/<dish>/runs/<id>/`: `pid`, `started`, `heartbeat` and
+`exit`. The wrapper that writes them is a per-job process that ends with its job, not a
+daemon. `brigade-job watch --all` runs as a session monitor and prints a line when a job
+changes state; the session then resumes the item. A dead, stalled or timed-out job fails its
+item, and the ladder decides any retry.
+
+For job items, the proxy acts on the station's `resources` (one `brigade-coord res-acquire`
+per declared resource, with its kind, limit and unit) and `corrections` (only those the recipe
+lists, within their bounds). A proxy measures against the recipe's thresholds and never judges
+quality; reviewers keep that.
 
 ## Kinds and routing
 

@@ -33,6 +33,8 @@ ticket -> scouts (briefs) -> planner (PLAN.md: DAG of work items)
 
 **Inspector and verdict.** The inspector is an adversarial reviewer that checks one item's diff against its packet and rules PASS or FAIL in a verdict file. Nothing lands without a PASS from a fresh reviewer. See [Architecture](architecture.md).
 
+**Proxy.** A proxy runs one long local job, such as a render, from a run recipe locked with the plan. It starts the job in the background and returns, and a later call measures the result against the recipe's numbers and writes a report. It never decides whether the work is good; the inspector and reviewers do. See [Architecture](architecture.md#the-proxy).
+
 **Busser.** The busser is the cleanup role. After a dish is finished it clears the leftovers: merged item worktrees and branches, scratch folders and a stale lease. It runs a dry run first and removes only what it can prove is safe. See [Architecture](architecture.md#the-busser).
 
 ## The plan

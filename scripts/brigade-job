@@ -1,0 +1,634 @@
+#!/usr/bin/env node
+// brigade-job: starts a long job in the background and keeps track of it, so a dish can launch
+// something slow (a build, a benchmark, a training run), end its turn, and find out later how it
+// went. Each job lives in its own run folder under .brigade/dishes/<dish>/runs/<run-id>/.
+//
+// A launch starts a small wrapper process for that one job and returns at once. The wrapper
+// (this same script, run as "_wrap") starts the job, touches a heartbeat file while it runs,
+// enforces the wall-clock limit, and writes the exit file when the job ends. It is a per-job
+// process, not a daemon: it exits with its job.
+//
+// Usage:
+//   brigade-job launch <run-dir> [--max-wall <sec>] [--heartbeat-sec <n>] [--resource <name>]... -- <cmd> [args...]
+//   brigade-job status <run-dir> [--stale-sec <n>]
+//   brigade-job kill <run-dir> [--grace-sec <n>]
+//   brigade-job watch --all [--interval <sec>] [--once] [--count <n>]
+//   brigade-job tab <dish-slug> <tab-id> [--title <text>]
+//
+// launch, status, kill and tab print one JSON object on stdout (--json is accepted and ignored).
+// watch prints one plain line per state change.
+//
+// Exit codes: 0 ok, 2 usage error or a run folder outside .brigade/dishes/<dish>/runs/,
+// 3 kill refused to signal (the pid belongs to something else, to our own process group, or is <= 1).
+import { execFileSync, spawn } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SELF = fileURLToPath(import.meta.url)
+const SLUG = /^[a-z0-9][a-z0-9-]*$/
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const DEFAULT_HEARTBEAT_SEC = 15
+const DEFAULT_GRACE_SEC = 5
+const DEFAULT_INTERVAL_SEC = 15
+const STALE_RECHECK_MS = 1000
+const HINT = 'resume it with brigade-execute resume'
+
+function die(message, code = 2) {
+  console.error('brigade-job: ' + message)
+  process.exit(code)
+}
+
+function print(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n')
+}
+
+function now() {
+  return new Date().toISOString()
+}
+
+// ---- pure helpers (exported for tests) ----
+
+// The sha256 that identifies a command line: the hex digest of JSON.stringify(argv).
+export function cmdSha256(argv) {
+  return crypto.createHash('sha256').update(JSON.stringify(argv)).digest('hex')
+}
+
+// How long a heartbeat may go quiet before we call the job stalled.
+export function defaultStaleSec(heartbeatSec) {
+  return Math.max(3 * (Number(heartbeatSec) || DEFAULT_HEARTBEAT_SEC), 60)
+}
+
+// Reads the exit file's text into what it means: a number, timed-out, killed, or nothing yet.
+export function parseExit(text) {
+  if (text === null || text === undefined) return { exit: null, code: null, kind: 'none' }
+  const t = String(text).trim()
+  if (/^-?\d+$/.test(t)) return { exit: t, code: Number(t), kind: 'done' }
+  if (t === 'timed-out') return { exit: t, code: null, kind: 'timed-out' }
+  if (t === 'killed') return { exit: t, code: null, kind: 'killed' }
+  return { exit: t, code: null, kind: 'unknown' }
+}
+
+// The state of a run from what we observed. wrapper is 'ours' (alive and running our _wrap),
+// 'gone', or 'other' (alive but running something else, so the pid was reused).
+export function decideState({ exitText, wrapper, heartbeatAgeSec, staleSec }) {
+  const ex = parseExit(exitText)
+  if (ex.kind === 'done') return 'done'
+  if (ex.kind === 'timed-out') return 'timed-out'
+  if (ex.kind === 'killed' || ex.kind === 'unknown') return 'dead'
+  if (wrapper !== 'ours') return 'dead'
+  if (heartbeatAgeSec !== null && heartbeatAgeSec > staleSec) return 'stalled'
+  return 'running'
+}
+
+// The one line watch prints for a state change.
+export function changeLine(key, oldState, newState, exitCode) {
+  let line = 'brigade-job: ' + key + ' ' + oldState + ' -> ' + newState
+  if (newState === 'done' && exitCode !== null && exitCode !== undefined) line += ' (exit ' + exitCode + ')'
+  if (['done', 'timed-out', 'dead', 'stalled'].includes(newState)) line += '; ' + HINT
+  return line
+}
+
+// Splits a run folder path into its dish and run id when it sits exactly at
+// <dishes-root>/<dish>/runs/<run-id>, or returns null.
+export function runDirParts(dishesRoot, runDir) {
+  const rel = path.relative(dishesRoot, runDir)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+  const parts = rel.split(path.sep)
+  if (parts.length !== 3 || parts[1] !== 'runs') return null
+  if (!SLUG.test(parts[0]) || !RUN_ID.test(parts[2])) return null
+  return { dish: parts[0], runId: parts[2] }
+}
+
+// ---- repo and paths ----
+
+// The main checkout, even when run from inside a linked worktree. That is where .brigade/ lives.
+function mainRepo({ quiet = false } = {}) {
+  let common
+  try {
+    common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd: process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    if (quiet) return null
+    die('not inside a git repository')
+  }
+  return fs.realpathSync(path.dirname(common))
+}
+
+// The real path of p, even when its last few folders do not exist yet: the deepest existing
+// folder is resolved and the rest is joined back on.
+function canonical(p) {
+  const abs = path.resolve(p)
+  let head = abs
+  const tail = []
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(head), ...tail)
+    } catch {
+      const parent = path.dirname(head)
+      if (parent === head) return abs
+      tail.unshift(path.basename(head))
+      head = parent
+    }
+  }
+}
+
+// Checks a run folder argument and returns { runDir, dish, runId, repo, dishesRoot }.
+function checkRunDir(arg) {
+  if (!arg) die('missing <run-dir>')
+  const repo = mainRepo()
+  const dishesRoot = path.join(repo, '.brigade', 'dishes')
+  const runDir = canonical(arg)
+  const parts = runDirParts(dishesRoot, runDir)
+  if (!parts) die('run folder must be <main-repo>/.brigade/dishes/<dish>/runs/<run-id>: ' + runDir)
+  return { runDir, ...parts, repo, dishesRoot }
+}
+
+function readText(p) {
+  try {
+    return fs.readFileSync(p, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function readJson(p) {
+  const t = readText(p)
+  if (t === null) return null
+  try {
+    return JSON.parse(t)
+  } catch {
+    return null
+  }
+}
+
+function readPid(runDir) {
+  const t = readText(path.join(runDir, 'pid'))
+  if (t === null) return null
+  const n = Number(t.trim())
+  return Number.isInteger(n) ? n : null
+}
+
+function mtimeMs(p) {
+  try {
+    return fs.statSync(p).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+// Writes the exit file only when none exists yet, all at once, so the first writer wins and
+// a reader never sees a half-written file.
+function recordExit(runDir, value) {
+  const target = path.join(runDir, 'exit')
+  const tmp = path.join(runDir, '.exit.' + process.pid + '.' + Date.now() + '.tmp')
+  try {
+    fs.writeFileSync(tmp, String(value) + '\n')
+    fs.linkSync(tmp, target)
+    return true
+  } catch {
+    return false
+  } finally {
+    try { fs.unlinkSync(tmp) } catch {}
+  }
+}
+
+// ---- processes ----
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code === 'EPERM'
+  }
+}
+
+function commandOf(pid) {
+  try {
+    return execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    return null
+  }
+}
+
+// Every live (not zombie) process whose process group id is pgid.
+function groupMembers(pgid) {
+  let out = ''
+  try {
+    out = execFileSync('ps', ['-A', '-o', 'pid=,pgid=,stat='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {
+    return []
+  }
+  const pids = []
+  for (const line of out.split('\n')) {
+    const [p, g, stat] = line.trim().split(/\s+/)
+    if (Number(g) === pgid && !(stat || '').startsWith('Z')) pids.push(Number(p))
+  }
+  return pids
+}
+
+function ownPgid() {
+  try {
+    const n = Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }).trim())
+    return Number.isInteger(n) ? n : null
+  } catch {
+    return null
+  }
+}
+
+// 'ours' when the pid is alive and runs our wrapper for this run folder, 'gone' when nothing
+// has that pid, 'other' when something else does (the pid was reused).
+function wrapperState(pid, runDir) {
+  if (!pid || pid <= 1 || !alive(pid)) return 'gone'
+  const cmd = commandOf(pid)
+  if (cmd === null) return 'gone'
+  return cmd.includes('_wrap ' + runDir) ? 'ours' : 'other'
+}
+
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// ---- status ----
+
+function observe(runDir, staleSec) {
+  const pid = readPid(runDir)
+  const exitText = readText(path.join(runDir, 'exit'))
+  const wrapper = exitText === null ? wrapperState(pid, runDir) : (pid ? wrapperState(pid, runDir) : 'gone')
+  const hb = mtimeMs(path.join(runDir, 'heartbeat')) ?? mtimeMs(path.join(runDir, 'started'))
+  const heartbeatAgeSec = hb === null ? null : Math.max(0, Math.floor((Date.now() - hb) / 1000))
+  return { pid, exitText, wrapper, heartbeatAgeSec, state: decideState({ exitText, wrapper, heartbeatAgeSec, staleSec }) }
+}
+
+export function statusOf(runDir, { staleSec = null, recheckMs = STALE_RECHECK_MS } = {}) {
+  const job = readJson(path.join(runDir, 'job.json')) || {}
+  const stale = staleSec ?? defaultStaleSec(job.heartbeat_sec)
+  let o = observe(runDir, stale)
+  // A stale heartbeat could be one slow write: look once more after a short pause.
+  if (o.state === 'stalled') {
+    sleepMs(recheckMs)
+    o = observe(runDir, stale)
+  }
+  const ex = parseExit(o.exitText)
+  const startedText = (readText(path.join(runDir, 'started')) || '').trim() || job.launched || null
+  const startedMs = startedText ? Date.parse(startedText) : NaN
+  const endMs = ex.kind === 'none' ? Date.now() : (mtimeMs(path.join(runDir, 'exit')) ?? Date.now())
+  const elapsedSec = Number.isNaN(startedMs) ? null : Math.max(0, Math.floor((endMs - startedMs) / 1000))
+  const maxWall = typeof job.max_wall_sec === 'number' ? job.max_wall_sec : null
+  const liveChild = o.pid && o.pid > 1 && o.wrapper !== 'other'
+    ? groupMembers(o.pid).some((p) => p !== o.pid)
+    : false
+  return {
+    run_dir: runDir,
+    state: o.state,
+    pid: o.pid,
+    exit: ex.exit,
+    exit_code: ex.code,
+    started: startedText,
+    heartbeat_age_sec: o.heartbeatAgeSec,
+    stale_sec: stale,
+    max_wall_sec: maxWall,
+    elapsed_sec: elapsedSec,
+    past_max_wall: ex.kind === 'none' && maxWall !== null && elapsedSec !== null && elapsedSec > maxWall,
+    live_child: liveChild,
+  }
+}
+
+// ---- argument parsing ----
+
+function numberFlag(name, value, { min = 0 } = {}) {
+  const n = Number(value)
+  if (value === undefined || !Number.isFinite(n) || n < min) die(name + ' needs a number >= ' + min)
+  return n
+}
+
+// ---- commands ----
+
+function cmdLaunch(args) {
+  const dash = args.indexOf('--')
+  if (dash < 0) die('launch needs -- <cmd> [args...]')
+  const argv = args.slice(dash + 1)
+  if (argv.length === 0 || !argv[0]) die('launch needs a command after --')
+  const opts = args.slice(0, dash)
+  let runArg = null
+  let maxWall = null
+  let heartbeat = DEFAULT_HEARTBEAT_SEC
+  const resources = []
+  for (let i = 0; i < opts.length; i++) {
+    const a = opts[i]
+    if (a === '--max-wall') maxWall = numberFlag('--max-wall', opts[++i], { min: 1 })
+    else if (a === '--heartbeat-sec') heartbeat = numberFlag('--heartbeat-sec', opts[++i], { min: 1 })
+    else if (a === '--resource') {
+      const r = opts[++i]
+      if (!r) die('--resource needs a name')
+      resources.push(r)
+    } else if (a === '--json') continue
+    else if (a.startsWith('-')) die('unknown flag: ' + a)
+    else if (runArg === null) runArg = a
+    else die('unexpected argument: ' + a)
+  }
+  const { runDir: wanted, dish, dishesRoot } = checkRunDir(runArg)
+  fs.mkdirSync(wanted, { recursive: true })
+  // Check again now that it exists, in case a folder on the way was a symlink to elsewhere.
+  const runDir = fs.realpathSync(wanted)
+  if (!runDirParts(dishesRoot, runDir)) die('run folder resolves outside .brigade/dishes/*/runs/: ' + runDir)
+
+  const pidFile = path.join(runDir, 'pid')
+  if (fs.existsSync(pidFile)) {
+    const job = readJson(path.join(runDir, 'job.json')) || {}
+    print({
+      run_dir: runDir,
+      pid: readPid(runDir),
+      started: (readText(path.join(runDir, 'started')) || '').trim() || job.launched || null,
+      dish,
+      cmd_sha256: job.cmd_sha256 || null,
+      already: true,
+    })
+    return
+  }
+
+  const started = now()
+  const sha = cmdSha256(argv)
+  const job = {
+    argv,
+    cwd: process.cwd(),
+    cmd_sha256: sha,
+    max_wall_sec: maxWall,
+    heartbeat_sec: heartbeat,
+    launched: started,
+    dish,
+    resources,
+  }
+  fs.writeFileSync(path.join(runDir, 'job.json'), JSON.stringify(job, null, 2) + '\n')
+  const log = fs.openSync(path.join(runDir, 'wrap.log'), 'a')
+  const child = spawn(process.execPath, [SELF, '_wrap', runDir], {
+    cwd: runDir, detached: true, stdio: ['ignore', log, log],
+  })
+  fs.closeSync(log)
+  if (!child.pid) die('could not start the wrapper')
+  fs.writeFileSync(pidFile, child.pid + '\n')
+  child.unref()
+
+  const line = { run_dir: runDir, pid: child.pid, started, dish, cmd_sha256: sha }
+  if (resources.length) line.resources = resources
+  fs.appendFileSync(path.join(dishesRoot, dish, 'processes.jsonl'), JSON.stringify(line) + '\n')
+  print({ run_dir: runDir, pid: child.pid, started, dish, cmd_sha256: sha, already: false })
+}
+
+function cmdWrap(args) {
+  const runDir = args[0]
+  const job = readJson(path.join(runDir || '', 'job.json'))
+  if (!runDir || !job || !Array.isArray(job.argv) || job.argv.length === 0) die('_wrap needs a run folder with a job.json')
+  fs.writeFileSync(path.join(runDir, 'pid'), process.pid + '\n')
+  fs.writeFileSync(path.join(runDir, 'started'), now() + '\n')
+  const beat = () => {
+    try { fs.writeFileSync(path.join(runDir, 'heartbeat'), now() + '\n') } catch {}
+  }
+  beat()
+
+  const out = fs.openSync(path.join(runDir, 'stdout.log'), 'a')
+  const err = fs.openSync(path.join(runDir, 'stderr.log'), 'a')
+  const pgid = process.pid
+  let stopping = false
+  let child
+  try {
+    child = spawn(job.argv[0], job.argv.slice(1), { cwd: job.cwd || runDir, stdio: ['ignore', out, err] })
+  } catch (e) {
+    fs.appendFileSync(path.join(runDir, 'stderr.log'), 'brigade-job: could not start the job: ' + e.message + '\n')
+    recordExit(runDir, 127)
+    process.exit(0)
+  }
+
+  // Kill whatever is left in the job's process group, ourselves included, or just exit when
+  // nothing is left.
+  const finishGroup = () => {
+    if (groupMembers(pgid).some((p) => p !== process.pid)) {
+      try { process.kill(-pgid, 'SIGKILL') } catch {}
+    }
+    process.exit(0)
+  }
+
+  child.on('error', (e) => {
+    fs.appendFileSync(path.join(runDir, 'stderr.log'), 'brigade-job: could not start the job: ' + e.message + '\n')
+    recordExit(runDir, 127)
+    process.exit(0)
+  })
+  child.on('spawn', () => {
+    fs.writeFileSync(path.join(runDir, 'child_pid'), child.pid + '\n')
+    fs.writeFileSync(path.join(runDir, 'child_command'), (commandOf(child.pid) || '') + '\n')
+  })
+  child.on('exit', (code, signal) => {
+    recordExit(runDir, signal || code === null ? 'killed' : code)
+    if (stopping) finishGroup()
+    process.exit(0)
+  })
+
+  setInterval(beat, Math.max(1, Number(job.heartbeat_sec) || DEFAULT_HEARTBEAT_SEC) * 1000)
+
+  const stopGroup = () => {
+    stopping = true
+    try { process.kill(-pgid, 'SIGTERM') } catch {}
+    setTimeout(() => {
+      try { process.kill(-pgid, 'SIGKILL') } catch {}
+    }, DEFAULT_GRACE_SEC * 1000)
+  }
+
+  if (typeof job.max_wall_sec === 'number' && job.max_wall_sec > 0) {
+    setTimeout(() => {
+      // Record why first, so the job dying from our signal never reads as its own exit.
+      recordExit(runDir, 'timed-out')
+      stopGroup()
+    }, job.max_wall_sec * 1000)
+  }
+
+  // Asked to stop: record it, pass the signal on to the job once, and make sure it goes.
+  let forwarded = false
+  const onStop = (sig) => {
+    recordExit(runDir, 'killed')
+    stopping = true
+    if (forwarded) return
+    forwarded = true
+    try { child.kill(sig) } catch {}
+    setTimeout(() => {
+      try { process.kill(-pgid, 'SIGKILL') } catch {}
+    }, DEFAULT_GRACE_SEC * 1000)
+  }
+  process.on('SIGTERM', () => onStop('SIGTERM'))
+  process.on('SIGINT', () => onStop('SIGINT'))
+  process.on('SIGHUP', () => onStop('SIGHUP'))
+}
+
+function cmdStatus(args) {
+  let runArg = null
+  let staleSec = null
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--stale-sec') staleSec = numberFlag('--stale-sec', args[++i])
+    else if (a === '--json') continue
+    else if (a.startsWith('-')) die('unknown flag: ' + a)
+    else if (runArg === null) runArg = a
+    else die('unexpected argument: ' + a)
+  }
+  const { runDir } = checkRunDir(runArg)
+  print(statusOf(runDir, { staleSec }))
+}
+
+function cmdKill(args) {
+  let runArg = null
+  let grace = DEFAULT_GRACE_SEC
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--grace-sec') grace = numberFlag('--grace-sec', args[++i])
+    else if (a === '--json') continue
+    else if (a.startsWith('-')) die('unknown flag: ' + a)
+    else if (runArg === null) runArg = a
+    else die('unexpected argument: ' + a)
+  }
+  const { runDir: wanted, dishesRoot } = checkRunDir(runArg)
+  let runDir
+  try {
+    runDir = fs.realpathSync(wanted)
+  } catch {
+    die('no such run folder: ' + wanted)
+  }
+  if (!runDirParts(dishesRoot, runDir)) die('run folder resolves outside .brigade/dishes/*/runs/: ' + runDir)
+
+  const pid = readPid(runDir)
+  const refuse = (why) => {
+    print({ run_dir: runDir, killed: false, refused: why, pid })
+    process.exit(3)
+  }
+  if (pid === null) {
+    print({ run_dir: runDir, killed: false, state: statusOf(runDir, { recheckMs: 0 }).state })
+    return
+  }
+  if (pid <= 1) refuse('bad-pid')
+  if (pid === ownPgid() || pid === process.pid) refuse('own-group')
+
+  const who = wrapperState(pid, runDir)
+  if (who === 'other') refuse('command-mismatch')
+  if (who === 'gone' && groupMembers(pid).length === 0) {
+    print({ run_dir: runDir, killed: false, state: statusOf(runDir, { recheckMs: 0 }).state })
+    return
+  }
+
+  try { process.kill(-pid, 'SIGTERM') } catch {}
+  const deadline = Date.now() + grace * 1000
+  while (groupMembers(pid).length > 0 && Date.now() < deadline) sleepMs(100)
+  let signal = 'TERM'
+  if (groupMembers(pid).length > 0) {
+    signal = 'KILL'
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+    const hard = Date.now() + 2000
+    while (groupMembers(pid).length > 0 && Date.now() < hard) sleepMs(100)
+  }
+  recordExit(runDir, 'killed')
+  print({ run_dir: runDir, killed: true, signal })
+}
+
+// Every run folder that has a job.json or a pid file, as { key, runDir }.
+function listRuns(dishesRoot) {
+  const runs = []
+  let dishes = []
+  try { dishes = fs.readdirSync(dishesRoot) } catch { return runs }
+  for (const dish of dishes.sort()) {
+    if (!SLUG.test(dish)) continue
+    let ids = []
+    try { ids = fs.readdirSync(path.join(dishesRoot, dish, 'runs')) } catch { continue }
+    for (const id of ids.sort()) {
+      if (!RUN_ID.test(id)) continue
+      const runDir = path.join(dishesRoot, dish, 'runs', id)
+      if (fs.existsSync(path.join(runDir, 'job.json')) || fs.existsSync(path.join(runDir, 'pid'))) {
+        runs.push({ key: dish + '/' + id, runDir })
+      }
+    }
+  }
+  return runs
+}
+
+async function cmdWatch(args) {
+  let all = false
+  let once = false
+  let interval = DEFAULT_INTERVAL_SEC
+  let count = null
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--all') all = true
+    else if (a === '--once') once = true
+    else if (a === '--interval') interval = numberFlag('--interval', args[++i], { min: 0.1 })
+    else if (a === '--count') count = numberFlag('--count', args[++i], { min: 1 })
+    else die('unknown argument: ' + a)
+  }
+  if (!all) die('watch needs --all')
+  const repo = mainRepo({ quiet: true })
+  // Outside a git repo there are no runs to watch; a session monitor should stay quiet.
+  if (!repo) return
+  const dishesRoot = path.join(repo, '.brigade', 'dishes')
+  const startedAt = Date.now()
+  const known = new Map()
+  const scans = once ? 1 : count
+  for (let n = 0; scans === null || n < scans; n++) {
+    if (n > 0) await new Promise((r) => setTimeout(r, interval * 1000))
+    for (const { key, runDir } of listRuns(dishesRoot)) {
+      let st
+      try {
+        st = statusOf(runDir)
+      } catch {
+        continue
+      }
+      const before = known.get(key)
+      known.set(key, st.state)
+      if (before === st.state) continue
+      if (before === undefined && n === 0 && !once) {
+        const terminal = ['done', 'timed-out', 'dead'].includes(st.state)
+        const exitMtime = mtimeMs(path.join(runDir, 'exit'))
+        if (terminal && !(exitMtime !== null && exitMtime >= startedAt)) continue
+      }
+      process.stdout.write(changeLine(key, before ?? 'new', st.state, st.exit_code) + '\n')
+    }
+  }
+}
+
+function cmdTab(args) {
+  const pos = []
+  let title = null
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--title') {
+      title = args[++i]
+      if (title === undefined) die('--title needs text')
+    } else if (a === '--json') continue
+    else if (a.startsWith('--')) die('unknown flag: ' + a)
+    else pos.push(a)
+  }
+  const [dish, tabId] = pos
+  if (pos.length !== 2 || !dish || !tabId) die('usage: tab <dish-slug> <tab-id> [--title <text>]')
+  if (!SLUG.test(dish)) die('dish slug must match ' + SLUG + ': ' + dish)
+  const dishDir = path.join(mainRepo(), '.brigade', 'dishes', dish)
+  if (!fs.existsSync(dishDir)) die('no dish folder: ' + dishDir)
+  const line = { rex_tab: tabId, title, opened: now(), dish }
+  fs.appendFileSync(path.join(dishDir, 'processes.jsonl'), JSON.stringify(line) + '\n')
+  print(line)
+}
+
+const USAGE = 'usage: brigade-job <launch|status|kill|watch|tab> ... (see the header of this script)'
+
+export async function main(argv) {
+  const [command, ...args] = argv
+  if (command === 'launch') cmdLaunch(args)
+  else if (command === '_wrap') cmdWrap(args)
+  else if (command === 'status') cmdStatus(args)
+  else if (command === 'kill') cmdKill(args)
+  else if (command === 'watch') await cmdWatch(args)
+  else if (command === 'tab') cmdTab(args)
+  else die(USAGE)
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === SELF) {
+  await main(process.argv.slice(2))
+}

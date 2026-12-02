@@ -14,10 +14,13 @@ conformance of the artifacts it reviews.
   - `ticket`
   - `plan`
   - `packet`
+  - `run_recipe`
   - `brief`
   - `cleanup_report`
   - `research`
   - `report`
+  - `proxy_report`
+  - `processes`
   - `verdict`
   - `plan_check`
   - `analyst`
@@ -126,7 +129,7 @@ writing: ste-80                    # optional: the writing preset the packets ar
 intake:                            # reconciliation decisions from the intake sweep
   - { ticket: <id>, decision: absorb|cross-reference|leave, note: <one line> }
 items:                             # the DAG, one entry per work item
-  - { slug: <item-slug>, status: todo|dispatched|in_review|rework|done|blocked,
+  - { slug: <item-slug>, status: todo|dispatched|running|in_review|rework|done|blocked,
       depends_on: [<slug>...], heavy: false, contract: false, files: [<path>...],
       attempts: [{ model: haiku|sonnet|opus|frontier|planner,
                    trigger: initial|fail-retry|escalation|answer-retry,
@@ -161,6 +164,15 @@ Optional additions (schema stays 1; a plan without them validates as before):
   rebuilt for this item, copied from the execute ledger's `reconstructed` list and corrected by
   an artifact scan. An entry may be the full path, the `reports/<file>` part or the bare file
   name. Every rebuilt cook report must be listed (see the `report` type's "Rebuilt reports").
+- Job fields on an item (optional), for an item that launches a local job instead of a cook:
+  `recipe` (the repo-relative path of the item's `run_recipe`, such as
+  `.brigade/dishes/<dish>/recipes/<item>.md`) with its `recipe_sha256`, and `resources`, all as
+  described under Resources, outputs, recipes and budgets below (the recipe never repeats the
+  resources); `run_dir` (the launched job's `.brigade/dishes/<dish>/runs/<run-id>` folder) and
+  `attempt` (the ladder rung to launch next, from 1).
+- `status: running`: the item's job is launched and not yet reported. Like `dispatched`, it is
+  not finished, so the dish is not done while any item is running. A running item must carry
+  `run_dir`.
 - `cause` on an attempt — why it ended, when `result` is not `done`.
 - `reason` on an attempt — only when `trigger: escalation`: why the ladder moved up.
 - `trigger: answer-retry` — re-dispatch on the same rung after the Planner answered a
@@ -326,6 +338,41 @@ line. A word is a space-separated token with a letter or digit in it; list marke
 `1. `, `- [ ] `) and bold markers are not words, and a backtick span counts as one. A sentence
 is reported on the line where it starts.
 
+### `run_recipe`: a job item's locked recipe (`recipes/<item>.md`)
+
+Producer: Planner, with the plan. Consumers: the proxy (launches and measures from it),
+Inspector (plan check). The recipe is locked with the approved plan: the item carries
+`recipe: <path>` and `recipe_sha256: <sha256 of the file>`. Lists and objects are inline JSON
+on one line.
+
+---
+doc: run_recipe
+schema: 1
+dish: <dish-slug>
+item: <item-slug>
+role: planner
+model: <model id that wrote this file>
+created: 2026-07-04T03:10:00Z
+tool: acme-train                  # the program the job runs
+tool_version: 2.1.0               # optional
+command: ["acme-train", "--config", "configs/small.json", "--out", "out/model"]   # argv, no shell
+inputs: ["data/train.csv"]
+params: {"epochs": 3, "seed": 7}
+outputs: ["out/model"]
+metrics: [{"name": "accuracy", "command": "acme-eval out/model", "threshold": ">= 0.9"}]
+corrections: [{"name": "learning_rate", "bounds": "0.0001..0.01"}]
+maxWallSec: 3600                  # becomes brigade-job launch --max-wall
+---
+
+Required: `tool`, `command` (a non-empty JSON list of strings, run as argv with no shell),
+`inputs`, `outputs` (lists), `params` (an object), `metrics`, `corrections` and `maxWallSec`
+(a positive whole number of seconds; camelCase, the one exception to snake_case keys). Every
+metric needs `name` and `threshold`; `command` says how to measure it. Every correction needs
+`name` and `bounds`, the range the proxy may move it within. A `resources` key fails: resources
+sit on the plan item only. Changing a recipe after approval changes its hash, and the plan item
+whose `recipe_sha256` no longer matches fails validation; re-approve the plan to change it.
+Body: `## Notes` (optional). Budget: ≤ 40 lines.
+
 ### `brief` — scout research answer (`briefs/<n>-<topic>.md`)
 
 Producer: scout. Consumers: Planner (packet-writing), Inspector (plan check).
@@ -370,7 +417,7 @@ model: script
 created: 2026-07-04T03:10:00Z
 mode: dry-run                     # dry-run|apply
 finished: true                    # false = the dish is not finished, so nothing is listed
-removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest|cache|store", "path": "...", "bytes": 0}]
+removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest|cache|store|job|resource", "path": "...", "bytes": 0}]
 kept: [{"path": "refs/heads/main", "reason": "protected"}]
 refused: [{"path": "/path/to/worktree-root/x--y", "reason": "dirty"}]
 would_remove: []                  # dry run: the rows --apply may act on
@@ -381,7 +428,10 @@ extra: {"finished_because": "acceptance-verdict", "budget_used_pct": 41.2, "budg
 Kept reasons: `protected` (main, the delivery or default branch), `not-created-by-dish`, `not-contained` (not an ancestor of main
 or the delivery branch, which includes squash merges), `checked-out`, `unknown` (a dish file the
 busser does not recognise), `not-stored` (a run folder that lists artifacts), `retention`,
-`lease-recent`, `lease-unreadable`, `gone`, `bad-entry`, `changed-since-dry-run: <why>`,
+`lease-recent`, `lease-unreadable`, `gone`, `bad-entry`, `job-running` (a registry run still
+running within its max wall; its run folder stays), `job-stalled` (alive but its heartbeat is
+stale), `job-unreadable` (brigade-job could not report on it), `job-not-ours` (a registry
+line whose run folder is not under this dish's `runs/`), `changed-since-dry-run: <why>`,
 `remove-failed: <git>`, and for the artifact store `predates-dish` (a store row older than the
 dish), `cache-not-disposable` (a cache the plan did not mark disposable, with `bytes`),
 `not-disposable` and `not-pruned`. Refused reasons: `dirty`, `symlink`, `outside-roots`, `checked-out` (a
@@ -396,8 +446,17 @@ store rows the reason `brigade-store` gave (`dot-dot`, `outside-root`, `symlink-
 `budget_basis` (`store.budgetGb`, `storage.budgetGb`, `busser.diskBudgetGb` or `disk`),
 `budget_used_pct` and `budget_warning` (true at 90% or more), and with an artifact store
 `bytes_freed_store` (bytes `brigade-store prune` freed; 0 on a dry run) and `caches` (every
-cache seen, `[{ "path", "bytes", "disposable" }]`). The validator rejects a missing `mode`, a `mode` other than
-`dry-run|apply`, a non-object `extra`, a list row with no `path`, and a dry run with non-zero
+cache seen, `[{ "path", "bytes", "disposable" }]`). When the dish has a processes registry (`processes.jsonl`) it also
+writes `stopped` (run folder paths stopped through `brigade-job kill`), `released`
+(`[{"name": "<resource>", "run_dir": "..."}]`, leases freed through `brigade-coord res-break
+--dead`), both `[]` in a dry run, and `tabs_listed` (`[{"tab": "<id>", "title": "...",
+"opened": "<ISO>"}]`, terminal tabs the dish opened; never closed). Its rows: `{"kind": "job",
+"path": "<run-dir>", "state": "...", "bytes": 0}` for a finished job whose process group still
+runs or one past its max wall, and `{"kind": "resource", "path": "<run-dir>", "name":
+"<resource>", "bytes": 0}` for a lease held by a dead run. The validator rejects a missing `mode`, a `mode` other than
+`dry-run|apply`, a non-object `extra`, a list row with no `path`, a non-list
+`extra.stopped`, `extra.released` or `extra.tabs_listed`, a `released` row without `name`
+and `run_dir`, and a dry run with non-zero
 `bytes_freed`. Body: one `## Summary` line. Budget: none.
 
 **Abandoned marker.** `.brigade/dishes/<slug>/ABANDONED` is a one-line text file, the date and
@@ -511,6 +570,80 @@ sha, an unknown class (compared without case, as the store does) or an entry mis
 fails; a copy of the validator that cannot load `scripts/lib/store.mjs` fails any report that
 lists artifacts rather than passing it unchecked. `brigade-scope --report <file> --item
 <slug>` flags an artifact whose `name` is outside the item's `outputs`.
+
+### `proxy_report`: a proxy's job report (`reports/<item>-proxy.md`)
+
+Producer: proxy, at resume, from `brigade-job status` and the recipe's metric commands.
+Consumers: Planner (decides what the numbers mean), Inspector, analyst. A proxy runs one job
+from its recipe and reports measurements, never judgements. Lists and objects are inline JSON
+on one line.
+
+---
+doc: proxy_report
+schema: 1
+dish: <dish-slug>
+item: <item-slug>
+role: proxy
+model: <model id that wrote this file>
+created: 2026-07-04T03:10:00Z
+run_id: train-1
+run_dir: .brigade/dishes/<dish-slug>/runs/train-1
+status: done                      # done|failed
+state: done                       # done|dead|stalled|timed-out|running, from brigade-job status
+recipe_sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855   # 64 hex
+metrics: [{"name": "accuracy", "value": 0.93, "unit": "ratio", "tool": "acme-eval", "tool_version": "2.1.0", "threshold": ">= 0.9", "result": "pass"}]
+corrections: [{"name": "learning_rate", "applied": 0.001, "bounds": "0.0001..0.01"}]
+artifacts: [{"id": "0123456789abcdef", "name": "out/model", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "class": "final"}]
+cost: {"wall_sec": 812}
+---
+
+`status: done` means the job finished (`state: done`) and its metrics were measured; anything
+else is `failed`, and `failed` with `dead`, `stalled` or `timed-out` is a valid report.
+`run_id` is the last folder of `run_dir`; `recipe_sha256` is the hash of the recipe the job
+ran. Each metric carries `name`, `value` (null when nothing was measured), `threshold` (copied
+from the recipe) and `result` (`pass|fail`: the value against the threshold, nothing more);
+`unit`, `tool` and `tool_version` are optional. Each correction carries `name`, `applied` and
+`bounds`. Each artifact needs `id` (the 16-hex row id `brigade-store put` prints), `name`, `sha256` (64 hex) and `class` (one of `brigade-store classes`), the same rules as a cook report's stored artifacts. `cost` is an object
+with `wall_sec`; other keys are open.
+
+The validator fails the words `verdict`, `quality`, `score`, `winner` and `approved` used as a
+key or part of one (`quality_score`), in any case: a frontmatter key at any depth, a key inside
+an inline value, or `word:` at the start of a body line. Lines inside a fenced code block are
+verbatim tool output and are not read as keys. Body sections, in order: `## Summary` (what ran
+and how it ended, ≤ 5 lines), `## Evidence` (verbatim `brigade-job status` output and each
+metric command's output, fenced). Budget: ≤ 60 lines.
+
+### `processes`: the job registry (`processes.jsonl` and `runs/<run-id>/`)
+
+Not a validated doc type. Producer: `scripts/brigade-job`. Consumers: the busser (what a dish
+launched and which run folders to sweep) and the proxy (finds its run and reads its state). It
+always lives in the main checkout's `.brigade/`, found through the git common dir, so a job
+launched from a linked worktree is recorded there too.
+
+`.brigade/dishes/<dish>/processes.jsonl` is append-only, one JSON object per line. `launch`
+writes one line per job; `tab` writes one per Rex terminal tab the dish opened (nothing closes
+tabs):
+
+{"run_dir": "/path/to/repo/.brigade/dishes/<dish-slug>/runs/train-1", "pid": 4242, "started": "2026-07-04T03:10:00Z", "dish": "<dish-slug>", "cmd_sha256": "<hex>", "resources": ["gpu"]}
+{"rex_tab": "<tab-id>", "title": "train", "opened": "2026-07-04T03:11:00Z", "dish": "<dish-slug>"}
+
+`run_dir` is the realpath of the run folder, `cmd_sha256` the sha256 of `JSON.stringify(argv)`,
+and `resources` appears only when launch was given `--resource`.
+
+A run folder is exactly `.brigade/dishes/<dish>/runs/<run-id>/` (dish `^[a-z0-9][a-z0-9-]*$`, run
+id `^[A-Za-z0-9][A-Za-z0-9._-]*$`). Its files:
+
+| file | written by | holds |
+|---|---|---|
+| `job.json` | launch | `{"argv", "cwd", "cmd_sha256", "max_wall_sec", "heartbeat_sec", "launched", "dish", "resources"}` |
+| `pid` | launch, then the wrapper | the wrapper's pid, which is also the job's process group id |
+| `started` | wrapper | ISO time the wrapper started |
+| `heartbeat` | wrapper | ISO time, touched every `heartbeat_sec` |
+| `child_pid`, `child_command` | wrapper | the job's pid and its `ps -o command=` line, right after spawn |
+| `stdout.log`, `stderr.log`, `wrap.log` | wrapper | the job's output; the wrapper's own output |
+| `exit` | wrapper or `brigade-job kill` | once: the exit code, `timed-out` or `killed` |
+
+A run folder with a `pid` file is never launched again.
 
 ### `verdict` — inspector review (`reports/<item>-verdict.md`)
 

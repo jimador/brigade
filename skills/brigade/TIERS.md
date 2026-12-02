@@ -10,6 +10,7 @@ configured default (★★ out of the box), **brigade light** for ★.
 - Reading the table
 - Difficult planning
 - Station floors and triggers
+- Proxy rungs
 - Choosing and recording a tier
 - Overriding individual rows
 - Tier tuning (the efficiency flywheel)
@@ -128,6 +129,23 @@ beside them, in its station profile (`STATIONS.md`):
 A kind with neither field follows the tier's rows. The code station declares neither, so
 code floors and triggers stay exactly as written here, and the risk table stays add-only on
 every station.
+
+## Proxy rungs
+
+A station kind that runs a local job (a render, a model run) instead of cooking code names a
+proxy as its agent. Its ladder has two rungs, at every tier, and `workflows/config.js` holds the
+same pair in `DEFAULT_AGENTS`:
+
+| Rung | Agent | Model | Role key |
+|------|-------|-------|----------|
+| proxy | `brigade:brigade-proxy` | haiku | `models.proxy` |
+| heavy proxy | `brigade:brigade-proxy-heavy` | sonnet | `models.proxyHeavy` |
+
+The kind sets `agent` to the proxy and `heavyAgent` to the heavy proxy. The tier's ladder
+shape still applies (cheap rungs, then the heavy rung), and `heavy: true` on the kind starts on
+the heavy proxy. A proxy only measures against the recipe's thresholds and never rules on
+quality, so a haiku proxy is allowed where a haiku reviewer is not; the inspector and the
+reviewers stay sonnet or stronger.
 
 ## Choosing and recording a tier
 
