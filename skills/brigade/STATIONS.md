@@ -122,6 +122,31 @@ and `config/config-java.md`) and `python` (`config/config-python.json` and
 `config/config-python.md`). Each sets the verify command and evidence patterns for its
 toolchain and carries cook guidance for the language. Pick one per dish or per item.
 
+### Media station
+
+The plugin ships `media` (`config/config-media.json`, guidance in `config/config-media.md`) for
+short video: identity, plate, keyframe, i2v, v2v-insert, asset3d, layout, comp, restore, audio,
+assembly and qa. Generation kinds run on the proxies with champion review; scripting kinds and
+qa run on `brigade:brigade-media-cook`, and `brigade:brigade-media-critic` is its comparative
+judge. The Planner reads the media rules V1 to V6 (`packet.rules`, `templates/media-rules.md`)
+and the seed lessons in `templates/media-notes.md` when drafting media packets, and copies the
+quality bar (`review.bar`) into the dish before approval.
+
+Its metric ids, all measured by `scripts/brigade-media-check`: `wer`, `sync_offset_ms`,
+`sync_confidence`, `identity_similarity`, `loudness_lufs`, `true_peak_dbtp`, `black_frames`,
+`frozen_frames`, `cuts`, `fps`, `frames`, `duration_s`, `width`, `height`
+(`brigade-media-check metrics` prints units and directions).
+
+It declares two settings that matter most. `privacy.hostedJudging` is `local-only` by default:
+champion review runs the local judge, reviews read metadata only, the qa rubric is off and the
+station's `toolGuard` refuses image and video reads for subagents; `people-free-only` and
+`allowed` open hosted judging step by step. `judge.localCommand` names the local vision runner.
+
+The local judge, `brigade-media-check judge --bar <bar> --a <pack> --b <pack> --lens <id> --out
+<verdict.md>`, sends the two packs, labelled only A and B, to that runner and writes a
+comparative verdict. The runner must run on this machine; Brigade ships no model. With no runner
+set it exits 3, "judge unavailable".
+
 ## Profile fields
 
 `brigade-config doctor` checks every station file, and the resolved config as a whole:
@@ -186,6 +211,10 @@ field name, one per line.
 | `storage.budgetGb` | The disk the store may use, in GB. |
 | `storage.minFreeGb` | Free disk to keep, in GB. |
 | `storage.patterns` | Paths that go to the store instead of git. |
+| `toolGuard` | Tool calls refused for subagents while the station is active: `reason`, `denyReads`, `denyTools`. |
+| `toolGuard.reason` | The refusal text a guarded agent sees. |
+| `toolGuard.denyReads` | Regular expressions over a file path; a matching Read is refused. |
+| `toolGuard.denyTools` | Regular expressions over a tool name; a matching tool is refused. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
 | `review.lenses` | Extra review lenses for this station. |
 | `review.lenses.id` | The lens id. |

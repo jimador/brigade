@@ -1,0 +1,810 @@
+{
+  "kinds": [
+    {
+      "id": "identity",
+      "agent": "brigade:brigade-proxy",
+      "heavyAgent": "brigade:brigade-proxy-heavy",
+      "compare": "champion",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "identity_similarity",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" identity {reference} {clip}",
+          "threshold": 0.8,
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "plate",
+      "agent": "brigade:brigade-media-cook",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "black_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "keyframe",
+      "agent": "brigade:brigade-proxy",
+      "heavyAgent": "brigade:brigade-proxy-heavy",
+      "compare": "champion",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "identity_similarity",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" identity {reference} {clip}",
+          "threshold": 0.8,
+          "required": false
+        }
+      ],
+      "forbid": [
+        "A still image panned, zoomed or cross-faded to stand in for generated motion."
+      ]
+    },
+    {
+      "id": "i2v",
+      "agent": "brigade:brigade-proxy",
+      "heavyAgent": "brigade:brigade-proxy-heavy",
+      "compare": "champion",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "black_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "frozen_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "cuts",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "identity_similarity",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" identity {reference} {clip}",
+          "threshold": 0.8,
+          "required": false
+        }
+      ],
+      "forbid": [
+        "A still image panned, zoomed or cross-faded to stand in for generated motion.",
+        "Frame interpolation with minterpolate; frame rate goes from 16 to 24 fps only by a frame interpolation model."
+      ]
+    },
+    {
+      "id": "v2v-insert",
+      "agent": "brigade:brigade-proxy",
+      "heavyAgent": "brigade:brigade-proxy-heavy",
+      "compare": "champion",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "black_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "frozen_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "cuts",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "identity_similarity",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" identity {reference} {clip}",
+          "threshold": 0.8,
+          "required": false
+        }
+      ],
+      "forbid": [
+        "A still image panned, zoomed or cross-faded to stand in for generated motion.",
+        "Frame interpolation with minterpolate; frame rate goes from 16 to 24 fps only by a frame interpolation model."
+      ]
+    },
+    {
+      "id": "asset3d",
+      "agent": "brigade:brigade-media-cook",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "prompt": "../skills/brigade/templates/media-overlay-asset3d.md"
+    },
+    {
+      "id": "layout",
+      "agent": "brigade:brigade-media-cook",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "prompt": "../skills/brigade/templates/media-overlay-layout.md"
+    },
+    {
+      "id": "comp",
+      "agent": "brigade:brigade-media-cook",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "black_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "frozen_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "cuts",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        }
+      ],
+      "prompt": "../skills/brigade/templates/media-overlay-comp.md",
+      "forbid": [
+        "Moving, scaling or warping the subject to fake motion or contact.",
+        "Sprites or cut-out stills pasted over the plate in place of generated or rendered motion.",
+        "Frozen frames: holding or repeating a frame to hide a defect or pad a beat.",
+        "Dropped frames: cutting frames out to hide a defect or fix timing."
+      ]
+    },
+    {
+      "id": "restore",
+      "agent": "brigade:brigade-proxy",
+      "heavyAgent": "brigade:brigade-proxy-heavy",
+      "compare": "champion",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "black_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "frozen_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        }
+      ],
+      "forbid": [
+        "Frame interpolation with minterpolate; frame rate goes from 16 to 24 fps only by a frame interpolation model."
+      ]
+    },
+    {
+      "id": "audio",
+      "agent": "brigade:brigade-proxy",
+      "heavyAgent": "brigade:brigade-proxy-heavy",
+      "compare": "champion",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "loudness_lufs",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": "-17..-15",
+          "required": true
+        },
+        {
+          "name": "true_peak_dbtp",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": -1,
+          "required": true
+        },
+        {
+          "name": "wer",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" wer {clip} --script {script}",
+          "threshold": 0.1,
+          "required": false
+        }
+      ],
+      "prompt": "../skills/brigade/templates/media-overlay-audio.md"
+    },
+    {
+      "id": "assembly",
+      "agent": "brigade:brigade-media-cook",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "black_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "loudness_lufs",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": "-17..-15",
+          "required": true
+        },
+        {
+          "name": "true_peak_dbtp",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": -1,
+          "required": true
+        },
+        {
+          "name": "sync_offset_ms",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" syncnet {clip}",
+          "threshold": 45,
+          "required": false
+        },
+        {
+          "name": "sync_confidence",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" syncnet {clip}",
+          "threshold": 3,
+          "required": false
+        }
+      ],
+      "prompt": "../skills/brigade/templates/media-overlay-assembly.md",
+      "forbid": [
+        "Frame interpolation with minterpolate; frame rate goes from 16 to 24 fps only by a frame interpolation model."
+      ]
+    },
+    {
+      "id": "qa",
+      "agent": "brigade:brigade-media-cook",
+      "evidence": [
+        "media-metrics",
+        "media-text"
+      ],
+      "metrics": [
+        {
+          "name": "black_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "frozen_frames",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": 0,
+          "required": true
+        },
+        {
+          "name": "loudness_lufs",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": "-17..-15",
+          "required": true
+        },
+        {
+          "name": "true_peak_dbtp",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" qa {clip} --spec {spec}",
+          "threshold": -1,
+          "required": true
+        },
+        {
+          "name": "wer",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" wer {clip} --script {script}",
+          "threshold": 0.1,
+          "required": false
+        },
+        {
+          "name": "sync_offset_ms",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" syncnet {clip}",
+          "threshold": 45,
+          "required": false
+        },
+        {
+          "name": "sync_confidence",
+          "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" syncnet {clip}",
+          "threshold": 3,
+          "required": false
+        }
+      ],
+      "rubric": true
+    }
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "media-metrics",
+        "patterns": [
+          "brigade-media-check\\s+(qa|wer|syncnet|identity|judge|metrics)\\b",
+          "\\bffprobe\\b",
+          "\\bebur128\\b"
+        ]
+      },
+      {
+        "id": "media-text",
+        "patterns": [
+          "\\.(json|jsonl|txt|md|csv|log)\\b"
+        ]
+      }
+    ]
+  },
+  "packet": {
+    "template": "../skills/brigade/templates/media-packet.md",
+    "rules": "../skills/brigade/templates/media-rules.md",
+    "rulePrefix": "V",
+    "sizeBar": {
+      "files": 3,
+      "lines": 120
+    }
+  },
+  "handoff": {
+    "review": [
+      "The champion of each target, with its evidence pack and the scores for every bar dimension.",
+      "Every metric line for the champions, with the tool and version that measured it.",
+      "Each comparison the judge could not run, and why.",
+      "The recipe ledger rows added in this dish.",
+      "Disk use against the budget, and what the store holds as superseded."
+    ]
+  },
+  "resources": [
+    {
+      "name": "gpu",
+      "kind": "capacity",
+      "unit": "GB"
+    },
+    {
+      "name": "blender",
+      "kind": "mutex",
+      "limit": 1
+    },
+    {
+      "name": "disk",
+      "kind": "budget",
+      "unit": "GB"
+    }
+  ],
+  "storage": {
+    "classes": [
+      {
+        "id": "source",
+        "keep": "forever",
+        "note": "Original footage and references. Never pruned."
+      },
+      {
+        "id": "champion",
+        "keep": "forever",
+        "note": "The current best output of each target."
+      },
+      {
+        "id": "superseded",
+        "keep": "forever",
+        "note": "Previous champions, kept so a promotion can be undone."
+      },
+      {
+        "id": "intermediate",
+        "keep": "until handoff",
+        "note": "Frames, mattes and losing takes."
+      },
+      {
+        "id": "scratch",
+        "keep": "until the dish ends",
+        "note": "Temporary files a run leaves behind."
+      }
+    ],
+    "minFreeGb": 20,
+    "patterns": [
+      "*.mp4",
+      "*.mov",
+      "*.mkv",
+      "*.webm",
+      "*.wav",
+      "*.flac",
+      "*.exr",
+      "*.safetensors",
+      "frames/",
+      "mattes/",
+      "renders/"
+    ]
+  },
+  "review": {
+    "bar": "../skills/brigade/templates/media-bar.md",
+    "lenses": [
+      {
+        "id": "integration",
+        "title": "Integration",
+        "lens": "Does the subject sit in the plate: light, colour, grain, focus and edges match, with no halo or matte line."
+      },
+      {
+        "id": "contact",
+        "title": "Contact and shadow",
+        "lens": "Where the subject touches the world: feet, hands, shadows and occlusion. Hunt for floating, sliding or a missing shadow."
+      },
+      {
+        "id": "motion",
+        "title": "Motion and weight",
+        "lens": "Does movement carry weight and follow through, or does it slide, pop, stutter or freeze."
+      },
+      {
+        "id": "character",
+        "title": "Character",
+        "lens": "Is the subject the same individual in every frame: shape, markings, proportions and face."
+      },
+      {
+        "id": "framing",
+        "title": "Framing",
+        "lens": "Is the subject big in frame and the camera calm, with the action readable at phone size."
+      },
+      {
+        "id": "story",
+        "title": "Story beat",
+        "lens": "Does the shot land the beat the script asks for, in the time it has."
+      },
+      {
+        "id": "sound",
+        "title": "Sound",
+        "lens": "Dialogue clear, sync tight, music and effects restrained, loudness on target."
+      },
+      {
+        "id": "shortcuts",
+        "title": "Shortcuts",
+        "lens": "Hunt for a forbidden shortcut: a moved, scaled or warped subject, a sprite, a frozen or dropped frame, minterpolate, a still standing in for motion."
+      }
+    ]
+  },
+  "knowledge": {
+    "tag": "media"
+  },
+  "corrections": [
+    {
+      "name": "sync-offset",
+      "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" sync-offset {clip} {measurements} --max-ms {maxMs} --out {out}",
+      "bounds": {
+        "maxMs": 120
+      }
+    },
+    {
+      "name": "beat-align",
+      "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" beat-align {music} {beats} {marks} --max-stretch {maxStretchPercent} --out {out}",
+      "bounds": {
+        "maxStretchPercent": 6
+      }
+    }
+  ],
+  "settings": [
+    {
+      "name": "privacy.hostedJudging",
+      "type": "enum",
+      "values": [
+        "local-only",
+        "people-free-only",
+        "allowed"
+      ],
+      "default": "local-only",
+      "description": "Whether frames or contact sheets may go to a hosted model for judging: local-only keeps every picture on this machine."
+    },
+    {
+      "name": "judge.localCommand",
+      "type": "string",
+      "default": "",
+      "description": "The local vision runner the local judge calls; Brigade ships no model, so this stays empty until you install one."
+    },
+    {
+      "name": "adapters.syncnet",
+      "type": "string",
+      "default": "",
+      "description": "The local lip sync command the syncnet check runs; empty means the check reports unavailable."
+    },
+    {
+      "name": "adapters.identity",
+      "type": "string",
+      "default": "",
+      "description": "The local image embedding command the identity check runs; empty means the check reports unavailable."
+    }
+  ],
+  "overrides": [
+    {
+      "when": {
+        "setting": "privacy.hostedJudging",
+        "in": [
+          "local-only"
+        ]
+      },
+      "set": {
+        "kinds": [
+          {
+            "id": "identity",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+            }
+          },
+          {
+            "id": "keyframe",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+            }
+          },
+          {
+            "id": "i2v",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+            }
+          },
+          {
+            "id": "v2v-insert",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+            }
+          },
+          {
+            "id": "restore",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+            }
+          },
+          {
+            "id": "audio",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+            }
+          },
+          {
+            "id": "qa",
+            "agent": "brigade:brigade-media-cook",
+            "rubric": false
+          }
+        ],
+        "review": {
+          "outputsRead": "metadata"
+        },
+        "toolGuard": {
+          "reason": "Media privacy is local-only: frames, clips and sound stay on this machine. Read the metric lines from brigade-media-check, or ask for the local judge, instead of opening the file.",
+          "denyReads": [
+            "\\.(png|jpe?g|webp|gif|bmp|tiff?|exr|heic|avif|mp4|mov|m4v|mkv|webm|avi|wav|flac|aiff?|mp3|m4a)$"
+          ],
+          "denyTools": [
+            "^mcp__.*(upload|attach|share|publish|image|vision)",
+            "^Artifact"
+          ]
+        }
+      }
+    },
+    {
+      "when": {
+        "setting": "privacy.hostedJudging",
+        "in": [
+          "people-free-only"
+        ]
+      },
+      "set": {
+        "kinds": [
+          {
+            "id": "identity",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic",
+              "requireLabels": [
+                "people-free"
+              ],
+              "fallback": {
+                "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+              }
+            }
+          },
+          {
+            "id": "keyframe",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic",
+              "requireLabels": [
+                "people-free"
+              ],
+              "fallback": {
+                "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+              }
+            }
+          },
+          {
+            "id": "i2v",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic",
+              "requireLabels": [
+                "people-free"
+              ],
+              "fallback": {
+                "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+              }
+            }
+          },
+          {
+            "id": "v2v-insert",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic",
+              "requireLabels": [
+                "people-free"
+              ],
+              "fallback": {
+                "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+              }
+            }
+          },
+          {
+            "id": "restore",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic",
+              "requireLabels": [
+                "people-free"
+              ],
+              "fallback": {
+                "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+              }
+            }
+          },
+          {
+            "id": "audio",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic",
+              "requireLabels": [
+                "people-free"
+              ],
+              "fallback": {
+                "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-media-check\" judge"
+              }
+            }
+          },
+          {
+            "id": "qa",
+            "agent": "brigade:brigade-media-cook",
+            "rubric": false
+          }
+        ],
+        "review": {
+          "outputsRead": "metadata"
+        }
+      }
+    },
+    {
+      "when": {
+        "setting": "privacy.hostedJudging",
+        "in": [
+          "allowed"
+        ]
+      },
+      "set": {
+        "kinds": [
+          {
+            "id": "identity",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic"
+            }
+          },
+          {
+            "id": "keyframe",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic"
+            }
+          },
+          {
+            "id": "i2v",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic"
+            }
+          },
+          {
+            "id": "v2v-insert",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic"
+            }
+          },
+          {
+            "id": "restore",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic"
+            }
+          },
+          {
+            "id": "audio",
+            "agent": "brigade:brigade-proxy",
+            "compare": {
+              "mode": "champion",
+              "agent": "brigade:brigade-media-critic"
+            }
+          }
+        ],
+        "review": {
+          "outputsRead": "full"
+        },
+        "evidence": {
+          "kinds": [
+            {
+              "id": "media-metrics",
+              "patterns": [
+                "brigade-media-check\\s+(qa|wer|syncnet|identity|judge|metrics)\\b",
+                "\\bffprobe\\b",
+                "\\bebur128\\b"
+              ]
+            },
+            {
+              "id": "media-text",
+              "patterns": [
+                "\\.(json|jsonl|txt|md|csv|log)\\b"
+              ]
+            },
+            {
+              "id": "media-contact-sheet",
+              "patterns": [
+                "contact[-_ ]?sheet",
+                "\\.(png|jpe?g|webp)\\b"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
