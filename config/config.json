@@ -35,6 +35,9 @@
     "diskBudgetGb": null,
     "staleLeaseHours": 24
   },
+  "leases": {
+    "waitMinutes": 30
+  },
   "circuitBreaker": {
     "maxLadderExhausts": 2,
     "maxTotalFails": 4

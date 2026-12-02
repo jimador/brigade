@@ -270,6 +270,21 @@
       ],
       "type": "object"
     },
+    "LeaseSettings": {
+      "additionalProperties": {},
+      "description": "How execute waits for a shared resource (a lease on a GPU, a render slot, a budget).",
+      "properties": {
+        "waitMinutes": {
+          "description": "Minutes an item waits for a resource that other dishes hold before execute reports it blocked. Waiting on an item of the same run never times out, since that item always ends.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "waitMinutes"
+      ],
+      "type": "object"
+    },
     "Policy": {
       "additionalProperties": {},
       "properties": {
@@ -1129,6 +1144,10 @@
       },
       "type": "object"
     },
+    "leases": {
+      "$ref": "#/definitions/LeaseSettings",
+      "description": "Resource leases: how long an item waits for a resource other dishes hold."
+    },
     "mainBranch": {
       "type": "string"
     },
@@ -1414,7 +1433,8 @@
     "prTemplate",
     "prompts",
     "writing",
-    "busser"
+    "busser",
+    "leases"
   ],
   "type": "object"
 }

@@ -35,6 +35,9 @@
       "diskBudgetGb": null,
       "staleLeaseHours": 24
     },
+    "leases": {
+      "waitMinutes": 30
+    },
     "circuitBreaker": {
       "maxLadderExhausts": 2,
       "maxTotalFails": 4
@@ -264,6 +267,7 @@
     "busser.keepScratchDays": "defaults",
     "busser.diskBudgetGb": "defaults",
     "busser.staleLeaseHours": "defaults",
+    "leases.waitMinutes": "defaults",
     "circuitBreaker.maxLadderExhausts": "defaults",
     "circuitBreaker.maxTotalFails": "defaults",
     "graphite.restack": "defaults",
@@ -337,6 +341,11 @@
       "layer": "global",
       "file": "<fixture>/home/config.json",
       "present": false
+    },
+    {
+      "layer": "userConfig",
+      "file": null,
+      "present": true
     },
     {
       "layer": "team",

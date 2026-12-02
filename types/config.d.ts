@@ -101,6 +101,17 @@ export interface BusserSettings {
   [key: string]: unknown
 }
 
+/** How execute waits for a shared resource (a lease on a GPU, a render slot, a budget). */
+export interface LeaseSettings {
+  /**
+   * Minutes an item waits for a resource that other dishes hold before execute reports it
+   * blocked. Waiting on an item of the same run never times out, since that item always ends.
+   * @exclusiveMinimum 0
+   */
+  waitMinutes: number
+  [key: string]: unknown
+}
+
 /**
  * Where fleet transitions go, one JSON line each: appended to a file, or written to the stdin
  * of a command given as argv (no shell). Sending never blocks the fleet; a failure produces one
@@ -207,6 +218,8 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   writing: Writing
   /** The busser: the cleanup role that sweeps finished dishes. */
   busser: BusserSettings
+  /** Resource leases: how long an item waits for a resource other dishes hold. */
+  leases: LeaseSettings
   events?: Events
   /** Values for each station's own settings: stationSettings.<station>.<dotted name>. */
   stationSettings?: Record<string, Record<string, unknown>>
