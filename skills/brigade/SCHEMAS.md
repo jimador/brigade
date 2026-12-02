@@ -157,6 +157,10 @@ Optional additions (schema stays 1; a plan without them validates as before):
   station. An item without it runs in the plan's station. Unlike the plan key, `brigade-validate`
   rejects an item station that no config location defines (`brigade-config stations` lists
   them).
+- `reconstructed` on an item (optional, a list of paths): the artifacts the landing steward
+  rebuilt for this item, copied from the execute ledger's `reconstructed` list and corrected by
+  an artifact scan. An entry may be the full path, the `reports/<file>` part or the bare file
+  name. Every rebuilt cook report must be listed (see the `report` type's "Rebuilt reports").
 - `cause` on an attempt — why it ended, when `result` is not `done`.
 - `reason` on an attempt — only when `trigger: escalation`: why the ladder moved up.
 - `trigger: answer-retry` — re-dispatch on the same rung after the Planner answered a
@@ -463,6 +467,7 @@ commands:                         # every Verify command run, in order
 findings_addressed: []            # rework only: finding id → how resolved
 ledger: <path|null>               # working-memory ledger, when the dispatch carried one
 artifacts: []                     # optional: outputs stored outside git, see "Stored artifacts" below
+reconstructed_by: steward         # only on a report the landing steward rebuilt, see "Rebuilt reports" below
 ---
 
 Body sections, in order: `## Summary` (what changed, why, ≤ 5 lines), `## Evidence`
@@ -473,9 +478,26 @@ part and what you assumed; leave it out when nothing was unclear; ≤ 8 lines), 
 `status: blocked` a `## Blocked` section stating exactly what contradicted the packet.
 Authority: the working tree and the commands' real output. Budget: ≤ 120 lines.
 
+**Red runs.** When `## Evidence` shows a red run (a fixed bug put back, a contract clause broken
+on purpose) it names what was broken on a line starting `mutation:`, fenced or not, so a reader
+can repeat it: `mutation: return 0 instead of n in widget()`. `brigade-validate` warns when
+Evidence uses the word "red" or any form of "falsify" and has no `mutation:` line. The execute
+workflow counts any warning as an invalid report, so in practice the line is required.
+
 `committed: false` (optional; absent means true) says a policy refusal blocked `git commit` and
 the packet's files are staged on the item branch; `## Evidence` quotes the refusal. The steward
 commits them before landing.
+
+**Rebuilt reports.** When the cook's report is missing or fails validation, the landing steward
+may rebuild it from the cook's structured return. It keeps an invalid original by copying it to
+`<report>.invalid` before writing, puts `reconstructed_by: steward` in the rebuilt file's
+frontmatter, and names the path in its `reconstructed` return; the planner mirrors that list
+into the plan item's `reconstructed:`. A rebuild carries no command output, so it is never the
+cook's evidence: its `## Evidence` says the evidence was not preserved. `brigade-validate`
+fails a report that has a `.invalid` original beside it but no `reconstructed_by:` line, and,
+when the report sits in a dish's `reports/` folder next to `PLAN.md`, a rebuilt report (either
+mark) whose plan item is `done` but does not list it under `reconstructed:`. An item still in
+flight is not held to the list, since the planner writes `done` and the list together.
 
 **Stored artifacts.** An item whose work is an output kept outside git (a render, a dataset)
 stores it with `scripts/brigade-store put` and lists each stored row as

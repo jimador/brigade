@@ -966,12 +966,53 @@ function fencedSectionLines(body, heading) {
 
 // W4: a report whose Evidence claims a red (failing-first) run or a falsification should name
 // the mutation it made on a `mutation:` line, fenced or not, so a reader can repeat it.
+// SCHEMAS.md (report, "Red runs") and the packet template tell the cook to write that line.
 function checkRedRun(body, warnings) {
   const evidence = fencedSectionLines(body, '## Evidence')
   if (evidence === null) return
   const claims = evidence.some((l) => /\bred\b/i.test(l) || /falsif/i.test(l))
   if (claims && !evidence.some((l) => /^\s*mutation:/.test(l))) {
     warnings.push('report claims a red run but names no mutation: line')
+  }
+}
+
+// A report the landing steward rebuilt, because the cook's own file was missing or invalid,
+// has to be on record as a rebuild. Two things mark one: a `reconstructed_by:` line in its
+// frontmatter, or the cook's original kept beside it as `<report>.invalid`. A kept original
+// with no marker is an error, since the rebuild would pass for the cook's own evidence. When the
+// report sits in a dish's reports/ folder next to PLAN.md and its item is `done` there, the item
+// must also list it under `reconstructed:`, the planner's copy of the execute ledger's list. The
+// planner writes `done` and that list in the same step after the run, so an item still in flight
+// is not held to it yet; otherwise a fresh rebuild would fail every sibling agent's stop hook. A
+// report outside a dish, or one whose dish has no PLAN.md, is checked for the marker only.
+function checkRebuiltReport(file, fm, problems) {
+  const marked = fmValue(fm, 'reconstructed_by') !== null
+  const kept = fs.existsSync(`${file}.invalid`)
+  if (!marked && !kept) return
+  const name = path.basename(file)
+  if (kept && !marked) {
+    problems.push(`the cook's original is kept beside this report as ${name}.invalid, but the report has no reconstructed_by: line; a rebuilt report must say it was rebuilt`)
+  }
+  const dir = path.dirname(file)
+  if (path.basename(dir) !== 'reports') return
+  const planFile = path.join(path.dirname(dir), 'PLAN.md')
+  let plan
+  try {
+    plan = parsePlan(fs.readFileSync(planFile, 'utf8'))
+  } catch {
+    return
+  }
+  const slug = plainValue(fm, 'item')
+  const item = plan.items.find((i) => i.slug === slug)
+  if (!item || item.status !== 'done') return
+  const raw = item.raw ? item.raw.reconstructed : undefined
+  const listed = raw === undefined ? [] : String(raw).replace(/^\[|\]$/g, '').split(',')
+    .map((e) => e.trim().replace(/^(["'])(.*)\1$/, '$2').replace(/\\/g, '/'))
+    .filter((e) => e !== '')
+  const want = `reports/${name}`
+  if (!listed.some((e) => e === name || e === want || e.endsWith(`/${want}`))) {
+    const why = marked ? 'it has a reconstructed_by: line' : `${name}.invalid sits beside it`
+    problems.push(`report was rebuilt (${why}) but PLAN.md item ${slug} does not list ${want} under reconstructed:`)
   }
 }
 
@@ -1970,6 +2011,7 @@ function validateFile(file, ticketPath = null) {
       }
       if (artifacts.present) reportArtifactProblems(artifacts, problems)
       checkRedRun(body, warnings)
+      checkRebuiltReport(file, fm, problems)
       break
     }
     case 'verdict': {
