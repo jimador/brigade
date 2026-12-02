@@ -19,7 +19,7 @@ exec38_test_execute_md() {
   grep -q 'A dish cannot enter handoff while any item is `running`' "$f" || fail "EXECUTE.md does not hold handoff while a job runs"
   grep -q 'resume: \[<run-dir>\]' "$f" || fail "EXECUTE.md does not say to re-invoke execute with resume"
   grep -q 'brigade-job status <run-dir>' "$f" || fail "EXECUTE.md does not name brigade-job status as a resume trigger"
-  for state in dead stalled timed-out; do grep -q "`$state`" "$f" || fail "EXECUTE.md does not document the $state failure state"; done
+  for state in dead stalled timed-out; do grep -q '`'"$state"'`' "$f" || fail "EXECUTE.md does not document the $state failure state"; done
 }
 
 run_test exec38_test_resume_arg
