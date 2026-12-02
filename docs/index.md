@@ -22,7 +22,7 @@ It works with Notion, ClickUp, an Obsidian vault, or a plain folder of markdown 
 
 ### Get started
 
-- [Quickstart](quickstart.md): from nothing to a landed change in ten minutes, using a local board.
+- [Quickstart](quickstart.md): from nothing to a landed change in about ten minutes, using a local board.
 - [Installation](installation.md): requirements, installing, updating, and upgrading open work.
 - [Concepts](concepts.md): the nouns Brigade uses, one or two sentences each.
 

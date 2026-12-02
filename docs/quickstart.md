@@ -5,6 +5,18 @@ description: Go from nothing to a landed, reviewed change in about ten minutes, 
 
 This page takes you from a fresh install to one ticket cooked, inspected and landed on a delivery branch. You use the local board, a folder of markdown files, so there is no service to connect and no token to set.
 
+## Before you start
+
+You need:
+
+- **Claude Code** with plugin support.
+- **git**.
+- **Node**, for the helper scripts.
+- **python3**, for the git-hygiene guard hook.
+- **A git repo** to work in. If the folder is not a git repo yet, onboarding offers to run `git init` with one empty commit after you approve its plan.
+
+[Installation](installation.md#requirements) lists the optional tools.
+
 ## Install the plugin
 
 ```bash
@@ -12,7 +24,7 @@ claude plugin marketplace add jimador/brigade
 claude plugin install brigade@brigade
 ```
 
-Requirements and other ways to install are on [Installation](installation.md).
+Other ways to install are on [Installation](installation.md).
 
 ## Make a board
 
@@ -105,7 +117,7 @@ Close the session mid-run and open a new one, then say `continue the dish`. Stat
 
 ## What to change first
 
-- **Tier.** Two-star is the default. Say `brigade heavy` for one dish on a stronger model, or run `/brigade:tier three-star` to change the repo. See [Tiers](tiers.md).
+- **Tier.** Two-star is the repo default, and [Tiers](tiers.md) recommends keeping it. Say `brigade heavy` to run one dish at three-star.
 - **Parallelism.** Set `maxParallel` in config if four cooks at once is too much for your machine or your test suite. See [Configuration](configuration.md).
 - **A rule the cooks keep missing.** Add it once as a prompt override instead of repeating it every dish. See [Overrides](overrides.md).
 
