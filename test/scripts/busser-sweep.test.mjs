@@ -102,8 +102,14 @@ function makeItem(fx, slug, item, merge = 'merge', { record = true } = {}) {
   return { branch, wt }
 }
 
-function makeDelivery(fx, slug) {
+// The dish's delivery branch, cut from main. With ahead, it carries one commit main lacks, so
+// the busser has to keep it.
+function makeDelivery(fx, slug, { ahead = false } = {}) {
   git(fx.repo, 'branch', 'feat/' + slug, 'main')
+  if (ahead) {
+    const commit = git(fx.repo, 'commit-tree', '-p', 'feat/' + slug, '-m', 'unmerged delivery work', 'HEAD^{tree}')
+    git(fx.repo, 'update-ref', 'refs/heads/feat/' + slug, commit)
+  }
 }
 
 function snapshot(fx) {
@@ -144,7 +150,7 @@ test('a dry run prints the report shape and changes nothing', () => {
 test('protected, unrecorded, squash-merged and dirty rows are kept or refused', () => {
   const fx = makeRepo()
   makeDish(fx, 'acme', { items: [{ slug: 'a', status: 'done' }] })
-  makeDelivery(fx, 'acme')
+  makeDelivery(fx, 'acme', { ahead: true })
   recordBranch(fx, 'acme', 'main-rec', 'main')
   recordBranch(fx, 'acme', 'del-rec', 'feat/acme')
   // A recorded branch checked out in a worktree outside the worktree root is protected.
@@ -159,7 +165,8 @@ test('protected, unrecorded, squash-merged and dirty rows are kept or refused', 
   const r = run(fx, ['--dish', 'acme'])
   assert.equal(r.code, 0, r.err)
   assert.equal(reasonOf(r.json.kept, 'refs/heads/main'), 'protected')
-  assert.equal(reasonOf(r.json.kept, 'refs/heads/feat/acme'), 'protected')
+  // A delivery branch main does not hold yet is kept, even when a report names it.
+  assert.equal(reasonOf(r.json.kept, 'refs/heads/feat/acme'), 'not-contained')
   assert.equal(reasonOf(r.json.refused, 'refs/heads/wip/acme/out'), 'checked-out')
   assert.equal(reasonOf(r.json.kept, 'refs/heads/wip/acme/stray'), 'not-created-by-dish')
   assert.equal(reasonOf(r.json.kept, 'refs/heads/wip/acme/squashed'), 'not-contained')
@@ -340,7 +347,7 @@ test('the validator rejects a missing mode and a non-object extra, and accepts u
 test('apply removes merged clean work, keeps a branch that moved, and never touches protected branches', () => {
   const fx = makeRepo()
   makeDish(fx, 'acme')
-  makeDelivery(fx, 'acme')
+  makeDelivery(fx, 'acme', { ahead: true })
   recordBranch(fx, 'acme', 'del-rec', 'feat/acme')
   const clean = makeItem(fx, 'acme', 'clean')
   const moved = makeItem(fx, 'acme', 'moved')

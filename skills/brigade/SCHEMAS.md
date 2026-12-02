@@ -514,9 +514,9 @@ bytes_freed: 0                    # always 0 for a dry run
 extra: {"finished_because": "acceptance-verdict", "budget_used_pct": 41.2, "budget_warning": false}
 ---
 
-Kept reasons: `protected` (main, the delivery or default branch), `not-created-by-dish`, `not-contained` (not an ancestor of main
-or the delivery branch, which includes squash merges), `checked-out`, `unknown` (a dish file the
-busser does not recognise), `not-stored` (a run folder that lists artifacts), `retention`,
+Kept reasons: `protected` (main or the default branch, also when the plan names one as its delivery branch), `not-created-by-dish`, `not-contained` (an item branch that is not an ancestor of main
+or the delivery branch, or a delivery branch that is not an ancestor of main; squash merges count as not contained), `checked-out`, `unknown` (a dish file the
+busser does not recognise and Brigade does not write), `not-stored` (a run folder that lists artifacts), `retention`,
 `lease-recent`, `lease-unreadable`, `gone`, `bad-entry`, `job-running` (a registry run still
 running within its max wall; its run folder stays), `job-stalled` (alive but its heartbeat is
 stale), `job-unreadable` (brigade-job could not report on it), `job-not-ours` (a registry
@@ -524,8 +524,8 @@ line whose run folder is not under this dish's `runs/`), `changed-since-dry-run:
 `remove-failed: <git>`, and for the artifact store `predates-dish` (a store row older than the
 dish), `cache-not-disposable` (a cache the plan did not mark disposable, with `bytes`),
 `not-disposable` and `not-pruned`. Refused reasons: `dirty`, `symlink`, `outside-roots`, `checked-out` (a
-recorded branch checked out in a worktree the dish does not own, or a worktree created after the
-dish finished), and for `--manifest` rows `tracked`, `not-ignored`, `inside-worktree` and
+recorded branch or the delivery branch checked out in a worktree the dish does not own, including
+the main checkout, or a worktree created after the dish finished), and for `--manifest` rows `tracked`, `not-ignored`, `inside-worktree` and
 `off-limits`, for `disposable_caches` rows the same reasons plus `outside-roots`, and for
 store rows the reason `brigade-store` gave (`dot-dot`, `outside-root`, `symlink-out`,
 `path-mismatch`, `bad-id`). A manifest-only run writes no report; its `dish` is null.

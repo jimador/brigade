@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // brigade-busser: clears the table after a dish. It looks at finished dishes and lists what
 // is safe to clean up: item worktrees and item branches the dish recorded that are already
-// merged and clean, the dish folder's scratch, and the dish's own leftover coordination lease.
+// merged and clean, the delivery branch and its worktree once main holds all of it, the dish
+// folder's scratch, and the dish's own leftover coordination lease.
 // When the dish kept a processes registry (processes.jsonl, written by brigade-job), it also
 // stops the dish's finished jobs that left processes behind, frees resource leases held by its
 // dead runs, and lists the terminal tabs it opened (it never closes them).
@@ -53,9 +54,15 @@ const JOB_OVER = ['done', 'timed-out', 'dead']
 
 // Folders inside a dish that are scratch by name. Everything else in the dish folder is
 // either the durable record (DURABLE) or something we don't recognise, which we keep.
+// DURABLE holds every name Brigade itself writes straight into a dish folder that is not
+// scratch: the plan and its page, the design and context notes, the retro, the event log, the
+// PR body, the station lesson proposal, the quality bar, recipes, champion records and their
+// comparison folders, and the designer's prototypes.
 const SCRATCH = ['runs', 'frames', 'tmp', 'scratch']
-const DURABLE = new Set(['PLAN.md', 'plan.html', 'INTENT.md', 'ABANDONED', 'DESIGN.md', 'analyst.md',
-  'briefs', 'packets', 'reports', 'state', 'research', 'processes.jsonl'])
+const DURABLE = new Set(['PLAN.md', 'plan.html', 'INTENT.md', 'ABANDONED', 'DESIGN.md', 'CONTEXT.md', 'analyst.md',
+  'events.jsonl', 'pr-body.md', 'lesson-proposal.md', 'bar.md',
+  'briefs', 'packets', 'reports', 'state', 'research', 'processes.jsonl',
+  'recipes', 'champions', 'compare', 'prototypes'])
 
 function die(message) {
   console.error('brigade-busser: ' + message)
@@ -403,7 +410,8 @@ function survey(ctx, slug) {
   }
 
   for (const branch of [...recorded].sort()) {
-    if (!ctx.branches.has(branch)) continue
+    // The delivery branch gets a look of its own below, even when a report names it.
+    if (!ctx.branches.has(branch) || branch === state.delivery) continue
     const ref = 'refs/heads/' + branch
     if (protectedNames.has(branch)) {
       report.kept.push({ path: ref, reason: 'protected' })
@@ -431,6 +439,8 @@ function survey(ctx, slug) {
     if (wt) report.would_remove.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
     report.would_remove.push({ kind: 'branch', path: ref, branch, bytes: 0 })
   }
+
+  surveyDelivery(ctx, state, report)
 
   // Branches and worktrees that look like this dish's but that it never recorded.
   const looksLikeDish = (name) => name.split('/').some((seg) => seg === slug || (deliverySlug && seg === deliverySlug))
@@ -478,6 +488,53 @@ function survey(ctx, slug) {
   surveyStore(ctx, slug, state, report)
   surveyCaches(ctx, state, report)
   return { report, state }
+}
+
+// Whether a worktree holding the delivery branch is the dish's own: under the worktree root,
+// not the main checkout, and made by git before the dish finished. Anything else is live work.
+function ownDeliveryWorktree(ctx, state, wtPath) {
+  const real = realOrNull(wtPath)
+  return Boolean(real && ctx.wtRootReal && inside(real, ctx.wtRootReal) && real !== ctx.root &&
+    worktreeCreatedAt(wtPath) <= state.finishedAt)
+}
+
+// The dish's delivery branch and the worktree it sits in. Cook reports never record it, so it
+// needs its own look, or a finished dish's delivery branch and worktree would be left behind
+// without a word. They may go only when main already holds every commit of the branch (a squash
+// merge doesn't count) and the worktree is the dish's own and clean. Otherwise the branch is
+// listed as kept or refused, so a person can see it. Main and the default branch stay protected.
+function surveyDelivery(ctx, state, report) {
+  const branch = state.delivery
+  if (!branch || !ctx.branches.has(branch)) return
+  const ref = 'refs/heads/' + branch
+  if (branch === ctx.main || branch === ctx.defaultBranch) {
+    report.kept.push({ path: ref, reason: 'protected' })
+    return
+  }
+  const holders = ctx.worktrees.filter((w) => w.branch === branch)
+  const live = holders.find((w) => !ownDeliveryWorktree(ctx, state, w.path))
+  if (live) {
+    report.refused.push({ path: ref, reason: 'checked-out' })
+    const real = realOrNull(live.path)
+    if (real && real !== ctx.root && ctx.wtRootReal && inside(real, ctx.wtRootReal)) {
+      report.refused.push({ path: live.path, reason: 'checked-out' })
+    }
+    return
+  }
+  const wt = holders.length > 0 ? holders[0].path : null
+  const check = isContained(wt, branch, { root: ctx.root, targets: [ctx.main] })
+  if (check.reason === 'not-contained') {
+    report.kept.push({ path: ref, reason: 'not-contained' })
+    if (wt) report.kept.push({ path: wt, reason: 'not-contained' })
+    return
+  }
+  if (!check.contained) {
+    report.refused.push({ path: wt || ref, reason: check.reason })
+    if (wt) report.kept.push({ path: ref, reason: 'checked-out' })
+    return
+  }
+  if (wt) report.would_remove.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
+  report.would_remove.push({ kind: 'branch', path: ref, branch, bytes: 0 })
 }
 
 // A run folder is scratch unless its run lists artifacts it produced. There is no artifact
@@ -926,6 +983,15 @@ function storeBudget(ctx) {
 // remove, or the reason it is not.
 function recheck(ctx, slug, row, state) {
   const allowed = [ctx.wtRoot, state.dir]
+  if (row.kind === 'branch' && state.delivery && row.branch === state.delivery) {
+    // The delivery branch: still not main or the default branch, not checked out anywhere now
+    // that its worktree is gone, and still wholly inside main.
+    if (!localBranches(ctx.root).has(row.branch)) return 'gone'
+    if ([ctx.main, ctx.defaultBranch].includes(row.branch)) return 'protected'
+    if (worktrees(ctx.root).some((w) => w.branch === row.branch)) return 'checked-out'
+    const check = isContained(null, row.branch, { root: ctx.root, targets: [ctx.main] })
+    return check.contained ? null : check.reason
+  }
   if (row.kind === 'branch') {
     const recorded = recordedBranches(state.dir)
     if (!recorded.has(row.branch)) return 'not-created-by-dish'
@@ -940,11 +1006,18 @@ function recheck(ctx, slug, row, state) {
   if (row.kind === 'worktree') {
     const real = realOrNull(row.path)
     if (!ctx.wtRootReal || !real || !inside(real, ctx.wtRootReal)) return 'outside-roots'
-    if (!recordedBranches(state.dir).has(row.branch)) return 'not-created-by-dish'
+    const delivery = Boolean(state.delivery && row.branch === state.delivery)
+    if (delivery) {
+      if (real === ctx.root) return 'checked-out'
+      if ([ctx.main, ctx.defaultBranch].includes(row.branch)) return 'protected'
+    } else if (!recordedBranches(state.dir).has(row.branch)) return 'not-created-by-dish'
     const wt = worktrees(ctx.root).find((w) => realOrNull(w.path) === real)
     if (!wt || wt.branch !== row.branch) return 'changed'
     if (worktreeCreatedAt(row.path) > state.finishedAt) return 'checked-out'
-    const check = isContained(row.path, row.branch, { root: ctx.root, targets: [ctx.main, state.delivery] })
+    // A delivery branch counts as merged only once main holds it; an item branch may sit in
+    // main or in the delivery branch.
+    const targets = delivery ? [ctx.main] : [ctx.main, state.delivery]
+    const check = isContained(row.path, row.branch, { root: ctx.root, targets })
     return check.contained ? null : check.reason
   }
   if (row.kind === 'scratch') {
