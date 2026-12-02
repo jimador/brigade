@@ -394,6 +394,27 @@ function kindReviewerProblems(config, agentModelOf) {
   return problems
 }
 
+// Every comparison judge is a reviewer, whatever its name, so the same haiku rule applies to
+// kinds[].compare.agent and kinds[].compare.fallback.agent. A judge command has no model
+// class, so it always passes.
+function compareJudgeProblems(config, agentModelOf) {
+  const problems = []
+  const kinds = Array.isArray(config.kinds) ? config.kinds : []
+  for (const kind of kinds) {
+    if (!isPlainObject(kind) || !isPlainObject(kind.compare)) continue
+    for (const [label, judge] of [['compare', kind.compare], ['compare.fallback', kind.compare.fallback]]) {
+      if (!isPlainObject(judge) || typeof judge.agent !== 'string') continue
+      const agent = judge.agent
+      const bare = agent.startsWith('brigade:') ? agent.slice('brigade:'.length) : agent
+      const mapped = isPlainObject(config.models) ? config.models[bare] : null
+      const fileModel = agentModelOf(bare)
+      const model = [agent, mapped, fileModel].find((m) => typeof m === 'string' && /haiku/i.test(m))
+      if (model) problems.push('kinds[' + kind.id + '].' + label + '.agent is a comparison judge ("' + agent + '") on a haiku-class model (' + model + '); judges must be sonnet or stronger')
+    }
+  }
+  return problems
+}
+
 // Checks a kind's inline agent, the agentSpec the hooks module registers at run time. Its name
 // must be one Claude Code can register under the plugin, it must not shadow a shipped agent
 // (shipped agents keep their static files), its prompt file must hold something, and a
@@ -429,6 +450,42 @@ function agentSpecProblems(config) {
     }
   }
   return problems
+}
+
+// The champion review settings in the merged config: critics is null or a whole number of 1
+// or more, gating is true or false, and scoreRecord is null or a path.
+function reviewCompareProblems(config) {
+  const compare = isPlainObject(config.review) ? config.review.compare : undefined
+  if (compare === undefined) return []
+  if (!isPlainObject(compare)) return ['review.compare must be an object with critics, gating and scoreRecord']
+  const problems = []
+  if (compare.critics !== null && compare.critics !== undefined && !(Number.isInteger(compare.critics) && compare.critics >= 1)) {
+    problems.push('review.compare.critics must be null (one critic per station review lens) or a whole number, 1 or more (got ' + JSON.stringify(compare.critics) + ')')
+  }
+  if (compare.gating !== undefined && typeof compare.gating !== 'boolean') {
+    problems.push('review.compare.gating must be true or false (got ' + JSON.stringify(compare.gating) + ')')
+  }
+  if (compare.scoreRecord !== null && compare.scoreRecord !== undefined && !isSentence(compare.scoreRecord)) {
+    problems.push('review.compare.scoreRecord must be null or a path to a saved brigade-judge-score output (got ' + JSON.stringify(compare.scoreRecord) + ')')
+  }
+  return problems
+}
+
+// True when a file holds a passing brigade-judge-score output: its --json object with
+// result "PASS", or its text output, whose last result line reads exactly "result: PASS".
+function holdsPassingScore(file) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return false
+  }
+  try {
+    const data = JSON.parse(text)
+    if (isPlainObject(data)) return data.result === 'PASS'
+  } catch {}
+  const results = text.split(/\r?\n/).filter((line) => line.startsWith('result:'))
+  return results.length > 0 && results[results.length - 1] === 'result: PASS'
 }
 
 // Settings: names must not nest inside each other, enum settings need values, and defaults
@@ -577,6 +634,7 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
     checkField(spec, config[name], name, problems)
   }
   problems.push(...kindReviewerProblems(config, agentModelOf))
+  problems.push(...compareJudgeProblems(config, agentModelOf))
   problems.push(...agentSpecProblems(config))
   problems.push(...settingsProblems(config.settings))
   const { problems: valueProblems, declared } = stationSettingValues(config, stationId)
@@ -605,6 +663,7 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
     }
     inner.push(...kindReviewerProblems(patched, agentModelOf))
     inner.push(...agentSpecProblems(patched))
+    inner.push(...compareJudgeProblems(patched, agentModelOf))
     for (const p of inner) if (!problems.includes(p)) problems.push('overrides[' + i + '] would leave the profile broken: ' + p)
   })
   return problems
@@ -813,6 +872,10 @@ function withAbsolutePaths(data, file) {
       if (isPlainObject(kind.agentSpec) && 'prompt' in kind.agentSpec) kind.agentSpec = { ...kind.agentSpec, prompt: abs(kind.agentSpec.prompt) }
       return kind
     })
+  }
+  // The saved judge score sits next to the file that points at it.
+  if (isPlainObject(out.review) && isPlainObject(out.review.compare) && typeof out.review.compare.scoreRecord === 'string') {
+    out.review = { ...out.review, compare: { ...out.review.compare, scoreRecord: abs(out.review.compare.scoreRecord) } }
   }
   if (isPlainObject(out.review) && typeof out.review.bar === 'string') out.review = { ...out.review, bar: abs(out.review.bar) }
   return out
@@ -1541,6 +1604,10 @@ function validate() {
       }
     }
   }
+  for (const problem of reviewCompareProblems(config)) {
+    const source = sourceOfProblem(problem, provenance, layers)
+    problems.push({ layer: source ? source.name : 'merged', file: source ? source.file : null, problem })
+  }
   if (config.gate != null && !Array.isArray(config.gate)) {
     problems.push({ layer: 'merged', file: null, problem: 'gate must be an array of shell commands' })
   }
@@ -1967,12 +2034,39 @@ function printPrompt(name) {
 // resolved tier is three-star. Field data showed no first-attempt quality gain over
 // two-star, so the operator should pick three-star per dish on purpose, not by default.
 function doctorNotes() {
-  const { config, provenance } = resolveConfig()
+  const { config, provenance, layers } = resolveConfig()
   const notes = []
   for (const name of halfBoundEnvNames()) notes.push(`${name} looks like a config key but matches none, so it is ignored`)
   if (config.tier === 'three-star') {
     notes.push(`tier is three-star (set by ${provenance.tier || 'defaults'}); three-star showed no first-attempt quality gain over two-star in field data — prefer it per dish (TIERS.md)`)
   }
+  notes.push(...reviewCompareNotes(config, layers))
+  return notes
+}
+
+// Advice on judge gating. Only the operator turns gating on, from a personal source, and only
+// once a scored judge benchmark has passed, so doctor says when either is not true. A relative
+// scoreRecord from a file was already made absolute against that file's folder; one from the
+// environment or --set is read against the repo root.
+function reviewCompareNotes(config, layers) {
+  const notes = []
+  for (const layer of layers) {
+    const compare = layer.present && isPlainObject(layer.data) && isPlainObject(layer.data.review) ? layer.data.review.compare : undefined
+    if (isPlainObject(compare) && compare.gating === true && SHARED_SOURCE.test(layer.name)) {
+      notes.push(`review.compare.gating is set true by ${layer.name}, a committed or shipped file; only the operator turns gating on, in ~/.brigade/config.json, .brigade/config.local.json, the environment or --set`)
+    }
+  }
+  const compare = isPlainObject(config.review) && isPlainObject(config.review.compare) ? config.review.compare : null
+  if (!compare || compare.gating !== true) return notes
+  const record = compare.scoreRecord
+  const advice = 'gate on the judge only after a scored judge benchmark passes (brigade-judge-score)'
+  if (!isSentence(record)) {
+    notes.push(`review.compare.gating is true but review.compare.scoreRecord is not set; ${advice}`)
+    return notes
+  }
+  const file = path.isAbsolute(record) ? record : path.resolve(repoRoot(), record)
+  if (!fs.existsSync(file)) notes.push(`review.compare.gating is true but review.compare.scoreRecord ${file} does not exist; ${advice}`)
+  else if (!holdsPassingScore(file)) notes.push(`review.compare.gating is true but review.compare.scoreRecord ${file} does not hold a passing brigade-judge-score output; ${advice}`)
   return notes
 }
 

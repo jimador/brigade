@@ -14,8 +14,10 @@ conformance of the artifacts it reviews.
   - `ticket`
   - `plan`
   - `packet`
+  - `quality_bar`
   - `run_recipe`
   - `brief`
+  - `champion`
   - `cleanup_report`
   - `research`
   - `report`
@@ -164,6 +166,13 @@ Optional additions (schema stays 1; a plan without them validates as before):
   rebuilt for this item, copied from the execute ledger's `reconstructed` list and corrected by
   an artifact scan. An entry may be the full path, the `reports/<file>` part or the bare file
   name. Every rebuilt cook report must be listed (see the `report` type's "Rebuilt reports").
+- `bar` and `bar_sha256` (top level, both or neither): the dish's quality bar, as a path relative
+  to the plan's folder, and the sha256 hex of that file's bytes when the plan was approved. The
+  plan bar wins: the station profile's `review.bar` is only the default path the Planner starts
+  from, and a profile bar without a plan bar is not locked. `brigade-validate` fails a plan that
+  has only one of the two, a bar file that is missing, a hash that no longer matches ("bar changed
+  after approval": re-approve the plan and record the new hash), and a bar that does not
+  validate as a `quality_bar`.
 - Job fields on an item (optional), for an item that launches a local job instead of a cook:
   `recipe` (the repo-relative path of the item's `run_recipe`, such as
   `.brigade/dishes/<dish>/recipes/<item>.md`) with its `recipe_sha256`, and `resources`, all as
@@ -338,6 +347,53 @@ line. A word is a space-separated token with a letter or digit in it; list marke
 `1. `, `- [ ] `) and bold markers are not words, and a backtick span counts as one. A sentence
 is reported on the line where it starts.
 
+### `quality_bar`: the rubric a station's outputs are scored against (`.brigade/dishes/<dish>/bar.md`)
+
+Producer: Planner, before the plan is approved. Consumers: inspector (comparative mode), the
+scripts that score metric gates, `brigade-validate`. The template is `templates/quality-bar.md`.
+
+---
+doc: quality_bar
+schema: 1
+dish: acme-teaser
+role: planner
+model: <model id that wrote this file>
+created: 2026-11-30T10:00:00Z
+version: 1                        # whole number, 1 or more; bump it on every change
+dimensions:                       # at least one; each has all five anchors
+  - id: motion
+    title: Motion reads as natural
+    anchors:
+      1: "Limbs pop or slide; the eye stops on it at once."
+      2: "Visible stutter in most shots."
+      3: "Mostly smooth, one shot with a visible hitch."
+      4: "Smooth throughout; a trained eye finds one soft spot."
+      5: "Indistinguishable from the reference clip."
+references:                       # present, may be empty
+  - { id: r1, ref: "store:0f3a9c", note: "Reference reel, shot 2 is the motion target" }
+blockers:                         # present, may be empty: defects that fail an output whatever it scores
+  - "A visible seam or flash at a cut"
+metric_gates: []                  # present, may be empty; entries are { name, threshold }
+---
+
+- `station` (optional): the station whose kinds' metrics the gates name, such as
+  `station: acme-render`. Absent means the active station.
+- `dimensions`: `id` unique, `title` one line, `anchors` text for every score from 1 to 5 and no
+  other key. A judge scores by picking the anchor an output matches best, so an anchor says what
+  that score looks like, never just "good" or "bad". Block or inline style both read.
+- `references`: `{ id, ref, note? }`, `ref` a store id, URL or repo path of an output that shows
+  the target.
+- `metric_gates`: `{ name, threshold }`, such as
+  `- { name: loudness_lufs, threshold: { min: -16, max: -12 } }`. `threshold` is a number, a word, or `{ min, max }`
+  with one or both numbers. Each `name` must be a metric name (`kinds[].metrics[].name`) of the
+  station: the bar's `station`, else the active one, read through `brigade-config resolve`
+  from the bar's folder. A named station no config location defines is a problem; when
+  `brigade-config` cannot run, gate names go unchecked with a warning.
+
+Body: free text, such as why these references and what a reviewer looks at first. Budget:
+≤ 150 lines. A plan locks the bar with `bar` and `bar_sha256` (see `plan`); after that, any
+change to the file is a plan change.
+
 ### `run_recipe`: a job item's locked recipe (`recipes/<item>.md`)
 
 Producer: Planner, with the plan. Consumers: the proxy (launches and measures from it),
@@ -401,6 +457,39 @@ warehouse catalog, an object storage bucket, a running deployment), the output o
 command: paste the literal command and its output, with secrets, account ids and personal data
 masked. Everything pasted is verbatim from the working tree or that output; a command that
 changes anything is never evidence.
+
+### `champion`: the current best for one quality dimension (`champions/<target>.md`)
+
+Producer: `scripts/brigade-champion record`, run by execute when a challenger wins a champion
+review (`STATIONS.md` § Champion review). Consumers: the next `brigade-champion prepare`, the
+Planner at handoff, the operator. One file per target dimension in the dish folder; a new
+champion overwrites it, and `previous` keeps the one it replaced.
+
+---
+doc: champion
+schema: 1
+dish: <dish-slug>                 # the dish folder's name
+role: steward
+model: none
+created: 2026-07-04T03:10:00Z
+target: motion                    # the bar dimension the review aimed at
+champion: "<recipe id>"           # the store id of the winning output
+champion_pack: "<path>"           # its evidence pack
+previous: "<recipe id>"           # the champion it replaced, or null for the first
+previous_pack: "<path>"           # or null
+outcome: WIN                      # only a win is ever recorded
+judge: "<agent name or command>"
+judge_validated: false            # true only when a passing brigade-judge-score backs the judge
+scores:                           # mean of (challenger minus champion) per dimension
+  - { dimension: motion, mean: 0.5 }
+pairing: "<path to the pairing file>"
+---
+
+The store keeps the new champion under class `champion` and moves the previous one to
+`superseded`, which is never pruned, so the human can revert at handoff. Body sections, in order:
+`## Why` (one or two lines from the Planner on why this output won). The validator rejects an `outcome` other than
+`WIN`, a non-boolean `judge_validated`, a score with no `dimension` or a non-numeric `mean`,
+and a missing `## Why`. Budget: 40 lines.
 
 ### `cleanup_report`: the busser's cleanup record (`reports/cleanup-<ts>.md`)
 
@@ -670,6 +759,29 @@ Body sections, in order: `## Verdict` (one line), `## Findings` (per finding: wh
 wrong, why it matters, concrete fix direction — ids matching frontmatter), `## Evidence
 check` (what was re-run, verbatim result tail). Authority: the actual diff and the
 inspector's own command runs; the cook's report is a claim, not a source.
+Locations may name a media position such as clip.mp4@00:03.2 or frame 48.
+
+Comparative review (the inspector's comparative mode) adds an optional `comparison` block. A
+blind judge scores two outputs, shown only as A and B, against the station's quality bar:
+
+```
+comparison:
+  bar: ../bar.md              # the quality bar, relative to this file's folder, or absolute
+  lens: motion-feel           # optional: the lens the judge looked through
+  a: packs/q1-A               # the evidence pack shown as A
+  b: packs/q1-B               # the evidence pack shown as B
+  scores:                     # every bar dimension, a whole number from 1 to 5 per side
+    - { dimension: motion, a: 2, b: 4 }
+  blockers: ["A: A visible seam or flash at a cut"]   # each starts with its side; may be empty
+  outcome: LOSE               # WIN|LOSE|TIE, for A against B
+```
+
+WIN or TIE carries `verdict: PASS`. LOSE carries `verdict: FAIL` with one finding per
+dimension A scored lower on. The other keys stay required; `reran_gate: false` is normal here,
+with the reason under `## Evidence check`. `brigade-validate` reads the bar and rejects a
+dimension the bar lacks, a score outside 1 to 5, a blocker with no side, and an outcome the
+verdict contradicts.
+
 Budget: ≤ 150 lines.
 
 Acceptance pass (`HANDOFF.md` § 2): the inspector's Mode 4 writes this same type at
@@ -896,8 +1008,8 @@ schema: 1
 role: inspector
 model: <model id that wrote this file>
 created: 2026-07-04T03:10:00Z
-input: { kind: branch, ref: feat/x }        # kind: branch|range|pr; ref: as given
-range: <base>..<head>
+input: { kind: branch, ref: feat/x }        # kind: branch|range|pr|outputs; ref: as given
+range: <base>..<head>                       # none for outputs input
 context_tier: documented                    # bare|documented|tracked
 tier: three-star                            # three-star|two-star|one-star
 counts: { blocking: 0, high: 0, medium: 0, low: 0 }
@@ -913,6 +1025,11 @@ Body sections, in order: `## Scope` (what was reviewed, base/head, context tier 
 (commands run, verbatim key output). Budget: ≤ 250 lines. Authority: the diff, the
 worktree, probe artifacts; product findings cite the requirements source or carry the
 no-requirements caveat.
+
+A review of stored outputs (`kind: outputs`) has no git range: `ref` is the stored object ids
+joined with ", ", then the folder, and `range` is `none`; `none` is refused for any other kind.
+Its authority is the listed outputs. Locations may name a media position such as
+clip.mp4@00:03.2 or frame 48.
 
 ### `red_team`: handoff red-team record (`reports/red-team-<head7>.md`)
 

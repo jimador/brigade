@@ -78,6 +78,32 @@ only versioned headings, so it is never applied before then.
 
 ### Unreleased
 
+#### Quality bar and champion review (quality)
+
+- touches: none
+- what (quality bar): a new `quality_bar` artifact holds a station's rubric: dimensions with a
+  written anchor for each score from 1 to 5, reference examples, blockers and metric gates whose
+  names must be metrics of the station's kinds. A plan may lock one with `bar` and
+  `bar_sha256`; `brigade-validate` rejects a missing bar or a changed one, so a bar change after
+  approval is a plan change. A fill-in template ships at `skills/brigade/templates/quality-bar.md`.
+- what (blind comparison): the inspector gains a comparative mode that scores two outputs labelled
+  only A and B against the bar through one lens and rules WIN, LOSE or TIE without knowing which is
+  the current champion. Verdicts gain an optional `comparison` block, and locations may name a
+  media position such as `clip.mp4@00:03.2`.
+- what (champion review): new `brigade-champion` (`prepare`, `decide`, `record`, `current`)
+  seals a random pairing, decides a challenger against the champion with a fixed rule, and records
+  a `champion` record that promotes only a winner and keeps the previous champion as `superseded`.
+  For an item whose kind sets `compare: champion`, execute runs the judges (an agent or a local
+  command, with an optional label requirement and fallback) and records the result under the land
+  lock and a `champion.<target>` lease; its ledger carries `champion_review`, which the handoff
+  lists, showing only champions. New `brigade-judge-score` scores a judge against labelled pairs.
+- what (settings): `review.compare.critics`, `review.compare.gating` (default false) and
+  `review.compare.scoreRecord`. Only the operator turns gating on, after a passing judge score;
+  doctor notes gating without a passing record, and rejects a haiku-class comparison judge.
+- what (review): `/brigade:review`'s workflow accepts `{ kind: "outputs", ids, folder }` and
+  reviews stored outputs through the station's lenses, with no git; with
+  `review.outputsRead: metadata` it never reads media bytes.
+- find: none (existing plans, verdicts and review reports validate unchanged).
 - touches: none
 
 #### jobs

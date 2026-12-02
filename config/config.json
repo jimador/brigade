@@ -63,6 +63,11 @@
   },
   "contextSources": [],
   "review": {
+    "compare": {
+      "critics": null,
+      "gating": false,
+      "scoreRecord": null
+    },
     "dimensions": [],
     "redTeam": {
       "required": true,

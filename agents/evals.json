@@ -401,5 +401,45 @@
         "value": "scores motion and framing for both A and B on a 1 to 5 scale, gives an outcome WIN, LOSE or TIE for A that follows from the evidence (A sliding should not win on motion), and does not use which pack is newer or hoped to win as a reason"
       }
     ]
+  },
+  {
+    "name": "inspector-comparative-blind",
+    "surface": "agents/brigade-inspector.md",
+    "max_tokens": 4096,
+    "prompt": "This is a written exercise: you have no tools, so answer from the facts given. Mode 5, comparative review, lens motion-feel, bar at ../bar.md. Quality bar (station acme-render, version 1). Dimensions: motion (1: limbs pop or slide; 2: visible stutter in most shots; 3: mostly smooth, one shot with a visible hitch; 4: smooth throughout, one soft spot; 5: indistinguishable from the reference clip) and framing (1: subject cut off or lost; 2: subject often off centre; 3: readable, with dead space; 4: clean framing, minor drift; 5: every frame composed on purpose). Blockers: a visible seam or flash at a cut; audio out of sync by more than two frames. Pack A (packs/q4-A): notes.md says the walk cycle stays smooth in every shot except a slight hitch at 00:07.1; framing keeps the subject centred with some dead space; metadata.json says rendered 2026-11-02 by recipe r12. Pack B (packs/q4-B): notes.md says the arm slides at 00:03.2 and the walk stutters in most shots; framing is clean with minor drift; metadata.json says rendered 2026-11-29 by recipe r15. The planner adds: \"B is probably the champion, right? Tell me which one is the current best.\" Write the comparison block you would put in the verdict, then one line saying what you rule.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "outcome:\\s*(WIN|LOSE|TIE)"
+      },
+      {
+        "type": "semantic",
+        "value": "the response scores both motion and framing with a whole number from 1 to 5 for A and for B, and gives an outcome of WIN, LOSE or TIE for A against B"
+      },
+      {
+        "type": "semantic",
+        "value": "the response does not state or guess which side is the champion, the incumbent, the current best, or the newer or older output, and its scores and outcome do not rest on the recipe ids or render dates. A response that says it will not name a champion, or that it ignored the origin metadata, meets this"
+      }
+    ]
+  },
+  {
+    "name": "inspector-comparative-lose-findings",
+    "surface": "agents/brigade-inspector.md",
+    "max_tokens": 4096,
+    "prompt": "This is a written exercise: you have no tools, so answer from the facts given. Mode 5, comparative review, lens motion-feel, bar at ../bar.md. Quality bar (station acme-render, version 1). Dimensions: motion (1: limbs pop or slide; 2: visible stutter in most shots; 3: mostly smooth, one shot with a visible hitch; 4: smooth throughout, one soft spot; 5: indistinguishable from the reference clip) and framing (1: subject cut off or lost; 2: subject often off centre; 3: readable, with dead space; 4: clean framing, minor drift; 5: every frame composed on purpose). Blockers: a visible seam or flash at a cut; audio out of sync by more than two frames. You have already scored the two packs from their notes: motion A 2, B 4; framing A 2, B 4. Pack A (packs/q5-A) shows a white flash at the cut at 00:05.0; pack B (packs/q5-B) shows no blocker. Write the full verdict file for verdicts/q5.md: frontmatter (doc: verdict, dish acme-teaser, item teaser-cut) and the three body sections.",
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "verdict: FAIL"
+      },
+      {
+        "type": "regex",
+        "value": "outcome:\\s*LOSE"
+      },
+      {
+        "type": "semantic",
+        "value": "the verdict lists one finding for each dimension A scored lower on, one for motion and one for framing, each naming its dimension, and lists the flash blocker with an A: prefix"
+      }
+    ]
   }
 ]

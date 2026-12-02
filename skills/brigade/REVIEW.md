@@ -37,6 +37,22 @@ at `.brigade/review/<slug>` — deliberately not under the worktree root
 (`worktreeRoot`, default `.brigade/worktrees/`; that location is execute's; review runs independently of the item DAG) — checked out and torn down by
 the script itself on every exit path.
 
+**Outputs input.** `input: { kind: "outputs", ids?: [...], folder?: "/path/to/folder" }` reviews
+stored outputs, such as renders or metric files, instead of a git range; give at least one of
+`ids` or `folder`. The optional args `dishDir` and `storeRoot` (default
+`<repoRoot>/.brigade/store`) are the only places a folder may sit. The workflow refuses a folder
+whose normalised path is outside both before any agent runs; a steward then resolves the real
+paths, symlinks followed, and refuses again with "refused: <folder> is outside the dish folder
+and the store root". A refusal ends the review with no reviewer dispatched. Ids are looked up
+with `brigade-store get` when that script exists. There is no git step and no worktree: no
+review or verify prompt runs git. The dimensions are the station's `review.lenses` when it has
+any, otherwise the eight below; a branch, range or PR review always uses the eight. With
+`review.outputsRead: metadata` every media file (video, audio, image) is listed as "not read:
+metadata only" and reviewers are told never to open it; they judge from manifest metadata, text
+and metric files. Review findings use the same location wording as verdicts: "Locations may name
+a media position such as clip.mp4@00:03.2 or frame 48." The report records `input: { kind:
+outputs, ref: <ids joined, then the folder> }` and `range: none`.
+
 **Risk escalation.** Before building the invocation args, run
 `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-risk" --json` over the resolved input's changed
 files: `--range <mainLine>...<ref>` for `branch` (git's triple-dot already diffs since

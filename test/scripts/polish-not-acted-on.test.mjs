@@ -37,6 +37,9 @@ const ACTING = [
   ['storage.budgetGb', 'scripts/brigade-store', 'storage.budgetGb'],
   ['storage.patterns', 'scripts/brigade-onboard', 'storage.patterns'],
   ['review.lenses', 'scripts/brigade-pr', 'config.review.lenses'],
+  ['kinds.compare', 'workflows/src/brigade-execute.js', "compare.mode !== 'champion'"],
+  ['review.bar', 'scripts/brigade-validate', 'bar_sha256'],
+  ['review.outputsRead', 'workflows/src/brigade-execute.js', "review.outputsRead === 'metadata'"],
 ]
 
 test('the idle list names no field the code acts on, and the acting list names each', () => {
@@ -53,9 +56,6 @@ test('the idle list names no field the code acts on, and the acting list names e
 const IDLE = [
   ['kinds.forbid', /\.forbid\b/],
   ['storage.minFreeGb', /minFreeGb/],
-  ['kinds.compare', /\.compare\b/, ['workflows/src']],
-  ['review.bar', /review\.bar\b|\.bar\b/, ['workflows/src']],
-  ['review.outputsRead', /outputsRead/, ['workflows/src', 'hooks']],
 ]
 
 // Code that can act on a field: the workflow sources, hook code and scripts, leaving out

@@ -86,6 +86,29 @@ dish start and follow it.
 Overrides only ADD instructions. They never remove the Inspector gate, the Analyst pass,
 or the evidence requirements — forking the agent file is the honest way to do that.
 
+## Review compare
+
+`review.compare` tunes champion review: the kinds whose `compare` judges new work against the
+current best (`STATIONS.md`). It goes in any JSON layer; keys merge one by one.
+
+```json
+{ "review": { "compare": { "critics": null, "gating": false, "scoreRecord": null } } }
+```
+
+- `critics`: `null` (the default) runs one comparative critic per station review lens; a whole
+  number, 1 or more, runs that many.
+- `gating`: `false` (the default) keeps the judge advisory, and every promotion is marked
+  judge unvalidated. `true` lets the judge's outcome gate promotions.
+- `scoreRecord`: `null`, or the path to a saved passing `brigade-judge-score` output. A
+  relative path resolves against the folder of the file that sets it.
+
+Only the operator sets `gating`, and only after a scored judge benchmark passes
+(`brigade-judge-score`). Never set it yourself, in a packet, or in a team or station file.
+`doctor` notes `gating: true` with no passing `scoreRecord`, and `gating: true` from a
+committed or shipped file. A comparison judge is a reviewer: `doctor` rejects a
+`compare.agent` or `compare.fallback.agent` that is haiku-class by its name, its `models`
+entry or its agent file. A `compare.command` has no model class and passes.
+
 ## Writing rules
 
 The `writing` block says how each artifact is written. It goes in any JSON layer:

@@ -11,6 +11,11 @@ export const SEVERITIES = ['blocking', 'high', 'medium', 'low']
 // The two values an inspector's verdict can take.
 export const VERDICT_VALUES = ['PASS', 'FAIL']
 
+// How a comparative review rules output A against output B, and the score range for each side.
+// scripts/lib/quality.mjs keeps the same values for the checks it runs.
+export const COMPARISON_OUTCOMES = ['WIN', 'LOSE', 'TIE']
+export const COMPARISON_SCORE = { minimum: 1, maximum: 5 }
+
 // The verdict file's contract: frontmatter keys it must carry beyond the envelope, its body
 // line budget, the body sections it must have in order, and the schema text the inspector is
 // shown in its prompt (the same text SCHEMAS.md has, minus the acceptance-pass paragraph).
@@ -41,6 +46,29 @@ Body sections, in order: \`## Verdict\` (one line), \`## Findings\` (per finding
 wrong, why it matters, concrete fix direction — ids matching frontmatter), \`## Evidence
 check\` (what was re-run, verbatim result tail). Authority: the actual diff and the
 inspector's own command runs; the cook's report is a claim, not a source.
+Locations may name a media position such as clip.mp4@00:03.2 or frame 48.
+
+Comparative review (the inspector's comparative mode) adds an optional \`comparison\` block. A
+blind judge scores two outputs, shown only as A and B, against the station's quality bar:
+
+\`\`\`
+comparison:
+  bar: ../bar.md              # the quality bar, relative to this file's folder, or absolute
+  lens: motion-feel           # optional: the lens the judge looked through
+  a: packs/q1-A               # the evidence pack shown as A
+  b: packs/q1-B               # the evidence pack shown as B
+  scores:                     # every bar dimension, a whole number from 1 to 5 per side
+    - { dimension: motion, a: 2, b: 4 }
+  blockers: ["A: A visible seam or flash at a cut"]   # each starts with its side; may be empty
+  outcome: LOSE               # WIN|LOSE|TIE, for A against B
+\`\`\`
+
+WIN or TIE carries \`verdict: PASS\`. LOSE carries \`verdict: FAIL\` with one finding per
+dimension A scored lower on. The other keys stay required; \`reran_gate: false\` is normal here,
+with the reason under \`## Evidence check\`. \`brigade-validate\` reads the bar and rejects a
+dimension the bar lacks, a score outside 1 to 5, a blocker with no side, and an outcome the
+verdict contradicts.
+
 Budget: ≤ 150 lines.`,
 }
 
@@ -66,5 +94,30 @@ export const SCHEMA_VERDICT_RETURN = {
       },
     },
     verdictDoc: { type: 'string' },
+    // Only a comparative review sends this: the same block the verdict file carries.
+    comparison: {
+      type: 'object',
+      required: ['a', 'b', 'scores', 'blockers', 'outcome'],
+      properties: {
+        bar: { type: 'string' },
+        lens: { type: 'string' },
+        a: { type: 'string' },
+        b: { type: 'string' },
+        scores: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['dimension', 'a', 'b'],
+            properties: {
+              dimension: { type: 'string' },
+              a: { type: 'integer', ...COMPARISON_SCORE },
+              b: { type: 'integer', ...COMPARISON_SCORE },
+            },
+          },
+        },
+        blockers: { type: 'array', items: { type: 'string' } },
+        outcome: { enum: COMPARISON_OUTCOMES },
+      },
+    },
   },
 }

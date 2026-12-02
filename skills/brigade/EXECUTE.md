@@ -6,6 +6,7 @@ Read when: before pre-flight, when a ledger returns, and when resuming mid-execu
 
 - Pre-flight
 - Invoke brigade-execute
+- Champion review
 - Apply the ledger
 - When an agent's write is refused
 - Stop conditions
@@ -91,6 +92,36 @@ landing, cleanup, and a circuit breaker on repeated failure. It returns one ledg
 `{ items: [{slug, status: 'done'|'rework-needed'|'blocked'|'blocked-on-dep'|'skipped'|'running'|'failed',
 attempts, landedRange, reportPath, verdictPath, findings, blockedReason}], stoppedEarly,
 reason }`.
+
+## Champion review
+
+For an item whose kind sets `compare: champion` (or a `compare` object), pass
+`champion: { target, bar, challenger, challengerPack, metrics, seed? }` on the item: the bar
+dimension the item tries to improve, the locked quality bar path from the plan, the new output's
+recipe id and evidence pack, and its metric report. Other items need nothing and run as before.
+
+After the item's inspector PASS, execute runs it in this order:
+
+1. A steward runs `brigade-champion prepare`. When a metric gate fails, nothing is compared:
+   the item lands and the summary records `LOSE` with the failed gate. Otherwise the script
+   seals a random pairing (seeded, written under `compare/<item>/`) of the new output and the
+   current champion, labelled only A and B. With no champion yet there is nothing to pair.
+2. One blind judge per station review lens (`review.compare.critics` changes the count): a
+   comparative inspector (Mode 5), or the kind's `compare.agent`, or its `compare.command`.
+   A command runs once per lens with the bar, both packs and the lens and writes a verdict: exit
+   0 with a valid verdict counts, exit 3 records "comparison skipped: judge unavailable", any
+   other exit or an invalid verdict records "comparison failed: judge error" and blocks the item.
+   With `compare.requireLabels`, a side missing a label goes to `compare.fallback`, or is
+   skipped with "comparison skipped: missing label <label>". Nothing is promoted when it skips
+   or fails.
+3. After the item lands, inside the same land lock, a steward takes the `champion.<target>`
+   lease, runs `brigade-champion decide` and `record`, and releases the lease. Only a WIN is
+   promoted; the previous champion is kept as `superseded` so the human can revert.
+
+The ledger then carries `champion_review: [{ item, target, outcome, champion, previous, judge,
+judge_validated, note }]`, where `judge` is the agent name or `command` and
+`judge_validated` is `review.compare.gating`. Copy it into the handoff (HANDOFF.md,
+Champion review at handoff).
 
 ## Apply the ledger
 

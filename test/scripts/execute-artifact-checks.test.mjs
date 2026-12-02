@@ -230,6 +230,7 @@ const PLACES = {
   brief: 'briefs/1-sample.md', report: 'reports/sample-cook.md', verdict: 'reports/sample-verdict.md',
   ledger: 'state/sample.md', plan: 'PLAN.md', research: 'research/sample.md', plan_check: 'reports/plan-check-1.md',
   analyst: 'analyst.md', design_swag: 'DESIGN.md', review_report: '../../reviews/sample/report.md',
+  champion: 'champions/motion.md', quality_bar: 'quality-bar.md',
   cleanup_report: 'reports/cleanup-20260704T031000Z.md',
   proxy_report: 'reports/sample-proxy.md', run_recipe: 'recipes/sample.md',
   red_team: 'reports/red-team-0123abc.md',
