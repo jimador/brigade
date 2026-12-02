@@ -28,7 +28,7 @@ Say one of these in a repo where Brigade is set up (run `/brigade:onboard` first
 
 `brigade heavy` and `brigade light` override the repo's tier for one dish only. A whole board goes to [grooming](grooming.md) first, and a ticket that needs a first design cut goes to [design swag](design-and-ui.md).
 
-## Follow the five phases
+## Follow the phases
 
 The Planner copies a checklist into its first message and ticks it off as it goes:
 
