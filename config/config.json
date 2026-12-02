@@ -49,8 +49,15 @@
     "search_args": [],
     "ingest_args": []
   },
+  "leases": {
+    "staleAfterMinutes": 60
+  },
   "worktreeRoot": null,
   "remotePr": true,
+  "store": {
+    "root": ".brigade/store",
+    "budgetGb": null
+  },
   "contextSources": [],
   "review": {
     "dimensions": [],

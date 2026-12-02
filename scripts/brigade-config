@@ -9,7 +9,8 @@
 //                                                        `main_branch` and `station` from its
 //                                                        `## Repo` section
 //   3. global     ~/.brigade/config.json, then ~/.brigade/config-<station>.json
-//   4. userConfig the plugin menu's settings, handed over as BRIGADE_USER_STATION
+//   4. userConfig the plugin menu's settings, handed over as BRIGADE_USER_STATION,
+//                 BRIGADE_USER_STORE_ROOT and BRIGADE_USER_DISK_BUDGET_GB
 //   5. team       <repo>/brigade.config.json, then <repo>/brigade.config-<station>.json
 //   6. local      <repo>/.brigade/config.local.json, then .brigade/config.local-<station>.json
 //
@@ -598,7 +599,12 @@ function layerFiles() {
 
 // Settings Claude Code's plugin menu (userConfig) can hold, and the environment variable the
 // plugin's hooks module hands each one through. A new menu field is one row here.
-const USER_OPTION_ENV = { station: 'BRIGADE_USER_STATION' }
+// A dotted key sets a nested value, typed by the schema like an environment value.
+const USER_OPTION_ENV = {
+  station: 'BRIGADE_USER_STATION',
+  'store.budgetGb': 'BRIGADE_USER_DISK_BUDGET_GB',
+  'store.root': 'BRIGADE_USER_STORE_ROOT',
+}
 
 // The schema generated from types/config.d.ts. Every file and the resolved config are checked
 // against it; brigade-config never reads a file's own $schema line.
@@ -614,7 +620,7 @@ const schemaNode = (s) => {
 // when the name happens to match one. Other tools share the prefix too, so a name that matches
 // no key is ignored.
 const RESERVED_ENV = new Set([
-  'BRIGADE_STATION', 'BRIGADE_USER_STATION', 'BRIGADE_HOME', 'BRIGADE_PROJECT_DIR', 'BRIGADE_PLUGIN_ROOT',
+  'BRIGADE_STATION', 'BRIGADE_USER_STATION', 'BRIGADE_USER_DISK_BUDGET_GB', 'BRIGADE_USER_STORE_ROOT', 'BRIGADE_HOME', 'BRIGADE_PROJECT_DIR', 'BRIGADE_PLUGIN_ROOT',
   'BRIGADE_CONFIG', 'BRIGADE_TIERS', 'BRIGADE_RISK_POLICY', 'BRIGADE_COORD_GH', 'BRIGADE_PERF',
   'BRIGADE_SCHEMAS_MODULE', 'BRIGADE_FORBIDDEN_TOKENS_FILE', 'BRIGADE_STATION_PATH',
 ])
@@ -788,13 +794,7 @@ function readConfigMarkdown(text) {
 
 function readLayer(layer) {
   if (layer.builtin) return { ...layer, present: true, data: DEFAULTS, error: null }
-  if (layer.userConfig) {
-    const data = {}
-    for (const [key, name] of Object.entries(USER_OPTION_ENV)) {
-      if (process.env[name]) data[key] = process.env[name]
-    }
-    return { ...layer, present: Object.keys(data).length > 0, data, error: null }
-  }
+  if (layer.userConfig) return readUserOptions(layer)
   if (!fs.existsSync(layer.file)) return { ...layer, present: false, data: {}, error: null }
   if (layer.markdown) {
     try {
@@ -813,6 +813,22 @@ function readLayer(layer) {
   } catch (err) {
     return { ...layer, present: true, data: {}, error: `unreadable JSON: ${err.message}` }
   }
+}
+
+// The menu's settings, read from the variables the hooks module sets. Each value is typed by
+// the schema node its key names, so a budget arrives as a number and a bad one fails doctor.
+function readUserOptions(layer) {
+  const data = {}
+  for (const [key, name] of Object.entries(USER_OPTION_ENV)) {
+    if (!process.env[name]) continue
+    const parts = key.split('.')
+    let node = SCHEMA
+    for (const part of parts) node = (schemaNode(node).properties || {})[part]
+    let target = data
+    for (const part of parts.slice(0, -1)) target = target[part] || (target[part] = {})
+    target[parts[parts.length - 1]] = typedValue(process.env[name], node)
+  }
+  return { ...layer, present: Object.keys(data).length > 0, data, error: null }
 }
 
 // --- worktree root -----------------------------------------------------------
@@ -840,6 +856,59 @@ function worktreeRootProblems(value) {
   if (root === repo) return [`worktreeRoot must not be the repo root (${root})`]
   if (root === gitDir || root.startsWith(gitDir + path.sep)) return [`worktreeRoot must not be inside .git (${root})`]
   return []
+}
+
+// --- artifact store and leases ------------------------------------------------
+
+// The main checkout: every worktree of a repo shares one store, so a relative store.root is
+// read from the main repo, not from whichever worktree a command runs in.
+function mainCheckout() {
+  const repo = repoRoot()
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    return path.dirname(common)
+  } catch {
+    return repo
+  }
+}
+
+// Where the store lives, as an absolute path. A leading ~ means the home folder.
+function resolveStoreRoot(value) {
+  let raw = typeof value === 'string' && value.trim() !== '' ? value : '.brigade/store'
+  if (raw === '~' || raw.startsWith('~/')) raw = path.join(os.homedir(), raw.slice(1))
+  return path.resolve(mainCheckout(), raw)
+}
+
+// The store must not be the repo itself or sit inside .git, budgets are positive, and the
+// stale-lease hint needs a positive number of minutes. Wrong types and unknown keys are left to
+// the schema check, so each mistake is reported once.
+function storeAndLeaseProblems(config) {
+  const out = []
+  const store = config.store
+  if (isPlainObject(store)) {
+    if (typeof store.root !== 'string' || store.root.trim() === '') out.push('store.root must be a non-empty path')
+    else {
+      const repo = path.resolve(mainCheckout())
+      const root = resolveStoreRoot(store.root)
+      const gitDir = path.join(repo, '.git')
+      if (root === repo) out.push(`store.root must not be the repo root (${root})`)
+      else if (root === gitDir || root.startsWith(gitDir + path.sep)) out.push(`store.root must not be inside .git (${root})`)
+    }
+    if (typeof store.budgetGb === 'number' && !(store.budgetGb > 0)) {
+      out.push('store.budgetGb must be null or a number above 0')
+    }
+  }
+  const storage = config.storage
+  if (isPlainObject(storage) && typeof storage.budgetGb === 'number' && !(storage.budgetGb > 0)) {
+    out.push('storage.budgetGb must be a number above 0')
+  }
+  const leases = config.leases
+  if (isPlainObject(leases) && typeof leases.staleAfterMinutes === 'number' && !(leases.staleAfterMinutes > 0)) {
+    out.push('leases.staleAfterMinutes must be a number above 0')
+  }
+  return out
 }
 
 // --- stations ----------------------------------------------------------------
@@ -1223,6 +1292,9 @@ function validate() {
     problems.push({ layer: 'merged', file: null, problem: 'maxParallel must be a positive integer' })
   }
   for (const problem of worktreeRootProblems(config.worktreeRoot)) {
+    problems.push({ layer: 'merged', file: null, problem })
+  }
+  for (const problem of storeAndLeaseProblems(config)) {
     problems.push({ layer: 'merged', file: null, problem })
   }
   if (config.workingMemory != null && typeof config.workingMemory !== 'boolean') {
@@ -1765,7 +1837,9 @@ function printDoctor(json) {
 
 function printGet(dotted, json) {
   const { config, provenance } = resolveConfig()
-  const value = dotted === 'worktreeRoot' ? resolveWorktreeRoot(config.worktreeRoot) : getByPath(config, dotted)
+  const value = dotted === 'worktreeRoot' ? resolveWorktreeRoot(config.worktreeRoot)
+    : dotted === 'store.root' ? resolveStoreRoot(config.store && config.store.root)
+      : getByPath(config, dotted)
   if (value === undefined) {
     console.error(`brigade-config: no such key "${dotted}"`)
     return 1
