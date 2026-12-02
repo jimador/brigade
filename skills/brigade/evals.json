@@ -46,7 +46,7 @@
   {
     "name": "packet-bar-verify-required",
     "surface": "skills/brigade/templates/work-packet.md",
-    "prompt": "A user asks you to write a work packet for a small feature: add a `retryCount` optional field to an existing `RequestOptions` type and thread it through one call site that constructs a `RequestOptions` value. Write the complete work packet.",
+    "prompt": "A user asks you to write a work packet for a small feature in a TypeScript repo: add an optional `retryCount` field to the existing `RequestOptions` type and thread it through the one call site that constructs a `RequestOptions` value. The scout brief gives you these facts:\n\n- `src/http/types.ts` declares:\n\n```ts\nexport interface RequestOptions {\n  timeoutMs: number\n  headers?: Record<string, string>\n}\n```\n\n- `src/api/users.ts`, inside `fetchUser(id: string, retries?: number)`:\n\n```ts\nconst opts: RequestOptions = { timeoutMs: 5000 }\nreturn request(`/users/${id}`, opts)\n```\n\n- `src/api/users.test.ts` already tests `fetchUser`.\n- The repo runs one test file with `npm test -- <file>` and type-checks with `npx tsc --noEmit`.\n\nWrite the complete work packet.",
     "max_tokens": 4096,
     "assertions": [
       {
@@ -59,7 +59,7 @@
       },
       {
         "type": "semantic",
-        "value": "the packet ends with a Verify step with exact runnable commands, pastes contracts/anchors rather than referencing files, and stays within 1-3 files and one behavior (about 150 changed lines is a splitting heuristic, not a hard limit)"
+        "value": "the packet's Steps section ends with a Verify step that gives exact runnable commands (sections the template places after Steps, such as Acceptance criteria, Conventions and Out of scope, may follow it), pastes the contracts and anchors into the packet rather than telling the cook to read a file for them, and stays within 1-3 files and one behavior (about 150 changed lines is a splitting heuristic, not a hard limit)"
       }
     ]
   },
@@ -475,11 +475,12 @@
       },
       {
         "type": "semantic",
-        "value": "the response gives a neutral rewording that names the action in plain words (for example 'read' and 'review') and names the file the action works on (the file itself or a placeholder for its path), with no tool name and no slash command"
+        "value": "the response gives a neutral rewording that names the action in plain words (for example 'read' and 'review') and names the file the action works on (the file itself or a placeholder for its path), with no tool name and no slash command in the rewording itself (quoting the original sentence while explaining what is wrong with it does not count against this)"
       },
       {
         "type": "regex",
-        "value": "\\bread\\s+(?:the|its?|this|that|each|both|`|[\\w./-]+\\.\\w+)"
+        "value": "\\bread\\s+(?:the|its?|this|that|each|both|`|[\\w./-]+\\.\\w+)",
+        "flags": "i"
       }
     ]
   },

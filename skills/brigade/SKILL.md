@@ -301,14 +301,18 @@ decision is blocked on an unknown.
 ### Phase 2 — Decompose
 
 Read `DECOMPOSE.md` before writing PLAN.md. The bar every packet clears: 1–3 named files, one
-behavior, zero exploration required, mechanically verifiable. About 150 changed lines is a
+behavior, zero exploration required, mechanically verifiable, and worded for any model: each step
+says its action in plain words and names the file it works on, never a tool named as a proper
+noun, a slash command, or an agent or model name. About 150 changed lines is a
 splitting heuristic, not a limit: a bigger item that is still one behavior within the file cap
 is flagged heavy; one that spans behaviors is split. Run the
 adversarial plan check when the tier calls for one. Write `PLAN.md` to the `plan` schema, one
 packet per item per `templates/work-packet.md`.
 
-**Complete when:** see `DECOMPOSE.md` § Complete when — Phase 2 completes per level: the
-operator has confirmed the plan at the current level's checkpoint. For a dish with contract items
+**Complete when:** `PLAN.md` validates (`brigade-validate`), the plan check is folded in when
+the tier runs one, and the operator has confirmed the plan once at the current level's checkpoint.
+That one confirmation is the only stop: never ask again for a level already confirmed. Detail is
+in `DECOMPOSE.md` § Complete when. Phase 2 completes per level. For a dish with contract items
 the contracts-level checkpoint completes Phase 2 for that pass; after the contract wave you re-enter
 Phase 2 for the implementation level. Release the lease before yielding for a confirmation.
 
