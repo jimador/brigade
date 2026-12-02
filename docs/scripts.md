@@ -276,7 +276,8 @@ brigade-evidence cover [--json] [--station <id>] --claim <kind>[,<kind>...] -- <
 
 - `classify`: kind, scope, targets and narrowing flags for each command.
 - `cover`: whether each claimed kind has at least one full-scope command. With no `--claim`, it checks every kind the commands cover.
-- `--station <id>`: also classifies by the kinds that station declares as `evidence.kinds` (for example `metric` or `render-check`), read from `brigade-config resolve --station <id> --json`. Each kind has an `id` and a list of `patterns`; a pattern is a case-insensitive regular expression matched against the whole command, so a plain phrase like `job status` works as a substring. Station kinds are tried before the shipped ones. Without the flag, or for a station with no evidence kinds, classification is unchanged.
+- Station kinds: the active station's `evidence.kinds` (for example `metric` or `render-check`) are tried before the shipped ones, read from `brigade-config resolve --json`, so the station `BRIGADE_STATION` or the `station` key picks applies without a flag. Each kind has an `id` and a list of `patterns`; a pattern is a case-insensitive regular expression matched against the whole command, so a plain phrase like `job status` works as a substring. On the code station, or a station with no evidence kinds, classification is unchanged.
+- `--station <id>`: uses that station's kinds instead of the active one's, read from `brigade-config resolve --station <id> --json`.
 
 Exit codes: 0 clean, 1 a claimed kind is missing or only covered by a targeted run, or bad usage.
 
@@ -391,7 +392,7 @@ brigade-pr commits [--base <ref>] [--head <ref>]
 - `template`: prints the PR body skeleton from `prTemplate.sections`.
 - `check`: checks a description against the template, from a file or from an open PR (`--pr`, read with `gh`). It also reports when the layer is over the size limit. `--ready` also requires a clean red-team verdict, or a human override, in the review section: run it before marking a PR ready. `--ui` or `--no-ui` says whether the change is a UI change, for sections that are required only then.
 - `size`: changed lines in this layer against its parent, with excluded files listed.
-- `redteam`: picks the find and verify tools, fills their commands, and with `--brief` writes the reviewers' brief. `--author` names the tool that wrote the code (default `claude`). `--findings` fills the findings path into the commands.
+- `redteam`: picks the find and verify tools, fills their commands, and with `--brief` writes the reviewers' brief. `--author` names the tool that wrote the code (default `claude`). `--findings` fills the findings path into the commands. The brief's lenses are the `review.redTeam` lenses followed by the active station's `review.lenses`, if it has any.
 - `commits`: refuses `WIP`, `fixup!` and `squash!` commit subjects in the range before the branch is pushed.
 
 `--base` defaults to the configured `mainBranch` (for `check --pr`, the PR's own base).

@@ -156,6 +156,8 @@ Both go in any JSON layer. Objects merge key by key. Lenses, severities, section
   ready PR. `false` makes the review advisory; the PR may record n/a with a reason.
 - `lenses`: what the find pass hunts for. Seven by default: `correctness`, `failure`,
   `security`, `concurrency`, `compatibility`, `tests`, `scope`. Each is `{ title, lens }`.
+  The active station's `review.lenses` (`STATIONS.md`) are added after them; a station lens
+  with the same id replaces the red-team one.
 - `severities`: `error` blocks, `warning` is fixed or recorded as a decision, `note` is advice.
 - `findingFormat` (`compiler` or `plain`) and `ruleNamespace` shape each finding line.
 - `reviewerOrder` and `reviewers.<tool>`: `{ name, bin, find, verify, enabled }`. `bin` is

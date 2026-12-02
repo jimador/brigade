@@ -214,7 +214,7 @@ field name, one per line.
 | `kinds.compare.fallback` | What judges when the first judge cannot run. |
 | `kinds.compare.fallback.agent` | The fallback judging agent. |
 | `kinds.compare.fallback.command` | The fallback judging command. |
-| `evidence` | Extra evidence kinds the station recognises. |
+| `evidence` | Extra evidence kinds the station recognises. `brigade-evidence` reads the active station's on its own. |
 | `evidence.kinds` | Each extra kind: an `id` and the command `patterns` that count as it. |
 | `evidence.kinds.id` | The evidence kind's name. |
 | `evidence.kinds.patterns` | Regular expressions over a command that mark it as this kind. |
@@ -241,12 +241,12 @@ field name, one per line.
 | `storage.budgetGb` | The disk the store may use, in GB; wins over `store.budgetGb` while the station is active. |
 | `storage.minFreeGb` | Free disk to keep, in GB. |
 | `storage.patterns` | Paths that go to the store instead of git. |
-| `toolGuard` | Tool calls refused for subagents while the station is active: `reason`, `denyReads`, `denyTools`. |
+| `toolGuard` | Tool calls refused for subagents while the station is in play, as the repo's station or an open dish's plan station: `reason`, `denyReads`, `denyTools`. |
 | `toolGuard.reason` | The refusal text a guarded agent sees. |
 | `toolGuard.denyReads` | Regular expressions over a file path; a matching Read is refused. |
 | `toolGuard.denyTools` | Regular expressions over a tool name; a matching tool is refused. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
-| `review.lenses` | Extra review lenses for this station. |
+| `review.lenses` | Extra review lenses for this station. `brigade-pr redteam` adds the active station's to the red-team brief. |
 | `review.lenses.id` | The lens id. |
 | `review.lenses.title` | The lens title in reports. |
 | `review.lenses.lens` | What the reviewer hunts for through this lens. |
@@ -453,5 +453,7 @@ store's budget when one is set, with `budget_warning` at 90% or more.
 ## Not acted on yet
 
 `doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
-`corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
-Setting them is safe; they change nothing until their mechanism lands.
+`corrections`, `review.bar` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
+Setting them is safe; they change nothing until their mechanism lands. `review.lenses` does act:
+`brigade-pr redteam` adds the active station's lenses to the red-team brief, after the
+`review.redTeam` lenses.
