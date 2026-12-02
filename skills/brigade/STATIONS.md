@@ -25,6 +25,7 @@ dish runs as the built-in `code` station, which is exactly today's fleet.
 - Worktree root
 - Station agents
 - Onboarding
+- The artifact store
 - The busser
 - Not acted on yet
 
@@ -200,7 +201,7 @@ field name, one per line.
 | `resources.unit` | The unit a budget counts in. |
 | `storage` | Where outputs outside git go and how long they stay: `classes`, `budgetGb`, `minFreeGb`, `patterns`. |
 | `storage.classes` | Retention classes for stored outputs. |
-| `storage.budgetGb` | The disk the store may use, in GB. |
+| `storage.budgetGb` | The disk the store may use, in GB; wins over `store.budgetGb` while the station is active. |
 | `storage.minFreeGb` | Free disk to keep, in GB. |
 | `storage.patterns` | Paths that go to the store instead of git. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
@@ -319,14 +320,38 @@ gets the same end-of-run artifact check and turn budget as the shipped agents.
 stations` lists, and records the pick as `- station: <id>` under `## Repo`. A folder that is
 not inside a git work tree is offered `git init` first, and only after the operator agrees.
 
+## The artifact store
+
+Outputs too large for git (renders, frames, datasets) go to the artifact store through
+`brigade-store`, never into a commit. A cook runs `brigade-store put <file> --class <c> --dish
+<dish> --by <item> --name <declared output>` and lists the row in its report's `artifacts`
+(`SCHEMAS.md` § report); `brigade-scope --report` then checks each name against the item's
+`outputs`. The store lives at `store.root` (default `.brigade/store` in the main checkout,
+shared by every worktree) and is plain files: content by sha256, an append-only manifest, and
+free-text labels in a file beside it.
+
+Every stored object carries a retention class. `source`, `final`, `champion`, `superseded`
+and `evidence` are never pruned; only `intermediate` and `lost` can be. The disk budget is the
+station's `storage.budgetGb` when set, else `store.budgetGb`; `brigade-store du` and
+`brigade-status` measure against it and warn at 90%. Read the root and the budget through
+`brigade-config` (`get store.root` prints the absolute path), never from a file.
+
 ## The busser
 
 The busser cleans up after finished dishes on every station: item worktrees under the
 worktree root and branches proven merged, plus dish scratch. It runs a dry run first, removes
 only what the dry run proves safe, and refuses dirty or unmerged work and lists it.
 
+With an artifact store, it also prunes the `intermediate` and `lost` objects a finished dish
+stored after it started, through `brigade-store prune`, and records the bytes in
+`extra.bytes_freed_store`. It never touches `source`, `final`, `champion`, `superseded` or
+`evidence` objects, or anything stored before the dish began. Caches the plan lists under
+`disposable_caches` (approved with the plan) are removed; any other cache under the store's
+`cache/` folder is only listed with its size. `extra.budget_used_pct` is measured against the
+store's budget when one is set, with `budget_warning` at 90% or more.
+
 ## Not acted on yet
 
-`doctor` checks these fields, but nothing acts on them yet: `resources`, `storage`,
+`doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
 `knowledge`, `corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.

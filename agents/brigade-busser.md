@@ -32,7 +32,8 @@ Your dispatch prompt names one dish slug, or says all finished dishes. The scrip
 3. **Validate.** Run `brigade-validate` on the report path the JSON gives as `recorded`.
    If it fails, report the failure; do not edit the report.
 4. **Report.** List the removed rows, every kept and refused row with its reason, the bytes
-   freed, and `extra.budget_warning` when it is true.
+   freed (`bytes_freed`, plus `extra.bytes_freed_store` for the artifact store), every cache
+   the script only listed with its size, and `extra.budget_warning` when it is true.
 
 ## Hard rules
 
@@ -41,3 +42,7 @@ Your dispatch prompt names one dish slug, or says all finished dishes. The scrip
 - Never apply a row the dry run did not list, and never retry a kept or refused row by other
   means. A dirty worktree, an unmerged branch or an unknown file is for the operator.
 - Never write an ABANDONED marker. Whether a dish is abandoned is the operator's call.
+- The artifact store is the script's too. It prunes only the `intermediate` and `lost` objects
+  the dish stored, and only the caches the plan marked disposable. Never run `brigade-store
+  prune` yourself, and never remove a cache kept as `cache-not-disposable` or anything stored
+  in another class, however full the disk is; report it and its size for the operator.
