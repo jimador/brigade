@@ -3,7 +3,7 @@ title: Reviews
 description: Run an advisory code review on any branch, PR or range, cook the findings you pick, and see how the handoff red team guards every Brigade PR.
 ---
 
-Brigade reviews code in three places: an on-demand advisory review of anything you point it at, a dispatch step that cooks the findings you select, and the red team that runs on every dish's delivery range before its PR can leave draft. The per-item inspector gate inside a dish is separate and covered in [Run a dish](usage.md).
+Brigade reviews code in three places: an on-demand advisory review of anything you point it at (a branch, PR, range or a set of stored outputs), a dispatch step that cooks the findings you select, and the red team that runs on every dish's delivery range before its PR can leave draft. The per-item inspector gate inside a dish is separate and covered in [Run a dish](usage.md).
 
 ## Review a branch, PR or range
 
@@ -47,6 +47,60 @@ The tier comes from `--tier`, else the repo's configured tier. Before the review
 At ★★★ a finding both verifiers refute is dropped, and one only one refutes is reported as unconfirmed.
 
 Every finding is packet-shaped: files, a fix direction and a verify hint. That is what lets you cook it next.
+
+## Review stored outputs
+
+Some work produces files instead of a code change: renders, recordings, frames or metric files kept in the artifact store or in a dish folder. An outputs review looks at those files instead of a git range. It is advisory, like any other review.
+
+```text
+/brigade:review --ids <id>[,<id>...]
+/brigade:review --folder <path>
+/brigade:review --ids <id> --folder <path> --tier three-star
+```
+
+Either flag makes it an outputs review, and you can give both. The command hands the workflow `input: { kind: "outputs", ids, folder }` with at least one of the two. There are no changed files, so `brigade-risk` does not run and the tier never bumps.
+
+- **ids** are stored object ids from the artifact store, the `id` of a store row, as a cook report lists under `artifacts`. Each one is letters, digits, `.`, `_`, `:` and `-`, starts with a letter or digit, and is at most 128 characters; anything else is refused before the review starts. A steward looks each id up with `brigade-store get <id>` and lists every file it names. When `brigade-store` is missing or a lookup fails, the id is listed as having no stored path and the review carries on with the rest.
+- **folder** is a folder of outputs. A relative path is read from the repo root. It must sit inside the store root (`store.root`, default `.brigade/store`) or inside the dish folder the command passes when the folder is under `.brigade/dishes/<dish-slug>/`. The workflow checks the path on paper before any agent runs, then a steward finds its real path with symlinks followed and checks again. Either check refuses a folder outside both with "refused: <folder> is outside the dish folder and the store root", and the review stops with no reviewer dispatched. A folder that does not exist, or a path with a quote or a line break in it, is refused too. The steward lists up to 300 files under it with `find`, without opening any of them.
+
+Any listed file whose real path falls outside both roots is left out of the review, and the log says so.
+
+There is no git step and no worktree. The context probe reads the repo itself for docs, the ticket and knowledge-base notes. The dimensions are the active station's `review.lenses` when it has any enabled ones, otherwise the eight above; a branch, PR or range review always uses the eight. Depth follows the tier table above: the same grouping, the product dimension only with a requirements source (or at ★★★), and a verify pass whose verifiers try to refute each finding against the outputs themselves. Each reviewer gets the file listing (the first 200 lines of it) and is told to read every file its lens needs, never to write, move or delete anything. A finding's location is `file:line` for text, or a media position such as `clip.mp4@00:03.2` or `frame 48`.
+
+### What a reviewer may read
+
+The station profile's `review.outputsRead` decides (see [Stations](stations.md)):
+
+| Value | What reviewers read |
+| --- | --- |
+| `full`, or unset | Any listed file, media included. |
+| `metadata` | Every media file is marked "not read: metadata only", and reviewers and verifiers are told never to open, read, play, decode, hash or extract one. They judge it from manifest metadata, text and metric files, and its name and place in the listing. |
+
+Media is decided by file extension: video (such as `mp4`, `mov`, `mkv`, `webm`, `mxf`), audio (such as `wav`, `mp3`, `flac`, `aac`) and images (such as `png`, `jpg`, `exr`, `tiff`, `dpx`, `raw`). Use `metadata` when the media is too large to read, or should not go to a model at all.
+
+### The report
+
+The report lands at the usual `.brigade/reviews/<review-slug>/report.md` with the usual counts and findings. Its frontmatter records `input: { kind: outputs, ref: "<ids joined with ", ", then the folder>" }` and `range: none`. The first evidence line says how many files the steward listed, the real folder, the ids, the `outputsRead` mode, and how many media files were not read.
+
+### Example: stored object ids
+
+A cook on the acme-trailer dish stored two renders, `render-0412` and `render-0413`, and the active station has `continuity` and `loudness` lenses.
+
+```text
+/brigade:review --ids render-0412,render-0413
+```
+
+The steward runs `brigade-store get` for each id and lists their files. Two reviewers, one per lens, read them. The report records `input: { kind: outputs, ref: "render-0412, render-0413" }`, and a finding might read `render-0413/clip.mp4@00:03.2: a dropped frame` under `continuity`.
+
+### Example: a folder
+
+The same dish wrote its frames and a metrics file to `/path/to/repo/.brigade/dishes/acme-trailer/renders`, and the station sets `review.outputsRead: metadata`.
+
+```text
+/brigade:review --folder .brigade/dishes/acme-trailer/renders
+```
+
+The command passes the dish folder as `dishDir`, so the folder is allowed. The listing marks every `png` frame "not read: metadata only", and the reviewers judge from `manifest.json` and `metrics.csv`. The report records `input: { kind: outputs, ref: "/path/to/repo/.brigade/dishes/acme-trailer/renders" }` and `range: none`. Pointing `--folder` at `/path/to/elsewhere` instead stops at once with the refusal above.
 
 ## Cook the findings you pick
 
