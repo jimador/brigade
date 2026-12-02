@@ -98,8 +98,8 @@ Resume is safe to run twice: the same run folder gives the same report.
 5. **Record the run.** When your prompt names a recipe ledger, write the recipe's frontmatter
    values as JSON to `<run-dir>/recipe.json` and the measured metrics as
    `{ <name>: { value, unit, tool, tool_version } }` to `<run-dir>/metrics.json`, then run
-   `brigade-ledger append <ledger> <run-dir>/recipe.json --metrics <run-dir>/metrics.json`
-   (adding the `--parent` and `--experiment` values your prompt gives). Then store each
+   `brigade-ledger append <ledger> <run-dir>/recipe.json --experiment <id> --metrics <run-dir>/metrics.json`
+   with the `--experiment` (and any `--parent`) value your prompt gives. Then store each
    declared output that exists with
    `brigade-store put <file> --class <the output's class> --dish <dish> --by <item>`, and
    list each stored object in `artifacts` as `{ id, name, sha256, class }`. A script that is

@@ -38,10 +38,10 @@
   },
 
   "kb": {
-    "_comment": "Optional personal knowledge base for cross-repo heuristics. Brigade shells out to this CLI and skips silently if it is missing.",
+    "_comment": "Optional personal knowledge base for cross-repo heuristics. Brigade shells out to this CLI and skips silently if it is missing. A station-{station} tag segment becomes the active station's tag (knowledge.tag, else station-<id>) and is dropped on the code station.",
     "enabled": false,
     "cli": "your-kb-cli",
-    "search_args": ["search", "--tags", "brigade,heuristic,active", "--json", "--limit", "50"],
+    "search_args": ["search", "--tags", "brigade,heuristic,active,station-{station}", "--json", "--limit", "50"],
     "ingest_args": ["ingest"]
   },
 

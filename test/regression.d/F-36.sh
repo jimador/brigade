@@ -65,7 +65,7 @@ state: done
 recipe_sha256: $F36_SHA_B
 metrics: $2
 corrections: [{"name": "learning_rate", "applied": 0.001, "bounds": "0.0001..0.01"}]
-artifacts: [{"id": "A1", "name": "out/model", "sha256": "$F36_SHA_C", "class": "model"}]
+artifacts: [{"id": "0123456789abcdef", "name": "out/model", "sha256": "$F36_SHA_C", "class": "final"}]
 cost: {"wall_sec": 812}
 $3
 ---
@@ -143,7 +143,7 @@ role: planner
 model: opus
 created: 2026-12-01T00:00:00Z
 items:
-  - { slug: train, status: running, depends_on: [], heavy: false, files: [configs/small.json], attempts: [], run_dir: .brigade/dishes/sample/runs/train-1, resources: [gpu], attempt: 1 }
+  - { slug: train, status: running, depends_on: [], heavy: false, files: [configs/small.json], attempts: [], run_dir: .brigade/dishes/sample/runs/train-1, attempt: 1 }
 ---
 
 ## Dish

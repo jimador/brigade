@@ -14,7 +14,9 @@ Never skipped silently at any tier — if you must defer a due pass, say so to t
 explicitly.
 Dispatch `brigade-analyst` with: the dish dir path (`PLAN.md`, `briefs/`, `reports/` —
 including every FAIL verdict and rework trail), `.brigade/LEARNINGS.md`, and the output
-path `.brigade/dishes/<dish-slug>/analyst.md`. It scores the run (rework rate, escalation
+path `.brigade/dishes/<dish-slug>/analyst.md`. On a station dish other than `code`, also pass
+the station id, every recipe ledger the dish appended to, and its `reports/cleanup-*.md`; the
+analyst adds a station-metrics table and tags its heuristics with the station. It scores the run (rework rate, escalation
 use, blocked packets, conflicts, review yield) and returns 1–3 concrete proposals. Apply
 what's repo-local yourself by acquiring `repo-global`, re-reading the latest file,
 appending to `.brigade/LEARNINGS.md`, and releasing the lease — the fleet's working
@@ -40,7 +42,11 @@ knowledge base (KB writes are the operator's call; one yes/no per retro, never a
 When `~/.brigade/config.json` has `kb.enabled` and a `kb.cli` on PATH, run that CLI with
 the configured ingest/search argument templates (defaults often look like a personal KB
 CLI with tags `brigade,heuristic,active`). The stable tags and one-rule-per-note format
-are what make Layer 3 possible.
+are what make Layer 3 possible. A station dish files its heuristics under the station's tag:
+take `kb.ingest_args` from `brigade-config resolve --station <id> --json`, where a
+`station-{station}` segment is already expanded; without a KB, the entry gets a `- station: <id>`
+line. A champion recipe is filed the same way, as a pattern note: `brigade-ledger note` writes it
+and prints the ingest command, and you run that command only on the operator's yes.
 
 No configured KB CLI? Accumulate them in a `## Heuristics` section of `.brigade/LEARNINGS.md`
 instead. Teams sharing brigade should prefer the committed heuristics file
@@ -67,6 +73,15 @@ the installed copy**:
    user — don't average them). Then edit the source SKILL, its companions (`DECOMPOSE.md`, `EXECUTE.md`, `HANDOFF.md`), agents, or templates: tighten the
    granularity bar, sharpen packet/verdict formats, adjust the escalation or heavy-flag
    policy — smallest diff that captures the rule.
+   **Station lessons go to their station only.** A note carrying a station's tag (its
+   `knowledge.tag` from `brigade-config station show <id>`, else `station-<id>`), or a
+   heuristics-file entry with `station: <id>`, is absorbed into that station's guidance in the
+   plugin source, `config/config-<id>.md`, under a `## Lessons` heading (create the file or the
+   heading when absent), never into the shared skill or agents. Only stations the plugin ships
+   have a source: `brigade-config stations --json` lists a `defaults:<id>` file for them. Skip a
+   team or personal station and tell the user which notes you skipped and that its owner can
+   fold them into that station's own guidance file. Notes with no station tag stay on the
+   shared path above.
 4. **Compact what you just wrote into.** Absorbing without compacting is how this brain
    grows a wall of prose nobody can scan: Phase 2 (now `DECOMPOSE.md`) reached 140 lines of accreted paragraphs
    before anyone noticed. An upgrade pass that adds a rule also pays down the section it
@@ -87,7 +102,8 @@ the installed copy**:
 5. The user reviews the source diff; roll it out with a version bump +
    `claude plugin update brigade@brigade` (legacy copy installs rerun
    `./install.sh --legacy`). Retire each absorbed heuristic in the KB (or mark
-   `status: absorbed` in the committed heuristics file) so it never gets re-proposed.
+   `status: absorbed` in the committed heuristics file) so it never gets re-proposed. A
+   station lesson absorbed into its station's guidance is retired the same way.
 
 Never self-edit an installed copy in place, never bulk-import unvetted heuristics into the
 brain, and keep the brain small — a heuristic earns its token cost in every future dish

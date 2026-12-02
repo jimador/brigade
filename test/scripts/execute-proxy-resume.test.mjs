@@ -87,10 +87,10 @@ test('J2: a proxy kind launches and returns running without cooking or landing',
 
 test('J3: launch and resume prompts carry the lease lines for the item resources', async () => {
   const launch = (await run()).calls[0].prompt
-  assert.match(launch, /brigade-coord res-acquire 'gpu' acme --kind capacity --amount 1 --limit 2 --unit 'slots' --run-dir '[^']*clip-20260101T000000Z-a1'/)
-  assert.match(launch, /brigade-coord res-release 'gpu' acme --run-dir '[^']*clip-20260101T000000Z-a1'/)
+  assert.match(launch, /brigade-coord["'] --repo '\/path\/to\/repo' res-acquire gpu acme --kind capacity --amount 1 --limit 2 --unit 'slots' --run-dir '[^']*clip-20260101T000000Z-a1'/)
+  assert.match(launch, /res-release gpu acme --run-dir '[^']*clip-20260101T000000Z-a1'/)
   const resume = (await run({ items: [running()], resume: [RUN_DIR] })).calls[0].prompt
-  assert.match(resume, /brigade-coord res-release 'gpu' acme --run-dir/)
+  assert.match(resume, /res-release gpu acme --run-dir/)
 })
 
 test('J4: resume runs the proxy in resume mode, then the inspector, and PASS makes it done', async () => {

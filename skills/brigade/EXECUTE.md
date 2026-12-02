@@ -11,6 +11,7 @@ Read when: before pre-flight, when a ledger returns, and when resuming mid-execu
 - Stop conditions
 - Jobs run by a proxy
 - Landing, worktrees, and working memory
+- Resource leases
 - Resuming mid-execute
 - Complete when
 
@@ -250,6 +251,36 @@ to heavy items and rework passes at `.brigade/dishes/<dish>/state/<item>.md`: th
 keeps the packet's constraints as protected Canon plus its own verified World state, the
 next attempt inherits it, and the Inspector audits it. Packets need no extra section:
 Canon is seeded from their file list, contracts, and Verify commands, so paste those exact.
+
+## Resource leases
+
+When the plan declares resources, execute never runs items past a resource's capacity or
+budget. Pass three more args:
+
+- `items[].resources`: each item's `resources` from PLAN.md, as `[{ name, amount }]`.
+- `budgets`: the plan's `budgets` frontmatter, as `[{ name, limit, unit }]`.
+- `resourceStatus`: the output of `brigade-coord res-status --json`, run just before the
+  invocation, every invocation, so a resumed dish starts from what other dishes hold and
+  what its budgets already spent.
+
+A resource name means the plan's budget first (leased per dish, as `<dish>.<name>`), else the
+station's `resources` entry (shared with other dishes). A name neither defines stops the run
+before dispatch. Execute counts holds in-process, like `maxParallel`; each cook's prompt
+carries its `res-acquire` and `res-release` lines, so other dishes see the hold.
+
+- An item waiting on another item of the same run waits until that item's cook ends.
+- An item waiting on holds other dishes own polls `res-status` every few minutes and is
+  reported `blocked` after `leases.waitMinutes` (default 30).
+- A budget that runs out blocks only the items that draw on it; the dish continues. Never
+  ask for more budget mid-dish: report the blocked items at handoff.
+- A refused `res-acquire` comes back as a `blocked` item whose reason starts
+  `resource refused:`. Never re-dispatch it in the same run.
+- A cook that dies or hits its turn cap gets its leases released by a steward. A proxy
+  keeps its own; `brigade-coord res-break --dead` clears them once its run folder shows the
+  run is over.
+
+Before re-invoking after a crash, run `res-status`; a hold whose run is `exited` or `dead`
+goes with `res-break --dead`, and an `unknown` one goes to the operator.
 
 ## Resuming mid-execute
 

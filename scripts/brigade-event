@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// brigade-event: the planner's half of a dish's event log. The execute workflow already writes
+// one line per item or attempt change to <dish>/events.jsonl; this script adds the dish and
+// phase changes the planner sees (intake, plan approved, execute started, handoff, retro, a
+// resume) in exactly the same format, so one file tells the whole story of a dish.
+//
+// Usage:
+//   brigade-event emit <dish-dir> <event> [--station <id>] [--status <s>] [--detail <text>] [--json]
+//   brigade-event last <dish-dir>
+//
+//   emit   appends one line to <dish-dir>/events.jsonl (folder and file are created when
+//          missing) and prints "appended <event> seq <n>", or the line itself with --json.
+//          <event> is one of: intake, plan-approved, execute, handoff, retro, resumed.
+//   last   prints the last seq in <dish-dir>/events.jsonl (0 when there is no file or no
+//          line), which the planner passes to execute as eventSeq.
+//
+// Each line is { v: 1, dish, seq, event, role: "planner", station?, status?, detail?, ts },
+// where dish is the folder name and seq carries on from the last line in the file that parses,
+// so a resumed dish never repeats a number and readers can dedupe on (dish, seq).
+//
+// After the local line is written, the same text goes to events.sink from the resolved config
+// (read through the brigade-config next to this script, with --station passed on): { file }
+// gets it appended (a leading ~ means HOME), and { command: [program, arg, ...] } runs that
+// program directly, never through a shell, with the line on stdin. A command sink only runs
+// when every events.sink setting comes from a personal source (your own config files, the
+// environment or --set): a committed or shipped file must never make anyone run a command.
+// A sink that fails, is refused, or a config that cannot be read costs one warning line on
+// stderr and nothing else.
+//
+// BRIGADE_EVENT_NOW, when set, is used as ts instead of the clock (for tests).
+//
+// Exit codes: 0 ok (sink warnings included), 1 the local file could not be written or read,
+// 2 usage error.
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
+const CONFIG_SCRIPT = path.join(SELF_DIR, 'brigade-config')
+const EVENTS = ['intake', 'plan-approved', 'execute', 'handoff', 'retro', 'resumed']
+// Committed or shipped config sources. The same test brigade-config applies.
+const SHARED_SOURCE = /^(defaults|team)(:|$)/
+const USAGE = [
+  'usage: brigade-event emit <dish-dir> <event> [--station <id>] [--status <s>] [--detail <text>] [--json]',
+  '       brigade-event last <dish-dir>',
+].join('\n')
+
+function usage(message) {
+  if (message) console.error('brigade-event: ' + message)
+  console.error(USAGE)
+  process.exit(2)
+}
+
+function warn(message) {
+  // Always exactly one line, whatever the underlying error looked like.
+  console.error('brigade-event: warning: ' + String(message).split('\n')[0])
+}
+
+// Splits argv into positional words and the known flags. Anything else is a usage error.
+function parseArgs(argv) {
+  const positional = []
+  const flags = { json: false }
+  const valued = { '--station': 'station', '--status': 'status', '--detail': 'detail' }
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--json') flags.json = true
+    else if (arg in valued) {
+      const value = argv[i + 1]
+      if (value === undefined || value === '') usage(arg + ' needs a value')
+      flags[valued[arg]] = value
+      i++
+    } else if (arg.startsWith('--')) usage('unknown option ' + arg)
+    else positional.push(arg)
+  }
+  return { positional, flags }
+}
+
+// The seq on the last line that parses, scanning back from the end, the same way execute does.
+// A partial or garbage line at the end is skipped. Returns 0 when there is no file.
+function lastSeq(file) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    if (e.code === 'ENOENT') return { seq: 0, text: '' }
+    throw e
+  }
+  const lines = text.split('\n').filter(Boolean)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      return { seq: Number(JSON.parse(lines[i]).seq) || 0, text }
+    } catch (e) {
+      // not a whole JSON line, keep looking
+    }
+  }
+  return { seq: 0, text }
+}
+
+// Asks brigade-config for the merged config and where each key came from. Throws on failure.
+function resolveConfig(station) {
+  const args = [CONFIG_SCRIPT, 'resolve', '--json']
+  if (station) args.push('--station', station)
+  const out = execFileSync(process.execPath, args, {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024, timeout: 30000,
+  })
+  return JSON.parse(out)
+}
+
+// Hands the line to events.sink. Every failure ends in one warning; nothing here changes the
+// exit code.
+function sendToSink(text, station) {
+  let resolved
+  try {
+    resolved = resolveConfig(station)
+  } catch (e) {
+    const detail = (e.stderr && String(e.stderr).trim()) || e.message
+    warn('events.sink not checked: brigade-config failed: ' + detail)
+    return
+  }
+  const config = resolved && resolved.config
+  const sink = config && config.events ? config.events.sink : undefined
+  if (sink === undefined || sink === null) return
+  try {
+    if (typeof sink === 'object' && typeof sink.file === 'string') {
+      const target = sink.file.replace(/^~(?=\/|$)/, process.env.HOME || '~')
+      fs.appendFileSync(target, text)
+    } else if (typeof sink === 'object' && Array.isArray(sink.command) && sink.command.length) {
+      const provenance = (resolved && resolved.provenance) || {}
+      const shared = Object.entries(provenance)
+        .filter(([key, from]) => key.startsWith('events.sink') && SHARED_SOURCE.test(String(from)))
+      if (shared.length) {
+        const where = shared.map(([key, from]) => key + ' from ' + from).join(', ')
+        warn('events.sink command refused: it comes from a committed or shipped file (' + where +
+          '); set it in ~/.brigade/config.json, .brigade/config.local.json, the environment or --set')
+        return
+      }
+      execFileSync(String(sink.command[0]), sink.command.slice(1).map(String), {
+        input: text, stdio: ['pipe', 'ignore', 'pipe'], timeout: 10000,
+      })
+    } else {
+      throw new Error('needs file or command')
+    }
+  } catch (e) {
+    const detail = (e.stderr && String(e.stderr).trim()) || e.message
+    warn('events.sink failed: ' + detail)
+  }
+}
+
+function emit(positional, flags) {
+  if (positional.length !== 2) usage('emit takes <dish-dir> <event>')
+  const [dishDir, event] = positional
+  if (!dishDir) usage('emit needs a dish folder')
+  if (!EVENTS.includes(event)) usage("unknown event '" + event + "'; allowed: " + EVENTS.join(', '))
+  const dir = path.resolve(dishDir)
+  const file = path.join(dir, 'events.jsonl')
+  let line
+  let text
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    const last = lastSeq(file)
+    line = { v: 1, dish: path.basename(dir), seq: last.seq + 1, event, role: 'planner' }
+    if (flags.station) line.station = flags.station
+    if (flags.status) line.status = flags.status
+    if (flags.detail) line.detail = flags.detail
+    line.ts = process.env.BRIGADE_EVENT_NOW || new Date().toISOString()
+    text = JSON.stringify(line) + '\n'
+    // A file that ends mid-line gets a newline first, so our line stays a whole line of its own.
+    const lead = last.text && !last.text.endsWith('\n') ? '\n' : ''
+    fs.appendFileSync(file, lead + text)
+  } catch (e) {
+    console.error('brigade-event: could not write ' + file + ': ' + e.message)
+    process.exit(1)
+  }
+  sendToSink(text, flags.station)
+  console.log(flags.json ? JSON.stringify(line) : 'appended ' + event + ' seq ' + line.seq)
+}
+
+function last(positional, flags) {
+  if (positional.length !== 1 || flags.json || flags.station || flags.status || flags.detail) {
+    usage('last takes only <dish-dir>')
+  }
+  const file = path.join(path.resolve(positional[0]), 'events.jsonl')
+  try {
+    console.log(String(lastSeq(file).seq))
+  } catch (e) {
+    console.error('brigade-event: could not read ' + file + ': ' + e.message)
+    process.exit(1)
+  }
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === '--help' || command === '-h' || command === 'help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+const { positional, flags } = parseArgs(rest)
+if (command === 'emit') emit(positional, flags)
+else if (command === 'last') last(positional, flags)
+else usage(command ? 'unknown command ' + command : 'missing command')

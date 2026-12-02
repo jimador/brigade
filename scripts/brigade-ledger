@@ -1,0 +1,513 @@
+#!/usr/bin/env node
+// brigade-ledger: an append-only recipe ledger for stations that run experiments. Each run is
+// one line of JSON in a .jsonl file (no frontmatter, no database), so the file is easy to diff,
+// grep and append to from anywhere. The same script lints the ledger as a designed experiment
+// (every recipe change must be a variable the experiment declared up front) and turns a
+// champion's row into a pattern note ready for the knowledge base.
+//
+// Usage:
+//   brigade-ledger append <ledger> <recipe.json> --experiment <id> [--parent <row-id>]
+//                         [--vary k1,k2] [--metrics <file.json>] [--id <row-id>] [--json]
+//   brigade-ledger lint   <ledger> [--ignore k1,k2] [--json]
+//   brigade-ledger note   <ledger> <row-id> --champion <champions/<target>.md> --out <file>
+//                         [--supersedes <path>] [--station <id>]
+//
+//   append  records one run as a row:
+//             { id, hash, recipe, parent, delta, experiment, vary?, metrics? }
+//           The first row of an experiment fixes its declared variables (its --vary list, or
+//           none). A later row may repeat the same --vary or leave it out; a different list is
+//           refused. A change outside the declared variables is still recorded, with a warning,
+//           and lint fails it. Prints "appended <id> (<n> changes)", or the row with --json.
+//   lint    checks every row: shape, hash, parent, the delta (recomputed, never trusted), the
+//           declaration, undeclared changes and the metrics shape. --ignore replaces the
+//           default ignore list, which is just "out" (an output path differs on every run).
+//           Prints "ok: <n> rows, <m> experiments", or one line per problem.
+//   note    writes a pattern-kind note for a champion row and prints the one ingest command
+//           that would file it. It never runs that command and never touches a knowledge base.
+//
+// Exit codes: 0 ok, 1 refused (or lint problems), 2 usage error.
+
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
+const EXPERIMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const ROW_KEYS = ['id', 'hash', 'recipe', 'parent', 'delta', 'experiment', 'vary', 'metrics']
+const METRIC_KEYS = ['value', 'unit', 'tool', 'tool_version']
+const DEFAULT_IGNORE = ['out']
+const WHY_PLACEHOLDER = 'Why this recipe won: to be written by the Planner at retro.'
+const FENCE = '\x60\x60\x60'
+
+const USAGE = [
+  'usage:',
+  '  brigade-ledger append <ledger> <recipe.json> --experiment <id> [--parent <row-id>] [--vary k1,k2] [--metrics <file.json>] [--id <row-id>] [--json]',
+  '  brigade-ledger lint <ledger> [--ignore k1,k2] [--json]',
+  '  brigade-ledger note <ledger> <row-id> --champion <champions/<target>.md> --out <file> [--supersedes <path>] [--station <id>]',
+].join('\n')
+
+// A refusal is exit 1, a usage mistake is exit 2. Both say why on stderr.
+class Stop extends Error {
+  constructor(code, message) { super(message); this.code = code }
+}
+const refuse = (message) => { throw new Stop(1, message) }
+const usage = (message) => { throw new Stop(2, message) }
+
+// --- canonical JSON and the hash -------------------------------------------------------------
+
+// Object keys sorted at every depth, no whitespace, arrays left in order. Two recipes that only
+// differ in key order serialise the same, so they hash the same.
+function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((k) => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}'
+  }
+  return JSON.stringify(value === undefined ? null : value)
+}
+
+const hashRecipe = (recipe) => 'sha256:' + createHash('sha256').update(canonical(recipe)).digest('hex')
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+// What changed at the top level of the recipe, compared with the parent's recipe. No parent
+// means nothing to compare against, so the delta is empty.
+function computeDelta(parentRecipe, recipe) {
+  if (!parentRecipe) return []
+  const keys = [...new Set([...Object.keys(parentRecipe), ...Object.keys(recipe)])].sort()
+  const delta = []
+  for (const key of keys) {
+    const had = Object.prototype.hasOwnProperty.call(parentRecipe, key)
+    const has = Object.prototype.hasOwnProperty.call(recipe, key)
+    if (had && has) {
+      if (canonical(parentRecipe[key]) !== canonical(recipe[key])) delta.push({ key, change: 'changed', from: parentRecipe[key], to: recipe[key] })
+    } else if (has) delta.push({ key, change: 'added', to: recipe[key] })
+    else delta.push({ key, change: 'removed', from: parentRecipe[key] })
+  }
+  return delta
+}
+
+// A comma list such as "seed,steps" as a sorted list without repeats. An empty string is an
+// empty list, which is how you say "nothing" on the command line.
+const parseList = (text) => [...new Set(String(text).split(',').map((s) => s.trim()).filter(Boolean))].sort()
+const sameList = (a, b) => canonical([...a].sort()) === canonical([...b].sort())
+const describeList = (list) => (list.length ? list.join(', ') : '(none)')
+
+// Everything wrong with a metrics object, as sentences. Each metric needs a number or string
+// value, plus the unit, the tool that measured it and that tool's version.
+function metricsProblems(metrics) {
+  if (!isObject(metrics)) return ['metrics must be an object mapping a metric name to { value, unit, tool, tool_version }']
+  const problems = []
+  for (const [name, m] of Object.entries(metrics)) {
+    if (!isObject(m)) { problems.push('metric ' + name + ' must be an object with value, unit, tool and tool_version'); continue }
+    for (const key of METRIC_KEYS) {
+      if (!(key in m)) problems.push('metric ' + name + ' is missing ' + key)
+    }
+    if ('value' in m && !(typeof m.value === 'string' || (typeof m.value === 'number' && Number.isFinite(m.value)))) {
+      problems.push('metric ' + name + ' value must be a number or a string')
+    }
+    for (const key of ['unit', 'tool', 'tool_version']) {
+      if (key in m && typeof m[key] !== 'string') problems.push('metric ' + name + ' ' + key + ' must be a string')
+    }
+  }
+  return problems
+}
+
+// --- reading the ledger ----------------------------------------------------------------------
+
+// Every non-blank line with its 1-based line number, parsed when it parses.
+function readLedger(file) {
+  if (!fs.existsSync(file)) return []
+  const text = fs.readFileSync(file, 'utf8')
+  const entries = []
+  text.split('\n').forEach((raw, i) => {
+    if (!raw.trim()) return
+    let row = null
+    try { row = JSON.parse(raw) } catch { row = null }
+    entries.push({ line: i + 1, row: isObject(row) ? row : null })
+  })
+  return entries
+}
+
+function readJsonFile(file, what) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch { refuse('cannot read ' + what + ' ' + file) }
+  try { return JSON.parse(text) } catch { refuse(what + ' ' + file + ' is not valid JSON') }
+}
+
+// --- argument parsing ------------------------------------------------------------------------
+
+// Splits argv into positionals and flags. Flags in 'valued' take a value, as "--x v" or
+// "--x=v"; flags in 'bare' take none. Anything else starting with -- is a usage error.
+function parseArgs(argv, valued, bare) {
+  const positional = []
+  const flags = {}
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (!arg.startsWith('--') || arg === '--') { positional.push(arg); continue }
+    const eq = arg.indexOf('=')
+    const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq)
+    if (bare.includes(name)) {
+      if (eq !== -1) usage('--' + name + ' takes no value')
+      flags[name] = true
+    } else if (valued.includes(name)) {
+      if (eq !== -1) flags[name] = arg.slice(eq + 1)
+      else {
+        if (i + 1 >= argv.length) usage('--' + name + ' needs a value')
+        flags[name] = argv[++i]
+      }
+    } else usage('unknown option --' + name)
+  }
+  return { positional, flags }
+}
+
+// --- append ----------------------------------------------------------------------------------
+
+function cmdAppend(argv) {
+  const { positional, flags } = parseArgs(argv, ['experiment', 'parent', 'vary', 'metrics', 'id'], ['json'])
+  if (positional.length !== 2) usage('append needs <ledger> <recipe.json>')
+  const [ledger, recipeFile] = positional
+
+  const experiment = flags.experiment
+  if (experiment === undefined) refuse('append needs --experiment <id>: every run belongs to an experiment')
+  if (!EXPERIMENT_ID.test(experiment)) refuse('experiment id ' + JSON.stringify(experiment) + ' must match ' + EXPERIMENT_ID.source)
+
+  const recipe = readJsonFile(recipeFile, 'recipe')
+  if (!isObject(recipe)) refuse('recipe ' + recipeFile + ' must hold a JSON object')
+
+  let metrics
+  if (flags.metrics !== undefined) {
+    metrics = readJsonFile(flags.metrics, 'metrics')
+    const problems = metricsProblems(metrics)
+    if (problems.length) refuse('bad metrics in ' + flags.metrics + ': ' + problems.join('; '))
+  }
+
+  const entries = readLedger(ledger)
+  for (const e of entries) {
+    if (!e.row) process.stderr.write('brigade-ledger: warning: ' + ledger + ' line ' + e.line + ' is not a JSON row; run lint\n')
+  }
+  const rows = entries.map((e) => e.row).filter(Boolean)
+  const ids = new Set(rows.map((r) => r.id))
+
+  let id = flags.id
+  if (id !== undefined) {
+    if (!id) refuse('--id must not be empty')
+    if (ids.has(id)) refuse('row id ' + id + ' is already in ' + ledger)
+  } else {
+    // r<n+1>, stepping past any id a hand-picked --id already took.
+    let n = entries.length + 1
+    while (ids.has('r' + n)) n++
+    id = 'r' + n
+  }
+
+  let parentRow = null
+  if (flags.parent !== undefined) {
+    parentRow = rows.find((r) => r.id === flags.parent)
+    if (!parentRow) refuse('parent ' + flags.parent + ' names no row in ' + ledger)
+    if (!isObject(parentRow.recipe)) refuse('parent ' + flags.parent + ' has no recipe object')
+  }
+
+  // The experiment's first row fixes what it may vary.
+  const vary = flags.vary !== undefined ? parseList(flags.vary) : undefined
+  const first = rows.find((r) => r.experiment === experiment)
+  let declared
+  if (first) {
+    declared = Array.isArray(first.vary) ? parseList(first.vary.join(',')) : []
+    if (vary !== undefined && !sameList(vary, declared)) {
+      refuse('experiment ' + experiment + ' already declares [' + declared.join(',') + '] (row ' + first.id + '); this row passes --vary [' + vary.join(',') + ']. Start a new experiment to vary something else')
+    }
+  } else declared = vary || []
+
+  const delta = computeDelta(parentRow ? parentRow.recipe : null, recipe)
+  const row = { id, hash: hashRecipe(recipe), recipe, parent: parentRow ? parentRow.id : null, delta, experiment }
+  if (vary !== undefined) row.vary = vary
+  if (metrics !== undefined) row.metrics = metrics
+
+  const outside = delta.map((d) => d.key).filter((k) => !declared.includes(k) && !DEFAULT_IGNORE.includes(k))
+  if (outside.length) {
+    process.stderr.write('brigade-ledger: warning: row ' + id + ' changes ' + outside.join(', ') + ' but experiment ' + experiment +
+      ' declares ' + describeList(declared) + '; recorded anyway, lint will fail it\n')
+  }
+
+  fs.mkdirSync(path.dirname(path.resolve(ledger)), { recursive: true })
+  // Start on a fresh line if someone left the file without a trailing newline.
+  let prefix = ''
+  if (fs.existsSync(ledger)) {
+    const text = fs.readFileSync(ledger, 'utf8')
+    if (text.length && !text.endsWith('\n')) prefix = '\n'
+  }
+  fs.appendFileSync(ledger, prefix + JSON.stringify(row) + '\n')
+
+  if (flags.json) process.stdout.write(JSON.stringify(row, null, 2) + '\n')
+  else process.stdout.write('appended ' + id + ' (' + delta.length + ' change' + (delta.length === 1 ? '' : 's') + ')\n')
+  return 0
+}
+
+// --- lint ------------------------------------------------------------------------------------
+
+// Shape problems for one parsed row; an empty list means the rest of the checks can run.
+function shapeProblems(row) {
+  const problems = []
+  for (const key of Object.keys(row)) if (!ROW_KEYS.includes(key)) problems.push('unknown key ' + key)
+  if (typeof row.id !== 'string' || !row.id) problems.push('id must be a non-empty string')
+  if (typeof row.hash !== 'string') problems.push('hash must be a string')
+  if (!isObject(row.recipe)) problems.push('recipe must be an object')
+  if (!('parent' in row) || !(row.parent === null || (typeof row.parent === 'string' && row.parent))) problems.push('parent must be a row id or null')
+  if (!Array.isArray(row.delta)) problems.push('delta must be an array')
+  if (typeof row.experiment !== 'string' || !EXPERIMENT_ID.test(row.experiment)) problems.push('experiment must be an id matching ' + EXPERIMENT_ID.source)
+  if ('vary' in row && !(Array.isArray(row.vary) && row.vary.every((v) => typeof v === 'string'))) problems.push('vary must be a list of key names')
+  return problems
+}
+
+function lintLedger(entries, ignore) {
+  const problems = []
+  const add = (line, row, problem, key) => problems.push(key === undefined ? { line, row, problem } : { line, row, key, problem })
+  const seen = new Map()      // id -> row, for rows that passed the shape check
+  const declared = new Map()  // experiment -> { list, id }
+
+  for (const { line, row } of entries) {
+    if (!row) { add(line, null, 'line ' + line + ' is not a JSON object row'); continue }
+    const label = typeof row.id === 'string' && row.id ? row.id : null
+    const shape = shapeProblems(row)
+    if (shape.length) { for (const p of shape) add(line, label, 'row ' + (label || '?') + ': ' + p); continue }
+    const where = 'row ' + row.id + ' (experiment ' + row.experiment + ')'
+
+    if (seen.has(row.id)) add(line, row.id, 'row ' + row.id + ' repeats an id already used earlier in the ledger')
+    if (row.hash !== hashRecipe(row.recipe)) add(line, row.id, where + ': hash does not match the recipe')
+    if ('metrics' in row) for (const p of metricsProblems(row.metrics)) add(line, row.id, where + ': ' + p)
+
+    // The experiment's first row declares; a later row may only repeat that.
+    const vary = Array.isArray(row.vary) ? parseList(row.vary.join(',')) : undefined
+    let decl = declared.get(row.experiment)
+    if (!decl) {
+      decl = { list: vary || [], id: row.id }
+      declared.set(row.experiment, decl)
+    } else if (vary !== undefined && !sameList(vary, decl.list)) {
+      add(line, row.id, where + ': redeclares vary [' + vary.join(',') + '] after row ' + decl.id + ' declared [' + decl.list.join(',') + ']')
+    }
+
+    let parentRecipe = null
+    let parentOk = true
+    if (row.parent !== null) {
+      const parent = seen.get(row.parent)
+      if (!parent) { add(line, row.id, where + ': parent ' + row.parent + ' is not an earlier row'); parentOk = false }
+      else parentRecipe = parent.recipe
+    }
+    if (parentOk) {
+      const delta = computeDelta(parentRecipe, row.recipe)
+      if (canonical(delta) !== canonical(row.delta)) add(line, row.id, where + ': stored delta does not match the change from ' + (row.parent || 'no parent'))
+      for (const d of delta) {
+        if (decl.list.includes(d.key) || ignore.includes(d.key)) continue
+        const declares = decl.list.length ? 'declares only ' + decl.list.join(', ') : 'declares no variables'
+        add(line, row.id, where + ': key ' + d.key + ' ' + d.change + ' but ' + row.experiment + ' ' + declares, d.key)
+      }
+    }
+    if (!seen.has(row.id)) seen.set(row.id, row)
+  }
+
+  const experiments = new Set(entries.filter((e) => e.row && typeof e.row.experiment === 'string').map((e) => e.row.experiment))
+  return { ok: problems.length === 0, rows: entries.length, experiments: experiments.size, problems }
+}
+
+function cmdLint(argv) {
+  const { positional, flags } = parseArgs(argv, ['ignore'], ['json'])
+  if (positional.length !== 1) usage('lint needs <ledger>')
+  const [ledger] = positional
+  if (!fs.existsSync(ledger)) usage('no such ledger: ' + ledger)
+  const ignore = flags.ignore !== undefined ? parseList(flags.ignore) : DEFAULT_IGNORE
+  const report = lintLedger(readLedger(ledger), ignore)
+  if (flags.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n')
+  else if (report.ok) process.stdout.write('ok: ' + report.rows + ' rows, ' + report.experiments + ' experiments\n')
+  else for (const p of report.problems) process.stdout.write('line ' + p.line + ': ' + p.problem + '\n')
+  return report.ok ? 0 : 1
+}
+
+// --- note ------------------------------------------------------------------------------------
+
+const unquote = (s) => {
+  const t = s.trim()
+  if (t.length >= 2 && ((t[0] === '"' && t.at(-1) === '"') || (t[0] === "'" && t.at(-1) === "'"))) return t.slice(1, -1)
+  return t
+}
+
+// Reads a champion record: frontmatter of "key: value" lines between --- fences, where
+// scores may be one inline value or an indented block, and a body with an optional "## Why".
+// Another script writes these, so this reads loosely: unknown keys and comments are skipped.
+function parseChampion(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  let start = 0
+  while (start < lines.length && !lines[start].trim()) start++
+  if (lines[start] === undefined || lines[start].trim() !== '---') return { error: 'no frontmatter (the record must start with ---)' }
+  const end = lines.findIndex((l, i) => i > start && l.trim() === '---')
+  if (end === -1) return { error: 'frontmatter is not closed with ---' }
+
+  const fields = {}
+  let scores = null
+  for (let i = start + 1; i < end; i++) {
+    const line = lines[i]
+    if (!line.trim() || line.trim().startsWith('#') || /^\s/.test(line)) continue
+    const m = line.match(/^([A-Za-z_][A-Za-z0-9_-]*):(.*)$/)
+    if (!m) continue
+    const [, key, rest] = m
+    if (key === 'scores') {
+      if (rest.trim()) scores = [rest.trim()]
+      else {
+        const block = []
+        while (i + 1 < end && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
+          if (lines[i + 1].trim()) block.push(lines[i + 1])
+          i++
+        }
+        const indent = block.length ? Math.min(...block.map((l) => l.match(/^\s*/)[0].length)) : 0
+        scores = block.map((l) => l.slice(indent))
+      }
+      continue
+    }
+    fields[key] = unquote(rest)
+  }
+
+  // The Why section runs from its heading to the next heading of the same or higher level.
+  let why = ''
+  const body = lines.slice(end + 1)
+  const at = body.findIndex((l) => /^##\s+Why\s*$/i.test(l.trim()))
+  if (at !== -1) {
+    const rest = []
+    for (const l of body.slice(at + 1)) {
+      if (/^#{1,2}\s/.test(l)) break
+      rest.push(l)
+    }
+    why = rest.join('\n').trim()
+  }
+  return { fields, scores, why }
+}
+
+// Runs brigade-config resolve and hands back the parsed document. The config is never read
+// straight from files here, so every layer and station rule stays in one place.
+function resolveConfig(station) {
+  const args = [path.join(SELF_DIR, 'brigade-config'), 'resolve', '--json']
+  if (station !== undefined) args.push('--station', station)
+  let out
+  try {
+    out = execFileSync(process.execPath, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  } catch (err) {
+    out = err.stdout || ''
+  }
+  try { return JSON.parse(out) } catch { refuse('brigade-config resolve did not print JSON') }
+}
+
+// Single quotes around anything that is not plainly safe to paste into a shell.
+const shellQuote = (s) => (/^[A-Za-z0-9_./:=,@%+-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'")
+
+// The configured ingest arguments without the ones this command sets itself.
+function stripIngestArgs(args) {
+  const owned = ['--kind', '--tags', '--file']
+  const out = []
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i])
+    if (owned.includes(a)) { i++; continue }
+    if (owned.some((o) => a.startsWith(o + '='))) continue
+    out.push(a)
+  }
+  return out
+}
+
+// A frontmatter value, quoted only when a plain one could be misread.
+const yamlValue = (v) => (v === null ? 'null' : /^[A-Za-z0-9_./@%+=,-][A-Za-z0-9_./:@%+=, -]*$/.test(v) && !/: |\s$/.test(v) ? v : JSON.stringify(v))
+const cell = (v) => String(v).replace(/\|/g, '\\|').replace(/\n/g, ' ')
+
+function renderNote({ target, row, parentRow, station, supersedes, scores, why }) {
+  const fm = ['---', 'title: ' + JSON.stringify('Champion recipe: ' + target), 'kind: pattern']
+  if (station !== 'code') fm.push('station: ' + yamlValue(station))
+  fm.push('target: ' + yamlValue(target), 'row: ' + yamlValue(row.id), 'hash: ' + yamlValue(row.hash),
+    'experiment: ' + yamlValue(row.experiment), 'parent: ' + yamlValue(row.parent))
+  if (supersedes) fm.push('supersedes: ' + yamlValue(supersedes))
+  fm.push('---')
+
+  const out = [...fm, '', '# Champion recipe: ' + target, '', '## Recipe', '', FENCE + 'json', JSON.stringify(row.recipe, null, 2), FENCE, '']
+  out.push('## Parent', '', parentRow ? parentRow.id + ' (' + parentRow.hash + ')' : row.parent ? row.parent : 'none', '')
+  out.push('## Delta', '')
+  const delta = Array.isArray(row.delta) ? row.delta : []
+  if (!delta.length) out.push('none')
+  for (const d of delta) {
+    const from = 'from' in d ? canonical(d.from) : '(absent)'
+    const to = 'to' in d ? canonical(d.to) : '(absent)'
+    out.push('- ' + d.key + ': ' + from + ' -> ' + to)
+  }
+  out.push('', '## Metrics', '')
+  const metrics = isObject(row.metrics) ? Object.entries(row.metrics) : []
+  if (!metrics.length) out.push('none')
+  else {
+    out.push('| name | value | unit | tool | tool_version |', '| --- | --- | --- | --- | --- |')
+    for (const [name, m] of metrics) out.push('| ' + [name, m.value, m.unit, m.tool, m.tool_version].map(cell).join(' | ') + ' |')
+  }
+  out.push('', '## Scores', '')
+  if (scores && scores.length) out.push(FENCE, ...scores, FENCE)
+  else out.push('none')
+  out.push('', '## Why', '', why || WHY_PLACEHOLDER, '')
+  return out.join('\n')
+}
+
+function cmdNote(argv) {
+  const { positional, flags } = parseArgs(argv, ['champion', 'out', 'supersedes', 'station'], [])
+  if (positional.length !== 2) usage('note needs <ledger> <row-id>')
+  if (!flags.champion) usage('note needs --champion <champions/<target>.md>')
+  if (!flags.out) usage('note needs --out <file>')
+  const [ledger, rowId] = positional
+
+  if (!fs.existsSync(ledger)) refuse('no such ledger: ' + ledger)
+  const rows = readLedger(ledger).map((e) => e.row).filter(Boolean)
+  const row = rows.find((r) => r.id === rowId)
+  if (!row) refuse('row ' + rowId + ' is not in ' + ledger)
+  if (!isObject(row.recipe)) refuse('row ' + rowId + ' has no recipe object')
+
+  let text
+  try { text = fs.readFileSync(flags.champion, 'utf8') } catch { refuse('cannot read champion record ' + flags.champion) }
+  const record = parseChampion(text)
+  if (record.error) refuse('champion record ' + flags.champion + ': ' + record.error)
+  const { fields } = record
+  if (fields.doc !== undefined && fields.doc !== 'champion') refuse('champion record ' + flags.champion + ' is doc: ' + fields.doc + ', not doc: champion')
+  if (!fields.target) refuse('champion record ' + flags.champion + ' has no target')
+  if (!fields.recipe) refuse('champion record ' + flags.champion + ' has no recipe row id')
+  if (fields.recipe !== rowId) refuse('champion record ' + flags.champion + ' names recipe ' + fields.recipe + ', not row ' + rowId)
+
+  const resolved = resolveConfig(flags.station)
+  const config = isObject(resolved.config) ? resolved.config : {}
+  const station = config.station || (resolved.station && resolved.station.id) || 'code'
+  let tag = null
+  if (station !== 'code') tag = (isObject(config.knowledge) && config.knowledge.tag) || 'station-' + station
+
+  const parentRow = row.parent ? rows.find((r) => r.id === row.parent) || null : null
+  const supersedes = flags.supersedes || fields.supersedes || null
+  const note = renderNote({ target: fields.target, row, parentRow, station, supersedes, scores: record.scores, why: record.why })
+  fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true })
+  fs.writeFileSync(flags.out, note)
+
+  const kb = isObject(config.kb) ? config.kb : {}
+  const ingestArgs = Array.isArray(kb.ingest_args) ? kb.ingest_args : []
+  const command = [kb.cli || '<kb-cli>', ...stripIngestArgs(ingestArgs),
+    '--kind', 'pattern', '--tags', (tag ? tag + ',' : '') + 'recipe,champion', '--file', flags.out]
+  process.stdout.write(command.map(shellQuote).join(' ') + '\n')
+  return 0
+}
+
+// --- main ------------------------------------------------------------------------------------
+
+function main(argv) {
+  const [command, ...rest] = argv
+  if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+    process.stdout.write(USAGE + '\n')
+    return command === undefined ? 2 : 0
+  }
+  if (command === 'append') return cmdAppend(rest)
+  if (command === 'lint') return cmdLint(rest)
+  if (command === 'note') return cmdNote(rest)
+  usage('unknown command ' + command)
+}
+
+try {
+  process.exitCode = main(process.argv.slice(2))
+} catch (err) {
+  if (!(err instanceof Stop)) throw err
+  process.stderr.write('brigade-ledger: ' + err.message + '\n')
+  if (err.code === 2) process.stderr.write(USAGE + '\n')
+  process.exitCode = err.code
+}

@@ -161,11 +161,11 @@ Optional additions (schema stays 1; a plan without them validates as before):
   rejects an item station that no config location defines (`brigade-config stations` lists
   them).
 - Job fields on an item (optional), for an item that launches a local job instead of a cook:
-  `recipe` (the item's `run_recipe` path) and `recipe_sha256` (the sha256 of that file, written
-  when the plan is approved; one without the other fails, and so does a hash the file no longer
-  matches), `run_dir` (the launched job's `.brigade/dishes/<dish>/runs/<run-id>` folder),
-  `resources` (a list of resource names or `{ name: gpu, amount: 1 }`, held while the job runs;
-  the recipe never repeats them) and `attempt` (the ladder rung to launch next, from 1).
+  `recipe` (the repo-relative path of the item's `run_recipe`, such as
+  `.brigade/dishes/<dish>/recipes/<item>.md`) with its `recipe_sha256`, and `resources`, all as
+  described under Resources, outputs, recipes and budgets below (the recipe never repeats the
+  resources); `run_dir` (the launched job's `.brigade/dishes/<dish>/runs/<run-id>` folder) and
+  `attempt` (the ladder rung to launch next, from 1).
 - `status: running`: the item's job is launched and not yet reported. Like `dispatched`, it is
   not finished, so the dish is not done while any item is running. A running item must carry
   `run_dir`.
@@ -237,6 +237,57 @@ duplicate id, and warns when `reopens at` names a slug that is not an item. It a
 not `done`: park that implementation until the contract merges.
 The `items` list in frontmatter is the machine state; body packets carry the detail. Keep
 frontmatter `status` current at every transition — resume trusts it.
+
+#### Resources, outputs, recipes and budgets
+
+Optional, like the additions above: a plan without these keys parses and validates exactly as
+before. Each one is approved with the plan at the planning checkpoint. For example, a plan
+with `budgets: [{ name: gpu-hours, limit: 12, unit: h }]` and `disposable_caches: [tmp/cache]`
+whose item adds `resources: [{ name: gpu-hours, amount: 4 }], outputs: [out/model.bin],
+recipe: recipes/train.sh, recipe_sha256: <64 lowercase hex chars>` to its inline fields.
+
+On an item:
+
+- `resources`: a list of `{ name, amount }`, the resources the item uses. `name` matches
+  `^[a-z0-9][a-z0-9._-]*$` (the lease-name rule `brigade-coord` uses). `amount` is a positive
+  number, whole or decimal, and is 1 when left out.
+- `outputs`: a list of repo-relative path patterns the item creates, in the same dialect as
+  `files`. No absolute path and no `..` segment.
+- `recipe`: a repo-relative path to a recipe file the item runs. No absolute path, no leading
+  `~` and no `..` segment.
+- `recipe_sha256`: the sha256 of the recipe file's bytes, 64 lowercase hex characters. A recipe
+  always carries one: the hash is what the operator approves.
+
+At the top level:
+
+- `budgets`: a list of `{ name, limit, unit }`, the dish's own budgets. `name` follows the
+  resource-name rule and is unique; `limit` is a positive number and required; `unit`, when
+  given, is a non-empty string.
+- `disposable_caches`: a list of repo-relative folders the fleet may delete freely. No absolute
+  path (`/...`), nothing starting with `~`, no Windows drive path, no `..` segment and no
+  empty string.
+
+A plan with `budgets` shows them in a `## Budgets` body section, a table with columns
+`name | limit | unit | items` (the items that draw on each budget), which the plan summary at
+the planning checkpoint shows. A plan budget belongs to the dish and is leased per dish; a
+station resource (the `resources` list in the station's config) is shared across dishes.
+
+`scripts/lib/plan.mjs` exposes these as `item.resources`, `item.outputs`, `item.recipe`,
+`item.recipe_sha256`, `plan.budgets` and `plan.disposableCaches`, each only when written.
+`brigade-validate` (`checkPlanResources`) fails the plan on:
+
+- any wrong shape above, naming the item slug (or the budget) and the field;
+- `recipe_sha256` without `recipe`, `recipe` without `recipe_sha256`, a recipe file missing
+  from the plan's repo, or a recipe whose bytes hash differently (both hashes are named);
+- an item resource that is neither a plan budget nor a station resource:
+  `item '<slug>' uses resource '<name>', which no plan budget or station resource defines`.
+  Station resources come from `brigade-config resolve --json` run in the plan's repo, with
+  `--station` set to the item's `station`, else the plan's. It runs only when some item
+  resource is not a plan budget. When it cannot run or its output does not parse, that is one
+  problem: `could not resolve station resources with brigade-config to check item resources`.
+
+It warns, without failing, when the plan has budgets but no `## Budgets` section. When the
+parser cannot read the plan, these checks are skipped along with the C1 checks.
 
 ### `packet` — one work item's contract (embedded in PLAN.md)
 
@@ -362,7 +413,7 @@ model: script
 created: 2026-07-04T03:10:00Z
 mode: dry-run                     # dry-run|apply
 finished: true                    # false = the dish is not finished, so nothing is listed
-removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest|job|resource", "path": "...", "bytes": 0}]
+removed: []                       # apply only: [{"kind": "worktree|branch|scratch|lease|manifest|cache|store|job|resource", "path": "...", "bytes": 0}]
 kept: [{"path": "refs/heads/main", "reason": "protected"}]
 refused: [{"path": "/path/to/worktree-root/x--y", "reason": "dirty"}]
 would_remove: []                  # dry run: the rows --apply may act on
@@ -376,16 +427,22 @@ busser does not recognise), `not-stored` (a run folder that lists artifacts), `r
 `lease-recent`, `lease-unreadable`, `gone`, `bad-entry`, `job-running` (a registry run still
 running within its max wall; its run folder stays), `job-stalled` (alive but its heartbeat is
 stale), `job-unreadable` (brigade-job could not report on it), `job-not-ours` (a registry
-line whose run folder is not under this dish's `runs/`), `changed-since-dry-run: <why>` and
-`remove-failed: <git>`. Refused reasons: `dirty`, `symlink`, `outside-roots`, `checked-out` (a
+line whose run folder is not under this dish's `runs/`), `changed-since-dry-run: <why>`,
+`remove-failed: <git>`, and for the artifact store `predates-dish` (a store row older than the
+dish), `cache-not-disposable` (a cache the plan did not mark disposable, with `bytes`),
+`not-disposable` and `not-pruned`. Refused reasons: `dirty`, `symlink`, `outside-roots`, `checked-out` (a
 recorded branch checked out in a worktree the dish does not own, or a worktree created after the
 dish finished), and for `--manifest` rows `tracked`, `not-ignored`, `inside-worktree` and
-`off-limits`. A manifest-only run writes no report; its `dish` is null.
+`off-limits`, for `disposable_caches` rows the same reasons plus `outside-roots`, and for
+store rows the reason `brigade-store` gave (`dot-dot`, `outside-root`, `symlink-out`,
+`path-mismatch`, `bad-id`). A manifest-only run writes no report; its `dish` is null.
 
 `extra` is an open object; unknown keys are accepted. Keys the busser writes:
 `finished_because` (`acceptance-verdict`, `abandoned` or `all-items-done-and-merged`),
-`budget_basis` (`busser.diskBudgetGb` or `disk`), `budget_used_pct` and `budget_warning`
-(true at 90% or more). When the dish has a processes registry (`processes.jsonl`) it also
+`budget_basis` (`store.budgetGb`, `storage.budgetGb`, `busser.diskBudgetGb` or `disk`),
+`budget_used_pct` and `budget_warning` (true at 90% or more), and with an artifact store
+`bytes_freed_store` (bytes `brigade-store prune` freed; 0 on a dry run) and `caches` (every
+cache seen, `[{ "path", "bytes", "disposable" }]`). When the dish has a processes registry (`processes.jsonl`) it also
 writes `stopped` (run folder paths stopped through `brigade-job kill`), `released`
 (`[{"name": "<resource>", "run_dir": "..."}]`, leases freed through `brigade-coord res-break
 --dead`), both `[]` in a dry run, and `tabs_listed` (`[{"tab": "<id>", "title": "...",
@@ -395,7 +452,8 @@ runs or one past its max wall, and `{"kind": "resource", "path": "<run-dir>", "n
 "<resource>", "bytes": 0}` for a lease held by a dead run. The validator rejects a missing `mode`, a `mode` other than
 `dry-run|apply`, a non-object `extra`, a list row with no `path`, a non-list
 `extra.stopped`, `extra.released` or `extra.tabs_listed`, a `released` row without `name`
-and `run_dir`, and a dry run with non-zero `bytes_freed`. Body: one `## Summary` line. Budget: none.
+and `run_dir`, and a dry run with non-zero
+`bytes_freed`. Body: one `## Summary` line. Budget: none.
 
 **Abandoned marker.** `.brigade/dishes/<slug>/ABANDONED` is a one-line text file, the date and
 the reason (`2026-07-04 superseded by acme-login-v2`). A dish with this file counts as finished,
@@ -463,6 +521,7 @@ commands:                         # every Verify command run, in order
   - bun test src/foo.test.ts
 findings_addressed: []            # rework only: finding id → how resolved
 ledger: <path|null>               # working-memory ledger, when the dispatch carried one
+artifacts: []                     # optional: outputs stored outside git, see "Stored artifacts" below
 ---
 
 Body sections, in order: `## Summary` (what changed, why, ≤ 5 lines), `## Evidence`
@@ -476,6 +535,19 @@ Authority: the working tree and the commands' real output. Budget: ≤ 120 lines
 `committed: false` (optional; absent means true) says a policy refusal blocked `git commit` and
 the packet's files are staged on the item branch; `## Evidence` quotes the refusal. The steward
 commits them before landing.
+
+**Stored artifacts.** An item whose work is an output kept outside git (a render, a dataset)
+stores it with `scripts/brigade-store put` and lists each stored row as
+`artifacts: [{ id: <16 hex>, name: <path declared in the item's outputs>, sha256: <64 hex>, class: <class> }]`
+(a block list of the same maps works too). `id` is the row id `brigade-store put` prints, `sha256` is 64 lowercase hex characters and
+`class` is one of `brigade-store classes` (`source`, `final`, `champion`, `superseded`,
+`evidence`, `lost`, `intermediate`); the validator reads that list from
+`scripts/lib/store.mjs`. A report with at least one artifact may leave out `branch` and may
+have `files_changed: []` (the key stays); a report with none still needs `branch`. A malformed
+sha, an unknown class (compared without case, as the store does) or an entry missing a field
+fails; a copy of the validator that cannot load `scripts/lib/store.mjs` fails any report that
+lists artifacts rather than passing it unchecked. `brigade-scope --report <file> --item
+<slug>` flags an artifact whose `name` is outside the item's `outputs`.
 
 ### `proxy_report`: a proxy's job report (`reports/<item>-proxy.md`)
 
@@ -499,7 +571,7 @@ state: done                       # done|dead|stalled|timed-out|running, from br
 recipe_sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855   # 64 hex
 metrics: [{"name": "accuracy", "value": 0.93, "unit": "ratio", "tool": "acme-eval", "tool_version": "2.1.0", "threshold": ">= 0.9", "result": "pass"}]
 corrections: [{"name": "learning_rate", "applied": 0.001, "bounds": "0.0001..0.01"}]
-artifacts: [{"id": "A1", "name": "out/model", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "class": "model"}]
+artifacts: [{"id": "0123456789abcdef", "name": "out/model", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "class": "final"}]
 cost: {"wall_sec": 812}
 ---
 
@@ -509,7 +581,7 @@ else is `failed`, and `failed` with `dead`, `stalled` or `timed-out` is a valid 
 ran. Each metric carries `name`, `value` (null when nothing was measured), `threshold` (copied
 from the recipe) and `result` (`pass|fail`: the value against the threshold, nothing more);
 `unit`, `tool` and `tool_version` are optional. Each correction carries `name`, `applied` and
-`bounds`. Each artifact needs `id`, `name`, `sha256` (64 hex) and `class`. `cost` is an object
+`bounds`. Each artifact needs `id` (the 16-hex row id `brigade-store put` prints), `name`, `sha256` (64 hex) and `class` (one of `brigade-store classes`), the same rules as a cook report's stored artifacts. `cost` is an object
 with `wall_sec`; other keys are open.
 
 The validator fails the words `verdict`, `quality`, `score`, `winner` and `approved` used as a
@@ -617,6 +689,7 @@ role: analyst
 model: <model id that wrote this file>
 created: 2026-07-04T03:10:00Z
 mode: standard         # standard|intensive — intensive is the ★★★ end-of-dish retro
+station: lights        # optional; a station dish other than code (absent means code)
 items_total: 8
 items_reworked: 2
 escalations: 1
@@ -624,17 +697,23 @@ conflicts: 0
 proposals:
   - { id: P1, destination: learnings|heuristic|installed-brain|tooling,
       change: <one line>, evidence: <artifact path or file:line> }
+  - { id: P2, destination: heuristic, station: lights,
+      change: <one line>, evidence: <artifact path or file:line> }
 ---
 
 Body sections, in order: `## Scorecard` (one line per axis: metric, number, worst
-offender), `## Proposal ledger` (intensive only — one line per prior-retro proposal:
+offender), then on a station retro an optional level-two `Station metrics` section (a table read
+from the recipe ledger and cleanup reports, one row per metric with its value, unit and
+source), then `## Proposal ledger` (intensive only — one line per prior-retro proposal:
 ruling applied/ignored/dead, proof), `## Patterns`, `## Proposals` (per proposal: the
 change, motivating evidence, and for `heuristic` destinations the ready-to-ingest
 one-liner), `## Kept` (one thing that worked). Authority: artifacts the dish produced
 (plan, briefs, reports, verdicts, git log); intensive additionally reads prior analyst
 reports, the brigade-status efficiency aggregate, the live heuristic set, and the web
 for tooling research. Proposals: ≤ 3 standard, ≤ 5 intensive; `tooling` is
-intensive-only. Budget: ≤ 120 lines standard, ≤ 200 intensive.
+intensive-only. Budget: ≤ 120 lines standard, ≤ 200 intensive; a station retro gets ≤ 140
+standard and ≤ 220 intensive. In a station retro a Station metrics section with no table,
+or a `heuristic` proposal with no `station:` (as on P2 above), fails validation.
 
 ### `design_swag` — Design pass and its decision ledger (`.brigade/dishes/<slug>/DESIGN.md`)
 

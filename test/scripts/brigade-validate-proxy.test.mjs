@@ -9,7 +9,8 @@
 //   P3  a metric with no result or threshold, a result outside pass|fail, a bad status or
 //       state, done with a state that is not done, a short hash and an incomplete artifact fail.
 //   I1  a running plan item with a run folder validates; running without one fails; a recipe
-//       hash that no longer matches the file fails; bad resources and attempt values fail.
+//       hash that no longer matches the file fails; bad resources and attempt values fail (the recipe
+//       and resource rules are the plan's shared ones).
 //   I2  a dish folder argument also checks the recipes/ folder.
 //
 // Each test writes throwaway files and runs the real validator on them.
@@ -74,7 +75,7 @@ function proxyText(extra = {}, body = []) {
     recipe_sha256: HEX('b'),
     metrics: '[{"name": "accuracy", "value": 0.93, "unit": "ratio", "tool": "acme-eval", "tool_version": "2.1.0", "threshold": ">= 0.9", "result": "pass"}]',
     corrections: '[{"name": "learning_rate", "applied": 0.001, "bounds": "0.0001..0.01"}]',
-    artifacts: '[{"id": "A1", "name": "out/model", "sha256": "' + HEX('c') + '", "class": "model"}]',
+    artifacts: '[{"id": "0123456789abcdef", "name": "out/model", "sha256": "' + HEX('c') + '", "class": "final"}]',
     cost: '{"wall_sec": 812}',
     ...extra,
   }
@@ -208,7 +209,7 @@ test('I1: a running item with its run folder and a locked recipe validates', () 
   writeRecipe(dir, recipeText())
   const sha = createHash('sha256').update(fs.readFileSync(path.join(dir, '.brigade/dishes/sample/recipes/train.md'))).digest('hex')
   const plan = writePlan(dir, ', recipe: .brigade/dishes/sample/recipes/train.md, recipe_sha256: ' + sha +
-    ', run_dir: .brigade/dishes/sample/runs/train-1, resources: [gpu, { name: cpu, amount: 4 }], attempt: 1')
+    ', run_dir: .brigade/dishes/sample/runs/train-1, attempt: 1')
   fs.writeFileSync(plan, fs.readFileSync(plan, 'utf8').replace('status: todo', 'status: running'))
   const r = run(dir, plan)
   assert.equal(r.code, 0, r.out)
@@ -220,13 +221,13 @@ test('I1: job field problems on a plan item fail', () => {
   writeRecipe(dir, recipeText())
   const cases = [
     [', status: running', /is running but has no run_dir/, 'running with no run folder'],
-    [', recipe: .brigade/dishes/sample/recipes/train.md, recipe_sha256: ' + HEX('a'), /changed since the plan was approved/, 'a stale recipe hash'],
-    [', recipe: .brigade/dishes/sample/recipes/train.md', /has a recipe but no recipe_sha256/, 'a recipe with no hash'],
-    [', recipe_sha256: ' + HEX('a'), /has a recipe_sha256 but no recipe/, 'a hash with no recipe'],
+    [', recipe: .brigade/dishes/sample/recipes/train.md, recipe_sha256: ' + HEX('a'), /has sha256 [0-9a-f]{64}, but recipe_sha256 is/, 'a stale recipe hash'],
+    [', recipe: .brigade/dishes/sample/recipes/train.md', /but no recipe_sha256/, 'a recipe with no hash'],
+    [', recipe_sha256: ' + HEX('a'), /has recipe_sha256 but no recipe/, 'a hash with no recipe'],
     [', run_dir: out/run-1', /run_dir must be a \.brigade\/dishes/, 'a run folder outside the dishes'],
     [', attempt: 0', /attempt must be a whole number from 1/, 'attempt zero'],
-    [', resources: [{ amount: 2 }]', /needs a name/, 'a resource with no name'],
-    [', resources: [{ name: gpu, amount: -1 }]', /amount must be a positive number/, 'a negative amount'],
+    [', resources: [gpu]', /must be a mapping \{ name, amount \}/, 'a bare resource name'],
+    [', resources: [{ name: gpu, amount: -1 }]', /amount '-1' must be a positive number/, 'a negative amount'],
   ]
   for (const [extra, pattern, why] of cases) {
     let plan = writePlan(dir, extra.startsWith(', status:') ? '' : extra)

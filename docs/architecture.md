@@ -199,6 +199,8 @@ The busser is the cleanup role, named after the restaurant busser who clears tab
 - Item worktrees and item branches the dish recorded in its cook reports' `branch` field, only when `git merge-base --is-ancestor` proves them merged into main or the delivery branch and the worktree is clean.
 - The dish folder's scratch folders: `runs/`, `frames/`, `tmp/`, `scratch/`. A run folder that lists artifacts it produced is kept as not-stored.
 - The finished dish's own leftover lease, once its last heartbeat is older than `busser.staleLeaseHours`. It is released through `brigade-coord release` with the owner token the lease file names, so nothing is forced. Another dish's lease is never touched.
+- With an artifact store, the `intermediate` and `lost` objects the dish stored after it started, pruned through `brigade-store prune` (bytes in `extra.bytes_freed_store`). `source`, `final`, `champion`, `superseded` and `evidence` objects, and anything stored before the dish began, are never touched.
+- Caches the plan lists under `disposable_caches`, which the operator approved with the plan. Any other cache in the store's `cache/` folder is only listed with its size.
 
 **What it keeps.** The durable record always stays: `PLAN.md`, `plan.html`, `INTENT.md`, `DESIGN.md`, `ABANDONED`, `analyst.md`, `briefs/`, `packets/`, `reports/`, `state/`, `research/`. Every row it will not remove carries a reason: `protected` (main, the delivery branch, the default branch), `not-created-by-dish`, `not-contained` (squash-merged or unmerged), `unknown`, `retention` (younger than `keepScratchDays`), or refused as `dirty`, `symlink` or `checked-out`. A recorded branch checked out in any worktree the dish does not own, including one created after the dish finished, is refused along with that worktree, so live work is never removed.
 
@@ -206,7 +208,7 @@ The busser is the cleanup role, named after the restaurant busser who clears tab
 
 **It never forces.** Worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
 
-**Disk budget.** `extra.budget_used_pct` is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses, or the share of the disk in use from `df -k` when no budget is set. `budget_warning` turns true at 90% or more. `brigade-status` hints at `/brigade:busser` when finished dishes hold more scratch than `busser.warnScratchMb`. See [Scripts](scripts.md#brigade-busser) and [Configuration](configuration.md#busser).
+**Disk budget.** With a store budget set (`store.budgetGb`, or a station's `storage.budgetGb`), `extra.budget_used_pct` is the store's used share of it. Otherwise it is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses, or the share of the disk in use from `df -k` when no budget is set. `budget_warning` turns true at 90% or more. `brigade-status` hints at `/brigade:busser` when finished dishes hold more scratch than `busser.warnScratchMb`. See [Scripts](scripts.md#brigade-busser) and [Configuration](configuration.md#busser).
 
 ## The proxy
 

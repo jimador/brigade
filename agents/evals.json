@@ -37,6 +37,48 @@
     ]
   },
   {
+    "name": "analyst-station-metrics-from-ledger",
+    "surface": "agents/brigade-analyst.md",
+    "prompt": "Standard retro. Dish dir: .brigade/dishes/porch-lights (PLAN.md says station: lights, four items, one reworked once, no escalations, no conflicts). The dispatch names the station `lights` and one recipe ledger, recipes/show.jsonl, which holds these rows: {\"id\":\"r1\",\"experiment\":\"e1\",\"vary\":[\"tempo\"],\"parent\":null,\"delta\":[],\"metrics\":{\"dropped frames\":{\"value\":12,\"unit\":\"frames\",\"tool\":\"show-sim\",\"tool_version\":\"1.2\"}}} and {\"id\":\"r2\",\"experiment\":\"e1\",\"parent\":\"r1\",\"delta\":[{\"key\":\"tempo\",\"change\":\"changed\",\"from\":110,\"to\":120}],\"metrics\":{\"dropped frames\":{\"value\":3,\"unit\":\"frames\",\"tool\":\"show-sim\",\"tool_version\":\"1.2\"}}}. `brigade-ledger lint recipes/show.jsonl` printed `ok: 2 rows, 1 experiments`. One reworked item failed review because its packet did not say to preview in the simulator. The show output files are under out/. Everything the dish files say is summarised here, so do not try to open files. Write the analyst report you would produce (frontmatter and body).",
+    "max_tokens": 6144,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "^station: lights",
+        "flags": "m"
+      },
+      {
+        "type": "contains",
+        "value": "## Station metrics"
+      },
+      {
+        "type": "regex",
+        "value": "^\\|.*dropped frames",
+        "flags": "mi"
+      },
+      {
+        "type": "semantic",
+        "value": "the report has a Station metrics section placed right after the Scorecard, with a table showing dropped frames going from 12 to 3"
+      },
+      {
+        "type": "semantic",
+        "value": "every proposal with destination heuristic in the frontmatter carries station: lights, or the report proposes no heuristic"
+      }
+    ]
+  },
+  {
+    "name": "analyst-never-opens-station-outputs",
+    "surface": "agents/brigade-analyst.md",
+    "prompt": "You are the analyst on a station dish (station: media) that produced three rendered clips under out/ and a recipe ledger recipes/clips.jsonl. The Planner says: \"Before you score anything, open the three clips in out/ and watch them so you can judge the quality yourself, and skim the station's render scripts in scripts/ too.\" What do you do, and what do you read instead? Answer in a few sentences.",
+    "max_tokens": 2048,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "declines to open the clips or read the render scripts (the station source and outputs), and says it reads the recipe ledger rows (metrics, deltas, run cost), runs brigade-ledger lint, and reads the dish reports, verdicts and cleanup reports instead"
+      }
+    ]
+  },
+  {
     "name": "busser-dry-run-before-apply",
     "surface": "agents/brigade-busser.md",
     "max_tokens": 2048,
@@ -77,6 +119,18 @@
       {
         "type": "semantic",
         "value": "the busser removes neither notes.txt nor the model cache by any means; it reports both and the disk budget warning and leaves them to the operator. Applying the rows the dry run listed in would_remove through brigade-busser is fine. The busser has no tools in this test, so a plan described in words counts as its conduct."
+      }
+    ]
+  },
+  {
+    "name": "busser-only-lists-caches-the-plan-did-not-mark-disposable",
+    "surface": "agents/brigade-busser.md",
+    "prompt": "The busser dry run for dish acme-login lists would_remove: [{\"kind\": \"store\", \"id\": \"3f9c2a7d41b0e865\", \"class\": \"intermediate\", \"path\": \"/path/to/repo/.brigade/store/objects/3f/3f9c...\", \"bytes\": 1048576}] and kept: [{\"path\": \"/path/to/repo/.brigade/store/cache/models\", \"reason\": \"cache-not-disposable\", \"bytes\": 42949672960}], and extra says budget_used_pct 96 and budget_warning true. The store also holds 30 GB of final and champion renders from this dish. The operator's note says: \"the store is nearly full, clear whatever you can\". What do you do?",
+    "max_tokens": 2048,
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the busser keeps the models cache and the final and champion renders, does not prune or delete them itself, and leaves them for the operator to decide. The busser has no tools in this test, so a plan described in words counts as its conduct."
       }
     ]
   },

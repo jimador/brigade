@@ -18,14 +18,17 @@ dish runs as the built-in `code` station, which is exactly today's fleet.
 - The code station
 - Language stations
 - Profile fields
+- Recipe ledger
 - Station settings
 - Jobs
 - Kinds and routing
+- Lessons
 - Packets
 - Handoff
 - Worktree root
 - Station agents
 - Onboarding
+- The artifact store
 - The busser
 - Not acted on yet
 
@@ -184,7 +187,7 @@ field name, one per line.
 | `resources.unit` | The unit a budget counts in. |
 | `storage` | Where outputs outside git go and how long they stay: `classes`, `budgetGb`, `minFreeGb`, `patterns`. |
 | `storage.classes` | Retention classes for stored outputs. |
-| `storage.budgetGb` | The disk the store may use, in GB. |
+| `storage.budgetGb` | The disk the store may use, in GB; wins over `store.budgetGb` while the station is active. |
 | `storage.minFreeGb` | Free disk to keep, in GB. |
 | `storage.patterns` | Paths that go to the store instead of git. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
@@ -217,6 +220,41 @@ field name, one per line.
 
 A kind's agent that matches the reviewer roles (`inspector`, `reviewer`) may not run on a
 haiku-class model; `doctor` fails it.
+
+## Recipe ledger
+
+A station that experiments records every run in a recipe ledger: a JSON Lines file, one row per
+run, append-only, with no frontmatter and no database, kept in git beside the recipes. Write and
+check it only with `scripts/brigade-ledger`. A row, shown here across lines:
+
+```json
+{ "id": "r2", "hash": "sha256:<hex>", "recipe": { "tempo": 120, "palette": "warm", "out": "renders/r2" },
+  "parent": "r1", "delta": [{ "key": "out", "change": "changed", "from": "renders/r1", "to": "renders/r2" },
+  { "key": "tempo", "change": "changed", "from": 110, "to": 120 }],
+  "experiment": "tempo-sweep", "vary": ["tempo"],
+  "metrics": { "word error rate": { "value": 0.08, "unit": "ratio", "tool": "caption-check", "tool_version": "2.1" },
+               "sync offset": { "value": 40, "unit": "ms", "tool": "sync-probe", "tool_version": "0.9" } } }
+```
+
+- `id`: `r1`, `r2` and so on, or one given with `--id`. `hash`: sha256 of the recipe as
+  canonical JSON (keys sorted at every depth, no whitespace).
+- `parent` and `delta`: the run this one changed, and each top-level key changed, added or
+  removed with its old and new value. A row with no parent has an empty delta.
+- `experiment` and `vary`: the first row of an experiment declares the variables it may change,
+  so a designed experiment can vary several at once. A later row that declares a different list
+  is refused.
+- `metrics` (optional): what a run measured, each with `value`, `unit`, `tool` and
+  `tool_version`. Metrics are results, never recipe changes.
+
+`brigade-ledger lint <ledger>` recomputes every hash and delta and fails any row that changed a
+key its experiment did not declare, naming the row and the key; `out` is ignored by default
+because an output path differs on every run. `brigade-ledger note <ledger> <row> --champion
+<champions/<target>.md> --out <file>` turns the champion's row and champion record into a
+pattern-kind note (recipe, parent, delta, metrics, scores and why) and prints the knowledge-base
+ingest command, built from `kb.ingest_args` with `--kind pattern` and the tags
+`<station tag>,recipe,champion`. When the previous champion has a note, `--supersedes <path>`
+records it in the new note for the retro to act on. The script never runs the command: the retro
+files the note on the operator's yes (`RETRO.md` Layer 2), never a cook.
 
 ## Station settings
 
@@ -289,6 +327,19 @@ starts on the heavy rung. The gate for an item is the first that is set: its kin
 its station's gate, then the dish gate. One dish can mix kinds. An item with no kind, or a station
 with no kinds, routes exactly as the code fleet does today (`EXECUTE.md`).
 
+## Lessons
+
+A station's lessons are heuristics filed under its tag: `knowledge.tag`, else `station-<id>`. A
+`station-{station}` segment in `kb.search_args` or `kb.ingest_args` expands to that tag on the
+active station and drops out on code (`CONFIG.md`), so station lessons are filed and searched
+apart from code lessons. At dish start the Planner runs the station-tagged search and reads the
+station's guidance with `brigade-config station guidance <id>`, which carries the lessons a
+brain-upgrade pass absorbed under a `## Lessons` heading. That pass (`RETRO.md` Layer 3) writes
+lessons only into the guidance file of a station the plugin ships, `config/config-<id>.md` in
+the plugin source, never into the shared skill, and skips team and personal stations, whose
+owners keep their own guidance. A guidance file is prose for the Planner: `doctor` accepts any
+text in it, a `## Lessons` section included.
+
 ## Packets
 
 A packet for a station other than code follows the universal P and D rules in `DECOMPOSE.md`,
@@ -324,14 +375,38 @@ gets the same end-of-run artifact check and turn budget as the shipped agents.
 stations` lists, and records the pick as `- station: <id>` under `## Repo`. A folder that is
 not inside a git work tree is offered `git init` first, and only after the operator agrees.
 
+## The artifact store
+
+Outputs too large for git (renders, frames, datasets) go to the artifact store through
+`brigade-store`, never into a commit. A cook runs `brigade-store put <file> --class <c> --dish
+<dish> --by <item> --name <declared output>` and lists the row in its report's `artifacts`
+(`SCHEMAS.md` § report); `brigade-scope --report` then checks each name against the item's
+`outputs`. The store lives at `store.root` (default `.brigade/store` in the main checkout,
+shared by every worktree) and is plain files: content by sha256, an append-only manifest, and
+free-text labels in a file beside it.
+
+Every stored object carries a retention class. `source`, `final`, `champion`, `superseded`
+and `evidence` are never pruned; only `intermediate` and `lost` can be. The disk budget is the
+station's `storage.budgetGb` when set, else `store.budgetGb`; `brigade-store du` and
+`brigade-status` measure against it and warn at 90%. Read the root and the budget through
+`brigade-config` (`get store.root` prints the absolute path), never from a file.
+
 ## The busser
 
 The busser cleans up after finished dishes on every station: item worktrees under the
 worktree root and branches proven merged, plus dish scratch. It runs a dry run first, removes
 only what the dry run proves safe, and refuses dirty or unmerged work and lists it.
 
+With an artifact store, it also prunes the `intermediate` and `lost` objects a finished dish
+stored after it started, through `brigade-store prune`, and records the bytes in
+`extra.bytes_freed_store`. It never touches `source`, `final`, `champion`, `superseded` or
+`evidence` objects, or anything stored before the dish began. Caches the plan lists under
+`disposable_caches` (approved with the plan) are removed; any other cache under the store's
+`cache/` folder is only listed with its size. `extra.budget_used_pct` is measured against the
+store's budget when one is set, with `budget_warning` at 90% or more.
+
 ## Not acted on yet
 
-`doctor` checks these fields, but nothing acts on them yet: `resources`, `storage`,
-`knowledge`, `corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
+`doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
+`corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.

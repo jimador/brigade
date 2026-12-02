@@ -37,6 +37,10 @@
       "diskBudgetGb": null,
       "staleLeaseHours": 24
     },
+    "leases": {
+      "staleAfterMinutes": 60,
+      "waitMinutes": 30
+    },
     "circuitBreaker": {
       "maxLadderExhausts": 2,
       "maxTotalFails": 4
@@ -53,6 +57,10 @@
     },
     "worktreeRoot": null,
     "remotePr": true,
+    "store": {
+      "root": ".brigade/store",
+      "budgetGb": null
+    },
     "contextSources": [],
     "review": {
       "dimensions": [],
@@ -268,6 +276,8 @@
     "busser.keepScratchDays": "defaults",
     "busser.diskBudgetGb": "defaults",
     "busser.staleLeaseHours": "defaults",
+    "leases.staleAfterMinutes": "defaults",
+    "leases.waitMinutes": "defaults",
     "circuitBreaker.maxLadderExhausts": "defaults",
     "circuitBreaker.maxTotalFails": "defaults",
     "graphite.restack": "defaults",
@@ -278,6 +288,8 @@
     "kb.ingest_args": "defaults",
     "worktreeRoot": "defaults",
     "remotePr": "defaults",
+    "store.root": "defaults",
+    "store.budgetGb": "defaults",
     "review.redTeam.required": "defaults",
     "review.redTeam.findingFormat": "defaults",
     "review.redTeam.ruleNamespace": "defaults",
