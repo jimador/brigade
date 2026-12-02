@@ -9,6 +9,8 @@ regd_copy_runner() {
   copy="$1"
   mkdir -p "$copy/test/regression.d"
   cp "$ROOT/test/regression.sh" "$copy/test/regression.sh"
+  # The runner clears the session's plugin settings through this file before anything else.
+  cp "$ROOT/test/hermetic.sh" "$copy/test/hermetic.sh"
 }
 
 test_regd_failing_pin_fails_the_run() {
