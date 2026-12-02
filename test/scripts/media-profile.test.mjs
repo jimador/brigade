@@ -64,6 +64,40 @@ test('doctor passes the media station', () => {
   }
 })
 
+test('the local judge settings default to separate mode with a 0.5 tie margin, and doctor checks them', () => {
+  const doctor = (judge) => {
+    const base = scratch()
+    try {
+      fs.writeFileSync(path.join(base, 'repo', 'brigade.config.json'), JSON.stringify({ stationSettings: { media: { judge } } }))
+      const e = env(base)
+      const r = { ok: true, out: '' }
+      try {
+        r.out = execFileSync(process.execPath, [CONFIG, 'doctor', '--station', 'media'], { env: e, encoding: 'utf8', stdio: 'pipe' })
+      } catch (err) {
+        r.ok = false
+        r.out = String(err.stdout) + String(err.stderr)
+      }
+      const get = (name) => JSON.parse(execFileSync(process.execPath, [CONFIG, 'get', 'stationSettings.media.judge.' + name, '--station', 'media', '--json'], { env: e, encoding: 'utf8' })).value
+      return { ...r, mode: get('mode'), tieMargin: get('tieMargin') }
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  }
+  const plain = doctor({})
+  assert.equal(plain.ok, true, plain.out)
+  assert.equal(plain.mode, 'separate')
+  assert.equal(plain.tieMargin, 0.5)
+  const chosen = doctor({ mode: 'pairwise', tieMargin: 1 })
+  assert.equal(chosen.ok, true, chosen.out)
+  assert.deepEqual([chosen.mode, chosen.tieMargin], ['pairwise', 1])
+  const badMode = doctor({ mode: 'vote' })
+  assert.equal(badMode.ok, false)
+  assert.match(badMode.out, /stationSettings\.media\.judge\.mode is "vote", not one of separate, pairwise/)
+  const badMargin = doctor({ tieMargin: 'wide' })
+  assert.equal(badMargin.ok, false)
+  assert.match(badMargin.out, /stationSettings\.media\.judge\.tieMargin is "wide", not a number/)
+})
+
 test('the media station has its twelve kinds, routed to the proxies and the media cook', async () => {
   const { allowed } = await cases
   assert.equal(allowed.valid, true, JSON.stringify(allowed.problems))

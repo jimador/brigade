@@ -1,6 +1,7 @@
 // Tests for brigade-media-check judge: a stub runner stands in for the local vision model, so
 // these cover how the command reads the bar and the packs, what it tells the runner, how it
-// reads the answer and the verdict it writes, without any real model.
+// reads the answer and the verdict it writes, without any real model. The pairwise tests pin
+// today's behaviour; the separate mode tests pin that swapping the packs mirrors the verdict.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -8,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { combineScores } from '../../scripts/lib/media-judge.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CHECK = path.join(ROOT, 'scripts', 'brigade-media-check')
@@ -23,7 +25,7 @@ function onPath(program) {
 const missingTools = ['ffmpeg', 'ffprobe'].filter((p) => !onPath(p))
 const skip = missingTools.length > 0 && process.env.STATIONS_ALLOW_SKIP === '1' ? 'needs ' + missingTools.join(' and ') : false
 
-let tmp, stub, packA, packB
+let tmp, stub, packA, packB, extraPacks
 
 before(() => {
   if (skip) return
@@ -47,19 +49,29 @@ before(() => {
   fs.writeFileSync(path.join(packA, 'notes.txt'), 'not an image')
   packB = path.join(tmp, 'b.png')
   draw('color=c=red:size=64x48:rate=1', packB)
+  // More single images for the swap test, so it sees several different score sets.
+  extraPacks = []
+  for (const [name, source] of [['pattern', 'testsrc=size=64x48:rate=1'], ['green', 'color=c=green:size=64x48:rate=1'], ['bars', 'smptebars=size=64x48:rate=1']]) {
+    const file = path.join(tmp, name + '.png')
+    draw(source, file)
+    extraPacks.push(file)
+  }
 })
 
 after(() => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true })
 })
 
-// Runs the judge with the stub as its runner. Returns the result plus the verdict path.
-function judge(answer, { cmd, extra = [], capture } = {}) {
+// Runs the judge with the stub as its runner. Returns the result plus the verdict path. The
+// mode is pairwise unless the caller names another; mode null leaves --mode off.
+function judge(answer, { cmd, extra = [], capture, mode = 'pairwise', a = packA, b = packB, env: more = {} } = {}) {
   const out = path.join(tmp, 'out-' + Math.random().toString(36).slice(2), 'verdict.md')
-  const env = { ...process.env, BRIGADE_JUDGE_LOCAL_CMD: cmd ?? stub, STUB_ANSWER: answer }
+  const env = { ...process.env, BRIGADE_JUDGE_LOCAL_CMD: cmd ?? stub, STUB_ANSWER: answer, ...more }
   if (capture) env.STUB_CAPTURE = capture
   else delete env.STUB_CAPTURE
-  const r = spawnSync(process.execPath, [CHECK, 'judge', '--bar', BAR, '--a', packA, '--b', packB, '--lens', 'realism', '--out', out, ...extra], {
+  delete env.JUDGE_MODE
+  const modeFlag = mode === null ? [] : ['--mode', mode]
+  const r = spawnSync(process.execPath, [CHECK, 'judge', ...modeFlag, '--bar', BAR, '--a', a, '--b', b, '--lens', 'realism', '--out', out, ...extra], {
     cwd: ROOT, env, encoding: 'utf8', timeout: 20000,
   })
   return { ...r, out }
@@ -181,7 +193,7 @@ test('a pack folder with no image and a bar with no dimensions are exit 2', { sk
   const empty = path.join(tmp, 'empty-pack')
   fs.mkdirSync(empty, { recursive: true })
   const out = path.join(tmp, 'never.md')
-  const run = (bar, a) => spawnSync(process.execPath, [CHECK, 'judge', '--bar', bar, '--a', a, '--b', packB, '--lens', 'realism', '--out', out], {
+  const run = (bar, a) => spawnSync(process.execPath, [CHECK, 'judge', '--mode', 'pairwise', '--bar', bar, '--a', a, '--b', packB, '--lens', 'realism', '--out', out], {
     cwd: ROOT, env: { ...process.env, BRIGADE_JUDGE_LOCAL_CMD: stub, STUB_ANSWER: 'A' }, encoding: 'utf8',
   })
   let r = run(BAR, empty)
@@ -193,4 +205,123 @@ test('a pack folder with no image and a bar with no dimensions are exit 2', { sk
   assert.equal(r.status, 2)
   assert.match(r.stderr, /no dimensions/)
   assert.equal(fs.existsSync(out), false)
+})
+
+// --- separate mode ---------------------------------------------------------------------------
+
+const MIRROR = { WIN: 'LOSE', LOSE: 'WIN', TIE: 'TIE' }
+const blockersOf = (fm) => [...fm.matchAll(/^ {4}- "([AB]): (.*)"$/gm)].map((m) => m[1] + ': ' + m[2])
+const swapSide = (line) => (line.startsWith('A: ') ? 'B: ' : 'A: ') + line.slice(3)
+
+test('separate mode: swapping A and B gives the mirrored outcome, scores and blockers exactly', { skip }, () => {
+  const packs = [packA, packB, ...extraPacks]
+  const outcomes = []
+  for (let i = 0; i < packs.length; i++) {
+    for (let j = i + 1; j < packs.length; j++) {
+      const ab = judge('', { mode: 'separate', a: packs[i], b: packs[j] })
+      const ba = judge('', { mode: 'separate', a: packs[j], b: packs[i] })
+      assert.equal(ab.status, 0, ab.stderr)
+      assert.equal(ba.status, 0, ba.stderr)
+      const one = JSON.parse(ab.stdout.trim())
+      const two = JSON.parse(ba.stdout.trim())
+      assert.equal(one.mode, 'separate')
+      assert.equal(two.outcome, MIRROR[one.outcome], 'pair ' + i + ',' + j + ': ' + one.outcome + ' then ' + two.outcome)
+      const fmOne = frontmatter(ab.out)
+      const fmTwo = frontmatter(ba.out)
+      assert.match(fmOne, /^ {2}mode: separate$/m)
+      assert.deepEqual(scoresOf(fmTwo), scoresOf(fmOne).map((s) => ({ dimension: s.dimension, a: s.b, b: s.a })))
+      assert.deepEqual(blockersOf(fmTwo).sort(), blockersOf(fmOne).map(swapSide).sort())
+      validates(ab.out)
+      validates(ba.out)
+      outcomes.push(one.outcome)
+    }
+  }
+  assert.ok(outcomes.some((o) => o !== 'TIE'), 'every pair tied, so the swap test proved nothing: ' + outcomes.join(' '))
+})
+
+test('separate mode: each call sees one image and the same prompt, which names no other side', { skip }, () => {
+  const capture = path.join(tmp, 'single-capture')
+  const r = judge('', { mode: 'separate', capture })
+  assert.equal(r.status, 0, r.stderr)
+  const calls = fs.readFileSync(capture + '.calls', 'utf8').trim().split('\n')
+  assert.deepEqual(calls, [
+    'image=' + path.join(packA, 'contact-sheet.png') + ' a=unset b=unset',
+    'image=' + packB + ' a=unset b=unset',
+  ])
+  const first = fs.readFileSync(capture + '.prompt-1', 'utf8')
+  const second = fs.readFileSync(capture + '.prompt-2', 'utf8')
+  assert.equal(second, first, 'both calls get the same prompt')
+  // It scores one picture against the bar's own words...
+  assert.match(first, /JUDGE_IMAGE\b/)
+  for (const id of DIMENSIONS) assert.ok(first.includes(id), 'prompt names ' + id)
+  for (const words of ['Limbs pop or slide.', 'Reads as one shot.', 'Every frame composed, on purpose.', 'A visible seam or flash at a cut', '"score":"<1-5>"']) {
+    assert.ok(first.includes(words), 'prompt carries ' + words)
+  }
+  // ...and never hints that there is another one.
+  assert.doesNotMatch(first, /JUDGE_IMAGE_[AB]/)
+  assert.doesNotMatch(first, /\bB\b/)
+  assert.doesNotMatch(first, /\b(side|sides|image|picture|pack|option)\s+[AB]\b/i)
+  assert.doesNotMatch(first, /champion|challenger|compar|\bother\b|\bboth\b|\btwo\b|\bsecond\b|"a"|"b"/i)
+  assert.ok(!first.includes(packA) && !first.includes(packB) && !first.includes(tmp))
+})
+
+test('separate mode: the outcome is the mean difference against the tie margin', () => {
+  const dims = [{ id: 'x' }, { id: 'y' }]
+  const side = (x, y, blockers = []) => ({ scores: new Map([['x', x], ['y', y]]), blockers })
+  const pick = (a, b, margin) => combineScores(dims, a, b, margin).outcome
+  assert.equal(pick(side(4, 3), side(3, 3), 0.5), 'A') // mean +0.5, exactly the margin
+  assert.equal(pick(side(3, 3), side(4, 3), 0.5), 'B')
+  assert.equal(pick(side(4, 3), side(3, 3), 0.6), 'TIE')
+  assert.equal(pick(side(4, 3), side(3, 4), 0.5), 'TIE') // mean 0
+  assert.equal(pick(side(3, 3), side(3, 3), 0), 'TIE') // no difference never picks a side
+  assert.equal(pick(side(3, 4), side(3, 3), 0), 'A')
+  const r = combineScores(dims, side(5, 2, ['a seam']), side(1, 2, ['a halo', 'a pop']), 0.5)
+  assert.deepEqual(r.scores, [{ dimension: 'x', a: 5, b: 1 }, { dimension: 'y', a: 2, b: 2 }])
+  assert.deepEqual(r.blockers, ['A: a seam', 'B: a halo', 'B: a pop'])
+  assert.equal(r.meanDifference, 2)
+})
+
+test('separate mode: a wide tie margin ties, and a bad mode or margin is exit 2 with no verdict', { skip }, () => {
+  const wide = judge('', { mode: 'separate', extra: ['--tie-margin', '5'] })
+  assert.equal(wide.status, 0, wide.stderr)
+  assert.equal(JSON.parse(wide.stdout.trim()).outcome, 'TIE')
+  for (const [mode, extra, message] of [['vote', [], /mode must be separate or pairwise, got "vote"/], ['separate', ['--tie-margin', 'wide'], /tie margin must be a number of at least 0, got "wide"/], ['separate', ['--tie-margin', '-1'], /tie margin/]]) {
+    const r = judge('', { mode, extra })
+    assert.equal(r.status, 2, r.stdout + r.stderr)
+    assert.match(r.stderr, message)
+    assert.equal(fs.existsSync(r.out), false)
+  }
+})
+
+for (const [answer, message] of [['garbage', /scoring pack A: runner answer is not one JSON object/], ['six', /scoring pack A: runner score for integration must be a whole number from 1 to 5, got 6/]]) {
+  test('separate mode: an answer the judge cannot read (' + answer + ') is exit 2 with no verdict', { skip }, () => {
+    const r = judge(answer, { mode: 'separate' })
+    assert.equal(r.status, 2, r.stdout + r.stderr)
+    assert.match(r.stderr, message)
+    assert.equal(fs.existsSync(r.out), false)
+    assert.equal(r.stdout, '')
+  })
+}
+
+test('with no --mode the station setting decides, and it defaults to separate', { skip }, () => {
+  const project = (settings) => {
+    const base = fs.mkdtempSync(path.join(tmp, 'project-'))
+    fs.mkdirSync(path.join(base, 'repo', '.brigade'), { recursive: true })
+    fs.mkdirSync(path.join(base, 'home'))
+    if (settings) fs.writeFileSync(path.join(base, 'repo', 'brigade.config.json'), JSON.stringify({ stationSettings: { media: { judge: settings } } }))
+    const env = { BRIGADE_PROJECT_DIR: path.join(base, 'repo'), BRIGADE_HOME: path.join(base, 'home') }
+    return env
+  }
+  const plain = judge('', { mode: null, env: project() })
+  assert.equal(plain.status, 0, plain.stderr)
+  assert.equal(JSON.parse(plain.stdout.trim()).mode, 'separate')
+  assert.match(fs.readFileSync(plain.out, 'utf8'), /tie margin of 0\.5:/)
+  const pairwise = judge('A', { mode: null, env: project({ mode: 'pairwise' }) })
+  assert.equal(pairwise.status, 0, pairwise.stderr)
+  assert.deepEqual(Object.keys(JSON.parse(pairwise.stdout.trim())), ['judge', 'model', 'outcome', 'out'])
+  assert.doesNotMatch(frontmatter(pairwise.out), /mode:/)
+  const wide = judge('', { mode: null, env: project({ tieMargin: 5 }) })
+  assert.equal(wide.status, 0, wide.stderr)
+  assert.equal(JSON.parse(wide.stdout.trim()).outcome, 'TIE')
+  assert.match(fs.readFileSync(wide.out, 'utf8'), /tie margin of 5:/)
 })

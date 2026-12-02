@@ -15,7 +15,9 @@
 //   brigade-media-check identity <reference image> <image or clip>
 //       optional local model checks (local Whisper, a lip sync model, image embeddings)
 //   brigade-media-check judge --bar <path> --a <pack> --b <pack> --lens <id> --out <verdict.md>
-//       a comparative verdict from a local vision runner on this machine
+//                             [--mode separate|pairwise] [--tie-margin <n>]
+//       a comparative verdict from a local vision runner on this machine; separate mode (the
+//       default) scores each pack on its own, pairwise shows the runner both at once
 //   brigade-media-check sync-offset <clip> <measurements.json> --max-ms <n> --out <file>
 //   brigade-media-check beat-align <music> <beats.json> <marks.json> --max-stretch <percent> --out <file>
 //       measured, bounded corrections

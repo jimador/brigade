@@ -533,6 +533,22 @@
       "description": "The local vision runner the local judge calls; Brigade ships no model, so this stays empty until you install one."
     },
     {
+      "name": "judge.mode",
+      "type": "enum",
+      "values": [
+        "separate",
+        "pairwise"
+      ],
+      "default": "separate",
+      "description": "How the local judge asks its runner: separate scores each image on its own, which a side bias cannot tip; pairwise shows both at once."
+    },
+    {
+      "name": "judge.tieMargin",
+      "type": "number",
+      "default": 0.5,
+      "description": "In separate mode, how far apart the mean scores of A and B must be before one side wins; anything closer is a tie."
+    },
+    {
       "name": "adapters.syncnet",
       "type": "string",
       "default": "",

@@ -162,14 +162,20 @@ const CONFIG_SCRIPT = path.resolve(HERE, '..', 'brigade-config')
 // a stub. Returns '' when the setting is empty or brigade-config cannot answer.
 export function mediaSetting(name, envName) {
   if (envName && process.env[envName] !== undefined) return process.env[envName]
+  const value = mediaSettingValue(name)
+  return typeof value === 'string' ? value : ''
+}
+
+// Reads one media station setting as its JSON value (a number stays a number), or undefined
+// when brigade-config cannot answer.
+export function mediaSettingValue(name) {
   try {
     const out = execFileSync(process.execPath, [CONFIG_SCRIPT, 'get', 'stationSettings.media.' + name, '--station', 'media', '--json'], {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000,
     })
-    const value = JSON.parse(out).value
-    return typeof value === 'string' ? value : ''
+    return JSON.parse(out).value
   } catch {
-    return ''
+    return undefined
   }
 }
 

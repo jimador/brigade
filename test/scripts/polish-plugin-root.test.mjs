@@ -223,7 +223,7 @@ test('N3: a local judge command written with the variable runs with CLAUDE_PLUGI
       fs.writeFileSync(path.join(plugin, 'pack-' + side, 'frame.png'), 'not really a picture')
     }
     const out = path.join(plugin, 'verdict.md')
-    const r = spawnSync(process.execPath, [path.join(plugin, 'scripts', 'brigade-media-check'), 'judge',
+    const r = spawnSync(process.execPath, [path.join(plugin, 'scripts', 'brigade-media-check'), 'judge', '--mode', 'pairwise',
       '--bar', path.join(ROOT, 'test', 'fixtures', 'stations', 'media-judge', 'bar.md'),
       '--a', path.join(plugin, 'pack-a'), '--b', path.join(plugin, 'pack-b'), '--lens', 'realism', '--out', out], {
       encoding: 'utf8', env: envWithout({ BRIGADE_JUDGE_LOCAL_CMD: '"' + VAR + '/bin/stub-judge"' }), timeout: 20000,
