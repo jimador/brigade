@@ -83,7 +83,9 @@ The active station is the first of:
    handed to scripts as `BRIGADE_USER_STATION`), merged in source order
 4. `code`
 
-A station file that sets `station` does not change the pick, and `doctor` reports it.
+A station file that sets `station` does not change the pick, and `doctor` reports it. The menu
+always hands over a value, so its own default, `code`, counts as no pick: a `station` in
+`.brigade/config.md` or a base file still wins over it.
 
 A plan carries `station: <id>` in its frontmatter (`SCHEMAS.md` § plan); absent means `code`.
 Resolve the dish with `brigade-config resolve --station <id> --json` and pass the result to the
@@ -107,7 +109,8 @@ beats a station file at an earlier one: a team's `maxParallel` beats a personal 
 
 `brigade-config resolve --origins` shows the source and file behind each value,
 `brigade-config layers` lists every source found or absent, and `brigade-config stations`
-lists every station id found at any location, the files that define it, and which is active.
+lists every station id found at any location, the files that define it, and which is active;
+its `--json` also gives each file's top-level keys under `overrides`.
 
 ## The code station
 
@@ -120,10 +123,24 @@ before.
 
 ### Language stations
 
-The plugin ships two example stations that only add to code: `java` (`config/config-java.json`
-and `config/config-java.md`) and `python` (`config/config-python.json` and
-`config/config-python.md`). Each sets the verify command and evidence patterns for its
-toolchain and carries cook guidance for the language. Pick one per dish or per item.
+The plugin ships four example stations that only add to code, each a `config/config-<id>.json`
+with a `config/config-<id>.md` guidance file: `java` (Maven), `python` (uv, ruff and pytest),
+`typescript` (bun or npm by lockfile, `tsc --noEmit` and the repo's test script) and `kotlin`
+(Gradle, with the wrapper when the repo has one). Each sets the verify command and evidence
+patterns for its toolchain and carries cook guidance for the language. Pick one per dish or
+per item.
+
+### Text stations
+
+The plugin also ships two example stations whose work is text in git, with no store and no
+leases: `home` plans a smart home (kinds `plan`, `automation` and `inventory`, packet rules
+`H1` to `H4`) and `lights` plans a holiday light show (kinds `show`, `schedule` and `wiring`,
+packet rules `L1` to `L4`, and a `preview.target` setting). Each gates on a check script in the
+repo (`./scripts/check-home`, `./scripts/check-show`), ships its packet template and rules file
+beside its profile, and names one apply step for the human at handoff: `./scripts/apply-home`
+(`reversible`) and `./scripts/upload-show` (`physical`). Their guidance files describe the repo
+layout and the check each one expects; in a repo without the check script, writing it is the
+first item.
 
 ## Profile fields
 

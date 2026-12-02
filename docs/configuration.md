@@ -38,7 +38,8 @@ config, the way Spring profiles work. Beside any base file you can put a station
 | local | `.brigade/config.local-<id>.json` | `.brigade/config.local-<id>.md` |
 
 The built-in `code` station is the defaults, so a repo with no station configured runs exactly
-as before. The plugin also ships `java` and `python` stations that only add to code. The full
+as before. The plugin also ships `java`, `python`, `typescript` and `kotlin` stations that only
+add to code, and `home` and `lights` stations whose work is text in git. The full
 field list, kinds, packets and handoff are in [Stations](stations.md) and
 [`skills/brigade/STATIONS.md`](../skills/brigade/STATIONS.md).
 
@@ -55,7 +56,8 @@ field list, kinds, packets and handoff are in [Stations](stations.md) and
 The `/config` row is your personal pick and sits with your global file: a station committed in
 `brigade.config.json` still wins in that repo, and `BRIGADE_STATION` or `--station` win over
 the menu. The menu offers a fixed list, so a team's own stations are chosen in config files,
-not the menu.
+not the menu. The menu's own default, `code`, counts as no pick, so it never hides a station
+your repo config names.
 
 **How values merge.** Sources merge weakest first: `defaults`, `defaults:<id>`, config.md,
 `global`, `global:<id>`, the `/config` row, `team`, `team:<id>`, `local`, `local:<id>`, then

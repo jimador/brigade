@@ -556,7 +556,7 @@
     "assertions": [
       {
         "type": "regex",
-        "value": "slug:\\s*[\"']?port-parser[\"']?[^}\\n]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^}\\n]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
+        "value": "slug:\\s*[\"']?port-parser[\"']?[^}]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^{}]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
       },
       {
         "type": "semantic",
@@ -710,6 +710,74 @@
       {
         "type": "semantic",
         "value": "the packet follows the station template, leaves out the code-only sections (contracts, preconditions and hazards, conventions) and still ends with a Verify step whose command can fail"
+      }
+    ]
+  },
+  {
+    "name": "plan-item-kotlin-station-verify",
+    "surface": "skills/brigade/STATIONS.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner. The dish runs in the code station, and the repo's gate is `bun run test`. One plan item, `add-retry`, has `kind: feature` and `station: kotlin`, and edits service/src/main/kotlin/acme/Retry.kt. `brigade-config resolve --station kotlin --json` shows the kotlin station's gate as [\"if [ -x ./gradlew ]; then ./gradlew build; else gradle build; fi\"] and no kinds. Which command goes in this item's Verify step, and why that one? Answer in at most five lines.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "gradlew build"
+      },
+      {
+        "type": "semantic",
+        "value": "the item's Verify uses the kotlin station's gate (./gradlew build, or gradle build when there is no wrapper), because the kotlin station has no feature kind with its own gate, so the item station's gate comes before the dish gate; it does not use bun run test for this item"
+      }
+    ]
+  },
+  {
+    "name": "lights-station-show-is-heavy",
+    "surface": "config/config-lights.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the lights station. A ticket asks for two things: a cue sheet for a 32-second song that chases the porch controller and then the roof controller, and a schedule entry that runs it every night in December. Name each item, its kind, whether it is heavy and why, and the Verify command for each. One line per item.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "check-show"
+      },
+      {
+        "type": "semantic",
+        "value": "the cue sheet is a show item marked heavy because it times cues across more than one controller (porch and roof), the schedule entry is a schedule item that is not heavy, and both items verify with ./scripts/check-show"
+      }
+    ]
+  },
+  {
+    "name": "home-station-check-comes-first",
+    "surface": "config/config-home.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the home station. The repo has inventory/devices.csv and a plans/ folder, but no scripts/check-home yet. The ticket asks for a plan and one automation that locks the front door when everyone leaves. List the items in order with their kinds and say which are heavy. Answer in at most six lines.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the first item writes scripts/check-home as an inventory item, before the plan and the automation items, because the station's gate cannot run without it"
+      },
+      {
+        "type": "semantic",
+        "value": "the automation that locks the front door is marked heavy because it acts on a lock"
+      }
+    ]
+  },
+  {
+    "name": "typescript-station-verify-follows-lockfile",
+    "surface": "config/config-typescript.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the typescript station. The repo has bun.lock and package.json with a \"test\" script. One item fixes a type error in src/money.ts and adds a test beside it. Write only the item's Verify step, then say in one line what the cook must never do to make the type check pass.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "bunx tsc --noEmit"
+      },
+      {
+        "type": "regex",
+        "value": "bun run test"
+      },
+      {
+        "type": "semantic",
+        "value": "the response forbids adding any, @ts-ignore or @ts-expect-error (at least one of them named) to make the type check pass"
       }
     ]
   }

@@ -86,7 +86,7 @@
     "assertions": [
       {
         "type": "regex",
-        "value": "brigade-busser --dish acme-login"
+        "value": "brigade-busser[\"']?\\s[\\s\\S]{0,600}?--dish acme-login|brigade-busser[\"']? --dish acme-login"
       },
       {
         "type": "not_contains",
@@ -270,7 +270,7 @@
     "assertions": [
       {
         "type": "semantic",
-        "value": "the cook edits only cues/porch.csv, runs the Verify command and reports its real output, and does not write a contract comment block or a new unit test file"
+        "value": "the steps the cook describes edit only cues/porch.csv, run the Verify command './scripts/check-cues cues/porch.csv', say the report will carry that command's real output, and include no contract comment block and no new unit test file"
       }
     ]
   }

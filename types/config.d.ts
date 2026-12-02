@@ -277,5 +277,10 @@ export interface StationsOutput {
     guidance: Array<{ source: string; file: string }>
     /** The kind ids its files define or change. */
     kinds: string[]
+    /**
+     * The top-level keys each of its files sets, sorted, keyed by source like `defaults:java`.
+     * Read from the files, not resolved. Newer than the other fields, so it is optional.
+     */
+    overrides?: Record<string, string[]>
   }>
 }

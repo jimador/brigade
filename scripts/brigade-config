@@ -606,6 +606,14 @@ const USER_OPTION_ENV = {
   'store.root': 'BRIGADE_USER_STORE_ROOT',
 }
 
+// The /config menu hands over its value even when nobody picked one, so a menu station of
+// `code`, the menu's own default, cannot be told apart from no pick at all. It is left out,
+// so a station the repo config names (`- station:` in .brigade/config.md, say) still wins, as
+// the menu's description promises. Any other menu station is a real pick and counts.
+function menuDefaultStation(key, value) {
+  return key === 'station' && value === 'code'
+}
+
 // The schema generated from types/config.d.ts. Every file and the resolved config are checked
 // against it; brigade-config never reads a file's own $schema line.
 const SCHEMA_FILE = path.join(PLUGIN_ROOT, 'schemas', 'brigade-config.schema.json')
@@ -820,7 +828,7 @@ function readLayer(layer) {
 function readUserOptions(layer) {
   const data = {}
   for (const [key, name] of Object.entries(USER_OPTION_ENV)) {
-    if (!process.env[name]) continue
+    if (!process.env[name] || menuDefaultStation(key, process.env[name])) continue
     const parts = key.split('.')
     let node = SCHEMA
     for (const part of parts) node = (schemaNode(node).properties || {})[part]
@@ -972,7 +980,8 @@ function readAllLayers() {
 
 // Every station any location defines, read from file names only, so listing stations never
 // resolves each one in full. Each entry names the files (with their source), whether a
-// guidance file exists, and the kinds its files define or change.
+// guidance file exists, the kinds its files define or change, and the top-level keys each
+// file sets (`overrides`, keyed by source).
 function listStations(activeId) {
   const byId = new Map()
   for (const location of layerFiles()) {
@@ -990,14 +999,16 @@ function listStations(activeId) {
       if (!name.startsWith(prefix) || !name.endsWith(suffix)) continue
       const id = name.slice(prefix.length, name.length - suffix.length)
       if (!isStationId(id)) continue
-      if (!byId.has(id)) byId.set(id, { id, active: id === activeId, files: [], guidance: [], kinds: [] })
+      if (!byId.has(id)) byId.set(id, { id, active: id === activeId, files: [], guidance: [], kinds: [], overrides: {} })
       const entry = byId.get(id)
       const file = path.join(dir, name)
       entry.files.push({ source: `${location.name}:${id}`, file })
       const guidance = location.guidanceFile(id)
       if (fs.existsSync(guidance)) entry.guidance.push({ source: `${location.name}:${id}`, file: guidance })
+      entry.overrides[`${location.name}:${id}`] = []
       try {
         const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+        entry.overrides[`${location.name}:${id}`] = stationFileKeys(data)
         const kinds = data && data.kinds
         const ids = Array.isArray(kinds) ? kinds.map((k) => k && k.id) : isPlainObject(kinds) ? Object.keys(kinds) : []
         for (const k of ids) if (typeof k === 'string' && !entry.kinds.includes(k)) entry.kinds.push(k)
@@ -1006,7 +1017,15 @@ function listStations(activeId) {
       }
     }
   }
-  return [...byId.values()].map((s) => ({ ...s, hasGuidance: s.guidance.length > 0 }))
+  // overrides goes last, after the keys this output has always had.
+  return [...byId.values()].map(({ overrides, ...s }) => ({ ...s, hasGuidance: s.guidance.length > 0, overrides }))
+}
+
+// The top-level keys one station file sets, sorted, so an editor can show what a station
+// changes without resolving it. `$schema` is the file's own editor hint, not a setting.
+function stationFileKeys(data) {
+  if (!isPlainObject(data)) return []
+  return Object.keys(data).filter((k) => k !== '$schema').sort()
 }
 
 // --- merge -------------------------------------------------------------------
@@ -1797,7 +1816,7 @@ function printLayers(json) {
 }
 
 // Every station any location defines. Text lists one per line; --json prints
-// { active, stations: [{ id, active, files: [{ source, file }], hasGuidance, guidance, kinds }] }.
+// { active, stations: [{ id, active, files: [{ source, file }], hasGuidance, guidance, kinds, overrides }] }.
 function printStations(json) {
   const { station } = readAllLayers()
   const stations = listStations(station.id)

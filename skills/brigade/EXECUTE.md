@@ -82,7 +82,7 @@ each with `v: 1`, `dish`, `seq`, and `attempt`, `station` and `kind` where they 
 carries on from the last line already in the file, so a resumed dish never repeats one; readers
 dedupe on `dish` and `seq`. When `events.sink` is set, the same lines go there too; a sink that
 fails is one warning and never fails the dish. The runtime has no clock, so `ts` is the run's
-`now`. The lines also come back in the result as `events`; do not append them again.
+`now`. The lines also come back in the result as `events`; do not append them again or renumber them.
 
 The script runs the whole DAG: per-item worktree creation, the tier's escalation ladder
 (haiku retry → heavy cook, in order), adversarial review, linear rebase + fast-forward

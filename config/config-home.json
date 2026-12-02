@@ -1,0 +1,95 @@
+{
+  "gate": [
+    "./scripts/check-home"
+  ],
+  "kinds": [
+    {
+      "id": "plan",
+      "agent": "brigade:brigade-cook",
+      "heavyAgent": "brigade:brigade-cook-heavy",
+      "gate": [
+        "./scripts/check-home"
+      ],
+      "evidence": [
+        "home-check"
+      ],
+      "triggers": [
+        "covers more than one room or more than one system, such as lighting with heating"
+      ]
+    },
+    {
+      "id": "automation",
+      "agent": "brigade:brigade-cook",
+      "heavyAgent": "brigade:brigade-cook-heavy",
+      "gate": [
+        "./scripts/check-home"
+      ],
+      "evidence": [
+        "home-check"
+      ],
+      "triggers": [
+        "acts on a lock, a door, an alarm, heating or anything else that matters to safety",
+        "runs on a condition that spans more than one device or room"
+      ]
+    },
+    {
+      "id": "inventory",
+      "agent": "brigade:brigade-cook",
+      "heavyAgent": "brigade:brigade-cook-heavy",
+      "gate": [
+        "./scripts/check-home"
+      ],
+      "evidence": [
+        "home-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "home-check",
+        "patterns": [
+          "\\bcheck-home\\b"
+        ]
+      }
+    ]
+  },
+  "packet": {
+    "template": "config-home.packet.md",
+    "rules": "config-home.rules.md",
+    "rulePrefix": "H",
+    "sizeBar": {
+      "files": 3,
+      "lines": 150
+    }
+  },
+  "handoff": {
+    "review": [
+      "Every automation names only devices the inventory lists, and does what its plan says.",
+      "Anything that acts on a lock, a door, an alarm or heating fails safe when a device is offline.",
+      "The apply dry run installs, changes and removes exactly the automations you expect."
+    ],
+    "apply": {
+      "dryRun": "./scripts/apply-home --dry-run",
+      "command": "./scripts/apply-home",
+      "effects": "reversible"
+    }
+  },
+  "review": {
+    "lenses": [
+      {
+        "id": "home-safety",
+        "title": "Safety",
+        "lens": "An automation that can leave a door unlocked, an alarm off or the heating off when a device or the network drops out."
+      },
+      {
+        "id": "home-household",
+        "title": "Household",
+        "lens": "A routine that surprises the people who live there: lights at night, noise, or a change nobody can undo by hand."
+      }
+    ]
+  },
+  "knowledge": {
+    "tag": "home"
+  }
+}

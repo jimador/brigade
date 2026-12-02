@@ -101,6 +101,17 @@ only versioned headings, so it is never applied before then.
   `execute`, `handoff`, `retro`, `resumed`) to the dish's `events.jsonl` in the format execute
   writes, numbering on from the last line so seq stays monotonic across resumes, and forwards them
   to `events.sink` (a file, or a command run without a shell from a personal source only).
+#### Content
+
+- touches: none
+- what (stations): the plugin ships `typescript` and `kotlin` language stations beside `java` and
+  `python`, and two text stations, `home` (smart-home planning) and `lights` (a holiday light
+  show), each with guidance, a packet template, packet rules and one human apply step.
+  `brigade-config stations --json` adds `overrides` to each station, the top-level keys each of
+  its files sets, keyed by source; the field is additive, and
+  `schemas/brigade-stations.schema.json` describes the output. The /config menu's default
+  station, `code`, no longer beats a `station` named in `.brigade/config.md` or a base file.
+  The eval judge reasons before it rules, so it no longer contradicts its own reasoning.
 #### Store
 
 - touches: none

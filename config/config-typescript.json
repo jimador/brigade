@@ -1,0 +1,38 @@
+{
+  "gate": [
+    "if [ -f bun.lock ] || [ -f bun.lockb ]; then bunx tsc --noEmit; else npx tsc --noEmit; fi",
+    "if [ -f bun.lock ] || [ -f bun.lockb ]; then bun run test; else npm test; fi"
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "tsc",
+        "patterns": [
+          "\\btsc\\b"
+        ]
+      },
+      {
+        "id": "tests",
+        "patterns": [
+          "\\b(bun|npm|pnpm|yarn) (run )?test\\b",
+          "\\bbun test\\b",
+          "\\bvitest\\b",
+          "\\bjest\\b",
+          "\\bnode --test\\b"
+        ]
+      }
+    ]
+  },
+  "prompts": {
+    "cook": {
+      "append": [
+        "This is a TypeScript repo. Use the package manager the lockfile names: bun when bun.lock or bun.lockb exists, npm otherwise; never add a second lockfile. Typecheck with tsc --noEmit and run the repo's own test script. Read the tsc errors and the test runner's summary in the Verify log, not only the exit code. Follow the station guidance the packet quotes."
+      ]
+    },
+    "cookHeavy": {
+      "append": [
+        "This is a TypeScript repo. Use the package manager the lockfile names: bun when bun.lock or bun.lockb exists, npm otherwise; never add a second lockfile. Typecheck with tsc --noEmit and run the repo's own test script. Read the tsc errors and the test runner's summary in the Verify log, not only the exit code. Follow the station guidance the packet quotes."
+      ]
+    }
+  }
+}
