@@ -20,6 +20,7 @@ dish runs as the built-in `code` station, which is exactly today's fleet.
 - Profile fields
 - Station settings
 - Kinds and routing
+- Lessons
 - Packets
 - Handoff
 - Worktree root
@@ -267,6 +268,19 @@ starts on the heavy rung. The gate for an item is the first that is set: its kin
 its station's gate, then the dish gate. One dish can mix kinds. An item with no kind, or a station
 with no kinds, routes exactly as the code fleet does today (`EXECUTE.md`).
 
+## Lessons
+
+A station's lessons are heuristics filed under its tag: `knowledge.tag`, else `station-<id>`. A
+`station-{station}` segment in `kb.search_args` or `kb.ingest_args` expands to that tag on the
+active station and drops out on code (`CONFIG.md`), so station lessons are filed and searched
+apart from code lessons. At dish start the Planner runs the station-tagged search and reads the
+station's guidance with `brigade-config station guidance <id>`, which carries the lessons a
+brain-upgrade pass absorbed under a `## Lessons` heading. That pass (`RETRO.md` Layer 3) writes
+lessons only into the guidance file of a station the plugin ships, `config/config-<id>.md` in
+the plugin source, never into the shared skill, and skips team and personal stations, whose
+owners keep their own guidance. A guidance file is prose for the Planner: `doctor` accepts any
+text in it, a `## Lessons` section included.
+
 ## Packets
 
 A packet for a station other than code follows the universal P and D rules in `DECOMPOSE.md`,
@@ -311,5 +325,5 @@ only what the dry run proves safe, and refuses dirty or unmerged work and lists 
 ## Not acted on yet
 
 `doctor` checks these fields, but nothing acts on them yet: `resources`, `storage`,
-`knowledge`, `corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
+`corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.
