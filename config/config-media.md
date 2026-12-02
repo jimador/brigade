@@ -69,6 +69,12 @@ shell, use the plugin folder that `brigade-config get packet.template --station 
   judge. `allowed` uses the hosted critic and adds contact sheets to the evidence.
 - `judge.localCommand`: the local vision runner the local judge calls. Empty means champion
   review is skipped with "judge unavailable".
+- `judge.mode`: `separate` (the default) scores each pack in its own runner call, one image at
+  a time, and compares the scores, so the order of the packs cannot sway it. `pairwise` shows
+  the runner both images at once; small local models pick the first image almost every time
+  that way, so use it only for a runner that passes `brigade-judge-score` on swapped pairs.
+- `judge.tieMargin`: in separate mode, how far the mean scores must differ before a side wins
+  (default 0.5); anything closer is a tie.
 - `adapters.syncnet` and `adapters.identity`: the local commands behind the lip sync and
   identity checks.
 

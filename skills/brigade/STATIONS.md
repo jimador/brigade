@@ -167,9 +167,24 @@ station's `toolGuard` refuses image and video reads for subagents; `people-free-
 `allowed` open hosted judging step by step. `judge.localCommand` names the local vision runner.
 
 The local judge, `brigade-media-check judge --bar <bar> --a <pack> --b <pack> --lens <id> --out
-<verdict.md>`, sends the two packs, labelled only A and B, to that runner and writes a
-comparative verdict. The runner must run on this machine; Brigade ships no model. With no runner
-set it exits 3, "judge unavailable".
+<verdict.md>`, asks that runner about the two packs and writes a comparative verdict. The runner
+must run on this machine; Brigade ships no model. With no runner set it exits 3, "judge
+unavailable". `judge.mode` (or `--mode`) picks how it asks:
+
+- `separate`, the default: one call per pack, with `JUDGE_MODE=single`, that pack's image in
+  `JUDGE_IMAGE` (`JUDGE_IMAGE_A` and `JUDGE_IMAGE_B` unset) and a prompt that names no other
+  image, side or role. The runner scores the image from 1 to 5 on each bar dimension against
+  the bar's anchors and lists blockers, as `{"scores":[{"dimension","score"}],"blockers":[]}`.
+  The judge pairs the scores per dimension: A wins when the mean of A minus B is at least
+  `judge.tieMargin` (default 0.5, or `--tie-margin`), B wins at minus that, anything closer
+  ties, and blockers keep their side. Swapping the packs mirrors the verdict exactly, so a
+  runner's bias toward one position cannot tip it.
+- `pairwise`: one call with both images, labelled A and B, answered with an outcome. A small
+  local model measured picking A in every comparison this way, so use it only with a runner
+  that passes `brigade-judge-score` on swapped pairs.
+
+Both modes write the same verdict shape; separate mode adds `mode: separate` to the
+`comparison` block. Every runner must answer `JUDGE_MODE=single`.
 
 ## Profile fields
 

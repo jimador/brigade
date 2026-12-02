@@ -102,6 +102,16 @@ only versioned headings, so it is never applied before then.
   fleet writes (a ticket comment, a `created:` date, a ledger row) from
   `date -u +%Y-%m-%dT%H:%M:%SZ`, run just before the write, never from memory. Procedure only;
   open work needs no edit.
+- what (media judge): the local judge has a `separate` mode, now the media station's default
+  (`stationSettings.media.judge.mode`, `separate` or `pairwise`, with `judge.tieMargin`, default
+  0.5). It calls the runner once per pack with `JUDGE_MODE=single` and one image in
+  `JUDGE_IMAGE`, reads absolute 1 to 5 scores per bar dimension, and picks A or B only when the
+  mean score difference reaches the tie margin, so swapping the packs mirrors the verdict. A
+  small local model judging pairwise picked A in every comparison. The verdict keeps its shape,
+  with `mode: separate` in its `comparison` block; pairwise mode writes exactly what it wrote
+  before. A local runner must now answer `JUDGE_MODE=single` with
+  `{"scores":[{"dimension","score"}],"blockers":[]}`, or set `judge.mode` to `pairwise`.
+  Station settings also take `type: number`, which doctor checks. Open work needs no edit.
 
 ### 0.56.0
 
