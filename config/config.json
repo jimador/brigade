@@ -35,6 +35,9 @@
     "diskBudgetGb": null,
     "staleLeaseHours": 24
   },
+  "leases": {
+    "staleAfterMinutes": 60
+  },
   "circuitBreaker": {
     "maxLadderExhausts": 2,
     "maxTotalFails": 4
@@ -48,9 +51,6 @@
     "cli": null,
     "search_args": [],
     "ingest_args": []
-  },
-  "leases": {
-    "staleAfterMinutes": 60
   },
   "worktreeRoot": null,
   "remotePr": true,

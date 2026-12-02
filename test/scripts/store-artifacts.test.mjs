@@ -354,8 +354,7 @@ test('doctor accepts the store defaults and rejects an unknown store key or a ba
   assert.equal(JSON.parse(cfg(fx, ['get', 'leases.staleAfterMinutes', '--json']).out).value, 60)
   for (const [set, why] of [['store.cache=1', /store\.cache: unknown key/], ['store.budgetGb=0', /store\.budgetGb must be null or a number above 0/],
     ['store.budgetGb="big"', /store\.budgetGb/], ['store.root="."', /store\.root must not be the repo root/],
-    ['storage.budgetGb=-1', /storage\.budgetGb must be a number above 0/], ['leases.staleAfterMinutes=0', /leases\.staleAfterMinutes must be a number above 0/],
-    ['leases.after=1', /leases\.after: unknown key/]]) {
+    ['storage.budgetGb=-1', /storage\.budgetGb must be a number above 0/], ['leases.staleAfterMinutes=0', /leases\.staleAfterMinutes must be a number above 0/]]) {
     const r = cfg(fx, ['--set', set, 'doctor'])
     assert.equal(r.code, 1, set)
     assert.match(r.out + r.err, why, set)

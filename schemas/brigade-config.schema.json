@@ -271,8 +271,8 @@
       "type": "object"
     },
     "LeaseSettings": {
-      "additionalProperties": false,
-      "description": "Settings for resource leases, the holds runs take on shared things like a GPU or a disk budget.",
+      "additionalProperties": {},
+      "description": "Resource leases: the holds runs take on shared things like a GPU, a render slot or a budget.",
       "properties": {
         "staleAfterMinutes": {
           "description": "brigade-status marks a resource hold stale once its run's heartbeat is older than this many minutes. Only a hint: a lease never expires on its own.",
@@ -1452,7 +1452,6 @@
     "circuitBreaker",
     "graphite",
     "kb",
-    "leases",
     "worktreeRoot",
     "remotePr",
     "store",
@@ -1461,7 +1460,8 @@
     "prTemplate",
     "prompts",
     "writing",
-    "busser"
+    "busser",
+    "leases"
   ],
   "type": "object"
 }

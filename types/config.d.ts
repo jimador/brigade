@@ -101,15 +101,7 @@ export interface BusserSettings {
   [key: string]: unknown
 }
 
-/** The artifact store: where large outputs live outside git, and how much disk it may use. */
-export interface StoreSettings {
-  /** The store folder. A relative path is read from the main checkout and ~ is your home folder. */
-  root: string
-  /** The disk the store may use, in GB; null sets no budget. A station's storage.budgetGb wins over it. */
-  budgetGb: number | null
-}
-
-/** Settings for resource leases, the holds runs take on shared things like a GPU or a disk budget. */
+/** Resource leases: the holds runs take on shared things like a GPU, a render slot or a budget. */
 export interface LeaseSettings {
   /**
    * brigade-status marks a resource hold stale once its run's heartbeat is older than this many
@@ -117,6 +109,15 @@ export interface LeaseSettings {
    * @exclusiveMinimum 0
    */
   staleAfterMinutes: number
+  [key: string]: unknown
+}
+
+/** The artifact store: where large outputs live outside git, and how much disk it may use. */
+export interface StoreSettings {
+  /** The store folder. A relative path is read from the main checkout and ~ is your home folder. */
+  root: string
+  /** The disk the store may use, in GB; null sets no budget. A station's storage.budgetGb wins over it. */
+  budgetGb: number | null
 }
 
 /**
@@ -215,8 +216,6 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   circuitBreaker: { maxLadderExhausts: number; maxTotalFails: number; [key: string]: unknown }
   graphite: { restack: boolean; platform: boolean; [key: string]: unknown }
   kb: { enabled: boolean; cli: string | null; search_args: string[]; ingest_args: string[]; [key: string]: unknown }
-  /** Resource leases: when brigade-status calls a hold stale. */
-  leases: LeaseSettings
   /** Where dish worktrees go; null means <repo>/.brigade/worktrees. */
   worktreeRoot: string | null
   remotePr: boolean
@@ -229,6 +228,8 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   writing: Writing
   /** The busser: the cleanup role that sweeps finished dishes. */
   busser: BusserSettings
+  /** Resource leases: when brigade-status calls a hold stale. */
+  leases: LeaseSettings
   events?: Events
   /** Values for each station's own settings: stationSettings.<station>.<dotted name>. */
   stationSettings?: Record<string, Record<string, unknown>>
