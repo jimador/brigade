@@ -262,7 +262,7 @@ field name, one per line.
 | `corrections.bounds` | The limits it may not go past. |
 | `settings` | Settings this station declares, each with a `name`, a `default` and a `description`. |
 | `settings.name` | A dotted setting name, mapped to nested JSON under `stationSettings`. |
-| `settings.type` | `enum` or `string`. |
+| `settings.type` | `enum`, `string` or `number`. |
 | `settings.values` | The allowed values for an `enum` setting. |
 | `settings.default` | The value used when nobody picks one. |
 | `settings.description` | One line on what the setting does. |
@@ -319,8 +319,8 @@ A station can declare its own settings, so a concern that belongs to one kind of
 that station's files instead of becoming a Brigade key. A station's settings belong to that
 station, and Brigade itself declares none. Three fields work together:
 
-- `settings` declares each setting: a dotted `name`, an optional `type` (`enum` or
-  `string`) and `values`, a `default` and a one-line `description`.
+- `settings` declares each setting: a dotted `name`, an optional `type` (`enum`, `string` or
+  `number`) and `values`, a `default` and a one-line `description`.
 - `overrides` lists profile changes: `when` a setting's value is `in` a list, `set` merges a
   fragment into the station's fields. Kinds merge by `id` and resources by `name`, so a fragment
   names only what changes: a kind's `id` and its new `gate`, without restating its `agent`.
@@ -352,9 +352,10 @@ The value, in `.brigade/config.local.json` or any other layer:
 
 `brigade-config get stationSettings.lights.preview.target` prints the value and the layer it
 came from, or the declared default. `doctor` fails an undeclared setting, a value outside
-`values`, and an override that names an unknown setting. It checks an override's `set` on its
-own only for types and unknown keys, then checks the station as it would be with the override
-merged in, so a fragment that adds a kind with no `agent` fails. When an override is on,
+`values`, a `number` setting whose default or value is not a number, and an override that
+names an unknown setting. It checks an override's `set` on its own only for types and unknown
+keys, then checks the station as it would be with the override merged in, so a fragment that
+adds a kind with no `agent` fails. When an override is on,
 `brigade-config get kinds --json` names it as the source, like
 `override:preview.target=controller`.
 

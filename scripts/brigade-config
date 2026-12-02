@@ -198,7 +198,7 @@ const STATION_FIELDS = {
   corrections: T.list(T.fields({ name: req(T.string), command: req(T.string), bounds: req(T.any) }), 'name'),
   settings: T.list(T.fields({
     name: req(T.settingName),
-    type: T.oneOf('enum', 'string'),
+    type: T.oneOf('enum', 'string', 'number'),
     values: T.strings,
     default: req(T.any),
     description: req(T.string),
@@ -488,8 +488,8 @@ function holdsPassingScore(file) {
   return results.length > 0 && results[results.length - 1] === 'result: PASS'
 }
 
-// Settings: names must not nest inside each other, enum settings need values, and defaults
-// must be allowed values.
+// Settings: names must not nest inside each other, enum settings need values, defaults must be
+// allowed values, and a number setting's default is a number.
 function settingsProblems(settings) {
   const problems = []
   if (!Array.isArray(settings)) return problems
@@ -505,10 +505,14 @@ function settingsProblems(settings) {
     if (Array.isArray(s.values) && s.default !== undefined && !s.values.includes(s.default)) {
       problems.push('settings[' + s.name + '].default ' + JSON.stringify(s.default) + ' is not one of its values (' + s.values.join(', ') + ')')
     }
+    if (s.type === 'number' && !isFiniteNumber(s.default)) {
+      problems.push('settings[' + s.name + '].default ' + JSON.stringify(s.default) + ' must be a number')
+    }
   }
   return problems
 }
 
+const isFiniteNumber = (v) => typeof v === 'number' && Number.isFinite(v)
 const settingPath = (name) => name.split('.')
 function readPath(obj, parts) {
   let cursor = obj
@@ -541,6 +545,9 @@ function stationSettingValues(config, stationId) {
     const value = picked === undefined ? s.default : picked
     if (picked !== undefined && Array.isArray(s.values) && !s.values.includes(picked)) {
       problems.push(STATION_SETTINGS_KEY + '.' + stationId + '.' + name + ' is ' + JSON.stringify(picked) + ', not one of ' + s.values.join(', '))
+    }
+    if (picked !== undefined && s.type === 'number' && !isFiniteNumber(picked)) {
+      problems.push(STATION_SETTINGS_KEY + '.' + stationId + '.' + name + ' is ' + JSON.stringify(picked) + ', not a number')
     }
     values[name] = value
   }
