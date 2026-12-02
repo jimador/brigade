@@ -1,7 +1,7 @@
 # Contributing
 
 Brigade is markdown and dependency-free scripts. There is no build system to install and
-no package to publish — but there are a few rules that keep it working.
+no package to publish, but there are a few rules that keep it working.
 
 ## Layout
 
@@ -30,7 +30,7 @@ hooks/              SessionStart state injection, PreToolUse git guard,
                     Brigade's rows in the agent panel
 workflows/src/      hand-edited Workflow script sources
 workflows/config.js policy consts + config merging, spliced into all three scripts
-workflows/*.js      GENERATED — never hand-edit
+workflows/*.js      GENERATED: never hand-edit
 docs/               the documentation set
 test/regression.sh  operational regressions
 test/scripts/       node tests for brigade-pr and its config blocks
@@ -113,13 +113,13 @@ since `node --check` cannot read them.
 
 **Eval tier (opt-in).** `scripts/brigade-eval` runs prompt evals against skill and agent
 surfaces; it needs either `ANTHROPIC_API_KEY` or an authenticated Claude Code CLI (`claude`
-on PATH) and Node 18+. Run `node scripts/brigade-eval` to try it — with neither a key nor
-the CLI available it skips cleanly (exit 0) and prints `brigade-eval: skipped (no
+on PATH) and Node 18+. Run `node scripts/brigade-eval` to try it. With neither a key nor
+the CLI available, it skips cleanly (exit 0) and prints `brigade-eval: skipped (no
 ANTHROPIC_API_KEY and no claude CLI)`. Results land in `.brigade/evals/` and are never
 committed. A full sweep is operator-invoked, not part of the per-commit gate. The
 plugin-level suite is `claude plugin eval . --trust-plugin --scaffold --runs 1
 --allow-tools Write Edit --model sonnet --judge-model haiku --no-publish --max-cost-usd
-25` — it loads the plugin the way a user's session does and reports a with/without delta
+25`. It loads the plugin the way a user's session does and reports a with/without delta
 per case; `--max-cost-usd 0` is a free load check (exit 2 = every case loaded). The
 manifest's `experimental.evals` names the `evals/` folder, so `claude plugin eval .` finds the
 suite with no `--eval-dir`. Agent cases ported from `agents/evals.json` carry an `agent-`
@@ -137,7 +137,7 @@ the runtime does instead.
 
 `claude plugin validate` is the only check that reads the manifests and every skill,
 command, and agent the way the runtime does. It is how a command whose frontmatter fails
-to parse — and therefore loads with its description silently dropped — gets caught. Don't
+to parse, and therefore loads with its description silently dropped, gets caught. Don't
 use `--strict` here: the repo's own `CLAUDE.md` draws an intentional warning (it is
 contributor instructions, not shipped context), and `--strict` turns that into an error.
 
@@ -164,14 +164,14 @@ together.
 
 ## Style
 
-Scripts are dependency-free and BSD/macOS compatible — no `jq` requirement in any code
-path that must work without it, no GNU-only flags. Node scripts use only the standard
+Scripts are dependency-free and BSD/macOS compatible. No code path that must work without
+`jq` requires it, and no script uses GNU-only flags. Node scripts use only the standard
 library.
 
 Docs and prompts are terse and imperative. Say what the thing does and what breaks if you
 get it wrong. No filler, no hedging, no restating the obvious.
 
-Never use "mise" or "mise en place" vocabulary — the `mise` dev-tool manager owns that
+Never use "mise" or "mise en place" vocabulary. The `mise` dev-tool manager owns that
 word, and colliding vocabulary between installed tools confuses sessions.
 
 ## Releasing
@@ -183,12 +183,12 @@ Marketplace installs are **cached copies**. After changing anything the plugin s
    collect under `### Unreleased` between releases, so the bump turns them into one versioned entry.
 3. `claude plugin update brigade@brigade`.
 
-Until you do, sessions keep running the old cached version — which is the single most
-common way a change appears to do nothing.
+Until you do, sessions keep running the old cached version. That is the most common way a
+change appears to do nothing.
 
 ## No real data anywhere
 
-No real names, handles, repos, orgs, emails, paths, or tokens in any file — prompts,
+No real names, handles, repos, orgs, emails, paths, or tokens in any file: prompts,
 docs, examples, or test fixtures. Use neutral placeholders (`alex`, `acme`,
 `/path/to/repo`, `<your-handle>`). Prompts are shipped text; anything in them travels to
 every session in every repo.
