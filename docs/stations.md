@@ -95,6 +95,23 @@ directly.
 - Work still lives in git, and every cook works in its own worktree. The `worktreeRoot`
   setting picks where worktrees go (default `.brigade/worktrees`).
 
+## Extras in Claude Code
+
+Claude Code sessions with Brigade's hooks module get a few extras on top of the scripts. Codex
+and older builds work the same without them.
+
+- **Station guide.** When your repo's station is not `code` and has a `config-<id>.md`, the
+  brigade skill loads with that guidance already appended, so the Planner reads it once.
+- **Inline agents.** A kind can define its agent in the station file with `agentSpec` instead of
+  shipping an agent file; the module registers it when the session starts.
+- **Guards.** Subagents may not force-delete branches, force-remove worktrees or `git clean -fdx`,
+  and a station's `toolGuard` (such as the media station's local-only privacy) is enforced for
+  every subagent.
+- **Jobs.** While a dish is open the status line shows `station: <id>, <n> jobs`, and the session
+  is told once when each long job ends.
+- **Typed tools.** `mcp__brigade__brigade_config`, `mcp__brigade__brigade_station` and
+  `mcp__brigade__busser_dry_run` answer with the same JSON as the scripts, read-only.
+
 ## Onboarding and cleanup
 
 `/brigade:onboard` offers the stations you have and records your pick. In a folder with no git
