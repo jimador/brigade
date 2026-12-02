@@ -282,7 +282,7 @@ const ARGS_RESEARCH = {
 // workflow, so it is listed here to keep that from warning on every run.
 const ARGS_REVIEW = {
   required: { repoRoot: 'string', now: 'string', reviewSlug: 'string', input: 'object' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', mainLine: 'string', boardConfigured: 'boolean', writing: 'any' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', mainLine: 'string', boardConfigured: 'boolean', writing: 'any', dishDir: 'string', storeRoot: 'string' },
 }
 
 const SCHEMA_BRIEF_RETURN = { type: 'object', required: ['answer', 'confidence', 'briefPath'], properties: { answer: { type: 'string' }, confidence: { enum: ['high', 'medium', 'low'] }, briefPath: { type: 'string' }, notVerified: { type: 'string' }, briefDoc: { type: 'string' } } }
@@ -291,7 +291,7 @@ const SCHEMA_COOK_RETURN = { type: 'object', required: ['status', 'attempt', 'br
 
 // Written by scripts/brigade-bundle from scripts/lib/schemas.mjs: edit the module, then re-run the bundler.
 // @schemas:begin verdict-return
-const SCHEMA_VERDICT_RETURN = { type: 'object', required: ['verdict', 'verdictPath', 'trivialOnly', 'findings'], properties: { verdict: { enum: ['PASS', 'FAIL'] }, verdictPath: { type: 'string' }, trivialOnly: { type: 'boolean' }, findings: { type: 'array', items: { type: 'object', required: ['id', 'severity', 'location', 'summary'], properties: { id: { type: 'string' }, severity: { enum: ['blocking', 'high', 'medium', 'low'] }, location: { type: 'string' }, summary: { type: 'string' } } } }, verdictDoc: { type: 'string' } } }
+const SCHEMA_VERDICT_RETURN = { type: 'object', required: ['verdict', 'verdictPath', 'trivialOnly', 'findings'], properties: { verdict: { enum: ['PASS', 'FAIL'] }, verdictPath: { type: 'string' }, trivialOnly: { type: 'boolean' }, findings: { type: 'array', items: { type: 'object', required: ['id', 'severity', 'location', 'summary'], properties: { id: { type: 'string' }, severity: { enum: ['blocking', 'high', 'medium', 'low'] }, location: { type: 'string' }, summary: { type: 'string' } } } }, verdictDoc: { type: 'string' }, comparison: { type: 'object', required: ['a', 'b', 'scores', 'blockers', 'outcome'], properties: { bar: { type: 'string' }, lens: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' }, scores: { type: 'array', items: { type: 'object', required: ['dimension', 'a', 'b'], properties: { dimension: { type: 'string' }, a: { type: 'integer', minimum: 1, maximum: 5 }, b: { type: 'integer', minimum: 1, maximum: 5 } } } }, blockers: { type: 'array', items: { type: 'string' } }, outcome: { enum: ['WIN', 'LOSE', 'TIE'] } } } } }
 // @schemas:end verdict-return
 
 // What the execute workflow's verdict probe returns: whether the inspector's verdict file is
@@ -415,6 +415,29 @@ Body sections, in order: \`## Verdict\` (one line), \`## Findings\` (per finding
 wrong, why it matters, concrete fix direction — ids matching frontmatter), \`## Evidence
 check\` (what was re-run, verbatim result tail). Authority: the actual diff and the
 inspector's own command runs; the cook's report is a claim, not a source.
+Locations may name a media position such as clip.mp4@00:03.2 or frame 48.
+
+Comparative review (the inspector's comparative mode) adds an optional \`comparison\` block. A
+blind judge scores two outputs, shown only as A and B, against the station's quality bar:
+
+\`\`\`
+comparison:
+  bar: ../bar.md              # the quality bar, relative to this file's folder, or absolute
+  lens: motion-feel           # optional: the lens the judge looked through
+  a: packs/q1-A               # the evidence pack shown as A
+  b: packs/q1-B               # the evidence pack shown as B
+  scores:                     # every bar dimension, a whole number from 1 to 5 per side
+    - { dimension: motion, a: 2, b: 4 }
+  blockers: ["A: A visible seam or flash at a cut"]   # each starts with its side; may be empty
+  outcome: LOSE               # WIN|LOSE|TIE, for A against B
+\`\`\`
+
+WIN or TIE carries \`verdict: PASS\`. LOSE carries \`verdict: FAIL\` with one finding per
+dimension A scored lower on. The other keys stay required; \`reran_gate: false\` is normal here,
+with the reason under \`## Evidence check\`. \`brigade-validate\` reads the bar and rejects a
+dimension the bar lacks, a score outside 1 to 5, a blocker with no side, and an outcome the
+verdict contradicts.
+
 Budget: ≤ 150 lines.`,
   // @schemas:end verdict-doc
   review_report: `Producer: review workflow (inspector Mode 3 findings, planner-assembled).
