@@ -22,7 +22,9 @@
       "busser": null,
       "design": null,
       "steward": null,
-      "designer": null
+      "designer": null,
+      "proxy": null,
+      "proxyHeavy": null
     },
     "budgets": {
       "enabled": true,
@@ -257,6 +259,8 @@
     "models.design": "defaults",
     "models.steward": "defaults",
     "models.designer": "defaults",
+    "models.proxy": "defaults",
+    "models.proxyHeavy": "defaults",
     "budgets.enabled": "defaults",
     "budgets.softFraction": "defaults",
     "budgets.finalReserve": "defaults",

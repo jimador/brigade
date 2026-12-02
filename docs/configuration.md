@@ -216,7 +216,9 @@ expensive.
     "design": null,
     "designer": null,
     "steward": null,
-    "busser": null
+    "busser": null,
+    "proxy": null,
+    "proxyHeavy": null
   }
 }
 ```
@@ -239,6 +241,10 @@ The `models.busser` key picks the agent for the cleanup role; `null` keeps `brig
 | Key | Role | Default |
 | --- | --- | --- |
 | `busser` | `models.busser`: cleanup of finished dishes (see [Busser](#busser)) | `brigade:brigade-busser` |
+| `proxy` | `models.proxy`: the proxy rung of a station kind that runs a local job from a recipe | `brigade:brigade-proxy` |
+| `proxyHeavy` | `models.proxyHeavy`: the heavy proxy rung, for recipes that need judgement about which allowed correction to apply | `brigade:brigade-proxy-heavy` |
+
+A kind routes to a proxy when its `agent` is `brigade:brigade-proxy` (or its heavy rung is `brigade:brigade-proxy-heavy`); `models.proxy` and `models.proxyHeavy` then pick the agent that fills each rung. A proxy only measures against its recipe's thresholds, so it may run on haiku; it never fills a reviewer role.
 
 Point `cookRetry` at a stronger agent to make the retry rung a real escalation instead of a
 second roll of the same dice. The three-star ladder is heavy attempts only and ignores `cook`

@@ -24,7 +24,9 @@
     "analyst": null,
     "busser": null,
     "design": null,
-    "steward": null
+    "steward": null,
+    "proxy": null,
+    "proxyHeavy": null
   },
 
   "busser": {

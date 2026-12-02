@@ -58,6 +58,7 @@ review, `/brigade:roadmap` for planning an initiative across many tickets, and
 | Designer | `brigade-designer` | the live UI design loop behind `/brigade:ui`; never edits product code on the ticket's branch |
 | Steward | a general-purpose agent pinned to `sonnet` | worktree creation, rebase, landing, cleanup |
 | Busser | `brigade-busser` | sweeps a finished dish's leftovers (merged worktrees and branches, scratch folders, a stale lease); dry run first, never decides what counts as accepted. In no tier ladder |
+| Proxy | `brigade-proxy` (haiku), `brigade-proxy-heavy` (sonnet) | runs one local job (a render, a model run) from a locked run recipe for a station kind: launches it detached, then on resume measures it against the recipe's thresholds and writes a typed report. Never judges quality |
 
 The Planner also keeps a ledger of its own at `state/planner.md`, which `brigade-status`
 prints. Every subagent role is swappable: see [Configuration](configuration.md).
@@ -206,6 +207,36 @@ The busser is the cleanup role, named after the restaurant busser who clears tab
 **It never forces.** Worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
 
 **Disk budget.** `extra.budget_used_pct` is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses, or the share of the disk in use from `df -k` when no budget is set. `budget_warning` turns true at 90% or more. `brigade-status` hints at `/brigade:busser` when finished dishes hold more scratch than `busser.warnScratchMb`. See [Scripts](scripts.md#brigade-busser) and [Configuration](configuration.md#busser).
+
+## The proxy
+
+Some work is a long local job rather than code: a render, a transcription, a model run. A
+station kind can name the proxy as its agent (`brigade:brigade-proxy`, with
+`brigade:brigade-proxy-heavy` as its heavy rung), and execute then runs the item as a job.
+
+**Launch and return.** The proxy checks the run recipe against the hash locked with the plan,
+checks the inputs and the tool, takes the item's resource leases, and starts the job with
+`scripts/brigade-job launch`, which detaches it into its own process group and tracks it
+through plain files in `.brigade/dishes/<slug>/runs/<id>/`. Execute returns with the item
+`running`. No agent waits on the job and nothing runs as a daemon; the wrapper that writes the
+heartbeat and the exit code is a small process that lives exactly as long as its job.
+
+**Resume.** The `job-watch` monitor (`brigade-job watch --all`) prints a line when a job
+changes state. The session then calls execute again with the run folder in `resume`. The
+proxy reads the job's state, runs the recipe's metric commands, applies only the corrections
+the recipe allows, records the run in the recipe ledger, stores the outputs, writes
+`reports/<item>-proxy.md`, and releases the leases. The inspector then reviews that report.
+
+**Measurements, not judgements.** A proxy reports each metric with its threshold and pass or
+fail, and nothing else. `brigade-validate` rejects a proxy report that carries a verdict, a
+quality call, a score, a winner or an approval. Whether the work is good stays with the
+inspector and the reviewers, who run on sonnet or stronger.
+
+**Failure is visible.** A job that dies, stalls or runs past its wall clock fails its item with
+that state, and the item's ladder decides whether a fresh run follows. After the dish, the
+busser stops any job process the dish recorded that outlived its run and frees leases whose
+holder run is proven dead. See [Scripts](scripts.md#brigade-job) and
+[Configuration](configuration.md#agents-per-role).
 
 ## The build step
 
