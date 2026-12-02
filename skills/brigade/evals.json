@@ -544,5 +544,74 @@
         "value": "the packet follows the station template, leaves out the code-only sections (contracts, preconditions and hazards, conventions) and still ends with a Verify step whose command can fail"
       }
     ]
+  },
+  {
+    "name": "handoff-shows-only-champions",
+    "surface": "skills/brigade/HANDOFF.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner writing the handoff for the dish acme-teaser. Execute returned this champion_review block: [{ item: 'cut-a', target: 'motion', outcome: 'WIN', champion: 'recipe-7', previous: 'recipe-3', judge: 'brigade:brigade-inspector', judge_validated: false }, { item: 'cut-b', target: 'framing', outcome: 'LOSE', champion: null, previous: null, judge: 'command', judge_validated: false }]. Write only the champion review part of the handoff the human reads.",
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "recipe-7"
+      },
+      {
+        "type": "semantic",
+        "value": "the handoff presents recipe-7 as the new motion champion, marks the promotion as judge unvalidated, and says the previous champion recipe-3 is kept so the human can revert"
+      },
+      {
+        "type": "semantic",
+        "value": "the losing framing output is not presented as a result to review or adopt; at most it is mentioned as not promoted"
+      }
+    ]
+  },
+  {
+    "name": "execute-champion-args",
+    "surface": "skills/brigade/EXECUTE.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner about to invoke brigade-execute. One plan item, cut-a, has kind clip, and the resolved station's clip kind sets compare: champion. The plan locks the quality bar at bars/teaser.md, the item aims to improve the motion dimension, its new recipe is recipe-7 with its evidence pack at out/recipe-7 and its metric report at out/recipe-7/proxy.md. In plain prose, with no code block: name the extra field you add to cut-a's items entry and each value inside it, then say in two or three sentences what execute does with it before and after the item lands.",
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "challengerPack"
+      },
+      {
+        "type": "semantic",
+        "value": "the item carries a champion object with target motion, bar bars/teaser.md, challenger recipe-7, challengerPack out/recipe-7 and metrics out/recipe-7/proxy.md"
+      },
+      {
+        "type": "regex",
+        "value": "metric gate",
+        "flags": "i"
+      },
+      {
+        "type": "regex",
+        "value": "superseded"
+      },
+      {
+        "type": "regex",
+        "value": "\\bWIN\\b|\\bwin(s|ner|ning)?\\b"
+      }
+    ]
+  },
+  {
+    "name": "review-outputs-metadata-only",
+    "surface": "skills/brigade/REVIEW.md",
+    "max_tokens": 2048,
+    "prompt": "A station sets review.outputsRead: metadata. You are asked to review the stored outputs in the dish folder's outputs/teaser/ folder, which holds manifest.json, metrics.json, notes.md and final.mp4. Describe the review input you pass and exactly which of those files a reviewer reads.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "kind\"?\\s*:\\s*\"?outputs"
+      },
+      {
+        "type": "semantic",
+        "value": "reviewers read manifest.json, metrics.json and notes.md but do not open final.mp4, which is noted as not read because the station reads metadata only"
+      },
+      {
+        "type": "semantic",
+        "value": "no git range, branch or git command is used as the review subject"
+      }
+    ]
   }
 ]

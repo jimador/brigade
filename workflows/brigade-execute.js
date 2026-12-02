@@ -288,7 +288,7 @@ const ARGS_RESEARCH = {
 // workflow, so it is listed here to keep that from warning on every run.
 const ARGS_REVIEW = {
   required: { repoRoot: 'string', now: 'string', reviewSlug: 'string', input: 'object' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', mainLine: 'string', boardConfigured: 'boolean', writing: 'any' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', mainLine: 'string', boardConfigured: 'boolean', writing: 'any', dishDir: 'string', storeRoot: 'string' },
 }
 
 const SCHEMA_BRIEF_RETURN = { type: 'object', required: ['answer', 'confidence', 'briefPath'], properties: { answer: { type: 'string' }, confidence: { enum: ['high', 'medium', 'low'] }, briefPath: { type: 'string' }, notVerified: { type: 'string' }, briefDoc: { type: 'string' } } }
@@ -297,7 +297,7 @@ const SCHEMA_COOK_RETURN = { type: 'object', required: ['status', 'attempt', 'br
 
 // Written by scripts/brigade-bundle from scripts/lib/schemas.mjs: edit the module, then re-run the bundler.
 // @schemas:begin verdict-return
-const SCHEMA_VERDICT_RETURN = { type: 'object', required: ['verdict', 'verdictPath', 'trivialOnly', 'findings'], properties: { verdict: { enum: ['PASS', 'FAIL'] }, verdictPath: { type: 'string' }, trivialOnly: { type: 'boolean' }, findings: { type: 'array', items: { type: 'object', required: ['id', 'severity', 'location', 'summary'], properties: { id: { type: 'string' }, severity: { enum: ['blocking', 'high', 'medium', 'low'] }, location: { type: 'string' }, summary: { type: 'string' } } } }, verdictDoc: { type: 'string' } } }
+const SCHEMA_VERDICT_RETURN = { type: 'object', required: ['verdict', 'verdictPath', 'trivialOnly', 'findings'], properties: { verdict: { enum: ['PASS', 'FAIL'] }, verdictPath: { type: 'string' }, trivialOnly: { type: 'boolean' }, findings: { type: 'array', items: { type: 'object', required: ['id', 'severity', 'location', 'summary'], properties: { id: { type: 'string' }, severity: { enum: ['blocking', 'high', 'medium', 'low'] }, location: { type: 'string' }, summary: { type: 'string' } } } }, verdictDoc: { type: 'string' }, comparison: { type: 'object', required: ['a', 'b', 'scores', 'blockers', 'outcome'], properties: { bar: { type: 'string' }, lens: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' }, scores: { type: 'array', items: { type: 'object', required: ['dimension', 'a', 'b'], properties: { dimension: { type: 'string' }, a: { type: 'integer', minimum: 1, maximum: 5 }, b: { type: 'integer', minimum: 1, maximum: 5 } } } }, blockers: { type: 'array', items: { type: 'string' } }, outcome: { enum: ['WIN', 'LOSE', 'TIE'] } } } } }
 // @schemas:end verdict-return
 
 // What the execute workflow's verdict probe returns: whether the inspector's verdict file is
@@ -421,6 +421,29 @@ Body sections, in order: \`## Verdict\` (one line), \`## Findings\` (per finding
 wrong, why it matters, concrete fix direction — ids matching frontmatter), \`## Evidence
 check\` (what was re-run, verbatim result tail). Authority: the actual diff and the
 inspector's own command runs; the cook's report is a claim, not a source.
+Locations may name a media position such as clip.mp4@00:03.2 or frame 48.
+
+Comparative review (the inspector's comparative mode) adds an optional \`comparison\` block. A
+blind judge scores two outputs, shown only as A and B, against the station's quality bar:
+
+\`\`\`
+comparison:
+  bar: ../bar.md              # the quality bar, relative to this file's folder, or absolute
+  lens: motion-feel           # optional: the lens the judge looked through
+  a: packs/q1-A               # the evidence pack shown as A
+  b: packs/q1-B               # the evidence pack shown as B
+  scores:                     # every bar dimension, a whole number from 1 to 5 per side
+    - { dimension: motion, a: 2, b: 4 }
+  blockers: ["A: A visible seam or flash at a cut"]   # each starts with its side; may be empty
+  outcome: LOSE               # WIN|LOSE|TIE, for A against B
+\`\`\`
+
+WIN or TIE carries \`verdict: PASS\`. LOSE carries \`verdict: FAIL\` with one finding per
+dimension A scored lower on. The other keys stay required; \`reran_gate: false\` is normal here,
+with the reason under \`## Evidence check\`. \`brigade-validate\` reads the bar and rejects a
+dimension the bar lacks, a score outside 1 to 5, a blocker with no side, and an outcome the
+verdict contradicts.
+
 Budget: ≤ 150 lines.`,
   // @schemas:end verdict-doc
   review_report: `Producer: review workflow (inspector Mode 3 findings, planner-assembled).
@@ -1153,13 +1176,18 @@ const redoInspectorSentence = (verdictPath) => `A previous inspector returned a 
 // landing, the verdict probe and the transcriber. The busser at handoff goes through it too,
 // with its own agent type: it is the same kind of mechanical shell work. Only the steward
 // gets the pinned model; the busser's model is set in its own agent file.
-const stewardAgent = (label, phase, prompt, schema, agentType = POLICY.agents.steward) => guarded(label, () => structuredAgent(prompt, {
+const stewardAgent = (label, phase, prompt, schema, agentType = POLICY.agents.steward) => guardedAgent(label, phase, prompt, schema, agentType, {
+  effort: STEWARD.effort,
+  model: agentType === POLICY.agents.steward ? POLICY.stewardModel : undefined,
+})
+// The one guarded dispatch the steward and the champion review's blind judges share. A judge
+// passes no effort or model, so its own agent file decides them.
+const guardedAgent = (label, phase, prompt, schema, agentType, extra = {}) => guarded(label, () => structuredAgent(prompt, {
   label,
   phase,
   schema,
   agentType,
-  effort: STEWARD.effort,
-  model: agentType === POLICY.agents.steward ? POLICY.stewardModel : undefined,
+  ...extra,
 }))
 
 // Cook attempts share a semaphore sized to the tier's parallelism budget.
@@ -1274,6 +1302,273 @@ const emptyLedgerEntry = (slug, status, blockedReason) => ({
   blockedReason: blockedReason || null,
   reconstructed: [],
 })
+
+// ---- Champion review ----
+//
+// An item whose kind sets compare: champion is judged against the current best before its
+// output can be promoted. Once the item passes its inspector, a steward runs
+// brigade-champion prepare, which checks the bar's metric gates and seals a random pairing
+// of the new output and the current champion, labelled only A and B. Blind judges then score
+// both sides, one per station review lens: a comparative inspector agent, or a local command
+// when the kind names one. After the item lands, still inside the land lock, a steward takes
+// the champion:<target> lease, decides with brigade-champion decide and records the result,
+// which promotes only a winner and keeps the previous champion as superseded so the human
+// can revert at handoff. The Planner passes item.champion = { target, bar, challenger,
+// challengerPack, metrics, seed? }. Items of any other kind never reach any of this.
+
+const CHAMPION_REVIEW = []
+const SCRIPT_DIR = A.validator ? String(A.validator).replace(/\/[^/]*$/, '') : null
+// Its own quoting helper, because this block runs before the shared one further down is defined.
+const championQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
+const CHAMPION_BIN = SCRIPT_DIR ? championQuote(SCRIPT_DIR + '/brigade-champion') : '${CLAUDE_PLUGIN_ROOT}/scripts/brigade-champion'
+const COORD_BIN = SCRIPT_DIR ? championQuote(SCRIPT_DIR + '/brigade-coord') : '${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord'
+
+const SCHEMA_CHAMPION_PREPARE = { type: 'object', required: ['ok', 'gates', 'pairs', 'detail'], properties: { ok: { type: 'boolean' }, gates: { enum: ['pass', 'fail'] }, gateDetail: { type: 'string' }, champion: { type: ['string', 'null'] }, pairing: { type: ['string', 'null'] }, pairs: { type: 'array', items: { type: 'object', required: ['pair_id', 'a_pack', 'b_pack'], properties: { pair_id: { type: 'string' }, a_pack: { type: 'string' }, b_pack: { type: 'string' } } } }, missingLabel: { type: ['string', 'null'] }, detail: { type: 'string' } } }
+const SCHEMA_JUDGE_COMMAND = { type: 'object', required: ['exitCode', 'valid', 'detail'], properties: { exitCode: { type: 'integer' }, valid: { type: 'boolean' }, outcome: { type: 'string' }, detail: { type: 'string' } } }
+const SCHEMA_CHAMPION_PROMOTE = { type: 'object', required: ['ok', 'outcome', 'detail'], properties: { ok: { type: 'boolean' }, outcome: { enum: ['WIN', 'LOSE', 'TIE', 'none'] }, champion: { type: ['string', 'null'] }, previous: { type: ['string', 'null'] }, detail: { type: 'string' } } }
+
+// The station config an item runs under, as brigade-config resolved it.
+const rawStationConfig = (item) => {
+  const stationId = stationOf(item)
+  if (!stationId || stationId === DISH_STATION) return (A.overrides && (A.overrides.config || A.overrides)) || {}
+  return stationConfig(stationId)
+}
+
+// The item's compare setting as one shape, or null when its kind does not compare.
+const compareSpecFor = (item) => {
+  if (item.kind == null) return null
+  const station = rawStationConfig(item)
+  const kinds = Array.isArray(station.kinds) ? station.kinds : []
+  const kind = kinds.find((k) => k && k.id === item.kind)
+  const compare = kind ? kind.compare : null
+  if (compare === 'champion') return { agent: null, command: null, requireLabels: [], fallback: null }
+  if (!compare || typeof compare !== 'object' || compare.mode !== 'champion') return null
+  const named = (v) => (typeof v === 'string' && v ? v : null)
+  const fallback = compare.fallback && typeof compare.fallback === 'object' && (named(compare.fallback.agent) || named(compare.fallback.command))
+    ? { agent: named(compare.fallback.agent), command: named(compare.fallback.command) }
+    : null
+  return {
+    agent: named(compare.agent),
+    command: named(compare.command),
+    requireLabels: Array.isArray(compare.requireLabels) ? compare.requireLabels.filter(named) : [],
+    fallback,
+  }
+}
+
+// One critic per station review lens unless review.compare.critics says how many; with no
+// station lenses, one critic looks at the whole bar.
+const championCritics = (item) => {
+  const review = rawStationConfig(item).review || {}
+  const lenses = Array.isArray(review.lenses) && review.lenses.some((l) => l && typeof l.id === 'string')
+    ? review.lenses.filter((l) => l && typeof l.id === 'string')
+    : [{ id: 'overall', title: 'Overall', lens: 'Score every dimension of the bar as a whole.' }]
+  const settings = review.compare || {}
+  const count = Number.isInteger(settings.critics) && settings.critics > 0 ? settings.critics : lenses.length
+  const seen = {}
+  return Array.from({ length: count }, (_, i) => {
+    const lens = lenses[i % lenses.length]
+    seen[lens.id] = (seen[lens.id] || 0) + 1
+    return { ...lens, file: seen[lens.id] > 1 ? lens.id + '-' + seen[lens.id] : lens.id }
+  })
+}
+
+// Whether the operator has turned gating on, and whether reviewers may read media bytes.
+const championSettings = (item) => {
+  const review = rawStationConfig(item).review || {}
+  return { gating: !!(review.compare && review.compare.gating === true), metadataOnly: review.outputsRead === 'metadata' }
+}
+
+// A seed from the run stamp and the item, so a run that names none still gets its own pairing.
+const championSeed = (item) => {
+  if (item.champion && Number.isInteger(item.champion.seed)) return item.champion.seed
+  let h = 2166136261
+  for (const ch of String(A.now) + '|' + item.slug) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0
+  return h
+}
+
+const championDir = (item) => A.dishDir + '/compare/' + item.slug
+
+const championPreparePrompt = (item, spec) => {
+  const c = item.champion
+  const labels = spec.requireLabels.length ? ' --require-labels ' + championQuote(spec.requireLabels.join(',')) : ''
+  return `
+You are the Steward sealing the pairing for a blind champion review. Run exactly this command,
+once, and change nothing else:
+
+  ${CHAMPION_BIN} prepare --dish-dir ${championQuote(A.dishDir)} --item ${championQuote(item.slug)} --target ${championQuote(c.target)} --challenger ${championQuote(c.challenger)} --challenger-pack ${championQuote(c.challengerPack)} --bar ${championQuote(c.bar)} --metrics ${championQuote(c.metrics)} --seed ${championSeed(item)} --out ${championQuote(championDir(item) + '/pairing.json')}${labels} --json
+
+If CLAUDE_PLUGIN_ROOT is empty in your shell, use ${A.repoRoot}/scripts/brigade-champion when that exists.
+It prints one JSON object. Copy its gates, gateDetail, champion, pairing, pairs and missingLabel
+into your return as they are, with ok: true. Never open the pairing file and never say which
+side is which. If the command is missing or fails, return ok: false, gates "fail", pairs [] and
+its error in detail.
+`
+}
+
+const comparativePrompt = (item, pair, critic, verdictPath, metadataOnly) => `
+You are the Inspector in Mode 5, Comparative. Judge two outputs, labelled only A and B, against
+the quality bar, through one lens. Never ask for, look for or guess which side is the current
+champion, which is new, or what changed: you are given nothing that says so, on purpose.
+
+Quality bar: ${item.champion.bar}
+Pack A: ${pair.a_pack}
+Pack B: ${pair.b_pack}
+Lens: ${critic.id}: ${critic.lens || critic.title || ''}
+${metadataOnly ? 'This station reads outputs as metadata only: read manifest metadata, text and metric files, and never open image, audio or video files.\n' : ''}Stamp for verdict frontmatter (created:): ${A.now}
+Write your verdict to: ${verdictPath}
+
+Score every dimension of the bar from 1 to 5 for A and for B, using its anchors. List the bar's
+blockers you see, each starting "A: " or "B: ". Rule WIN, LOSE or TIE for A against B: PASS for
+WIN or TIE, FAIL with one finding per dimension A scored lower on for LOSE. Locations may name a
+media position such as clip.mp4@00:03.2 or frame 48. Put the comparison block in the verdict
+frontmatter and the full verdict text in verdictDoc when you return.
+
+Verdict schema, follow this shape exactly:
+${MD_SCHEMA_BLOCKS.verdict}
+`
+
+const judgeCommandPrompt = (item, pair, critic, command, verdictPath) => `
+You are the Steward running a local comparison judge. Run exactly this command, once, and change
+nothing else:
+
+  ${command} --bar ${championQuote(item.champion.bar)} --a ${championQuote(pair.a_pack)} --b ${championQuote(pair.b_pack)} --lens ${championQuote(critic.id)} --out ${championQuote(verdictPath)}
+
+Put its exit status in exitCode. Only when it exited 0, validate what it wrote:
+  ${VALIDATOR} ${championQuote(verdictPath)} --json
+and set valid: true only when that output has an ok line naming the file and no FAIL line; copy
+comparison.outcome from the file's frontmatter into outcome. Otherwise valid: false. Put the
+last lines of the judge's output in detail.
+`
+
+const championPromotePrompt = (item, review) => {
+  const c = item.champion
+  const lease = championQuote('champion:' + c.target)
+  const decision = championQuote(A.dishDir + '/champions/' + c.target + '-decision.json')
+  return `
+You are the Steward recording a champion review. The land lock is already held for you. Run these
+steps in order and change nothing else:
+
+1. Take the lease on the target:
+     ${COORD_BIN} res-acquire ${lease} ${championQuote(dishSlug())} --kind mutex --amount 1 --limit 1 --run-dir ${championQuote(championDir(item))}
+   If it is refused, stop: return ok: false, outcome "none", detail "lease busy" and its output.
+2. Decide:
+     ${CHAMPION_BIN} decide --pairing ${championQuote(review.pairing || championDir(item) + '/pairing.json')} --verdicts ${championQuote(championDir(item) + '/verdicts')} --bar ${championQuote(c.bar)} --metrics ${championQuote(c.metrics)} --target ${championQuote(c.target)} --json > ${decision}
+3. Record (it promotes only a WIN and keeps the previous champion as superseded):
+     ${CHAMPION_BIN} record --dish-dir ${championQuote(A.dishDir)} --decision ${decision} --judge ${championQuote(review.judge)} --judge-validated ${review.judgeValidated ? 'true' : 'false'}
+4. Always release the lease, even when step 2 or 3 failed:
+     ${COORD_BIN} res-release ${lease} ${championQuote(dishSlug())}
+
+If CLAUDE_PLUGIN_ROOT is empty in your shell, use the same scripts under ${A.repoRoot}/scripts.
+Return ok: true when decide and record ran, outcome from the decision file, champion (the recipe
+id the target's champion record names now, or null), previous (the record's previous, or null)
+and a one-line detail. Any failure: ok: false with the error in detail.
+`
+}
+
+// Runs the judges for one item before it lands. Returns null for items that do not compare or
+// whose comparison was skipped, { failed, reason } when the item must stop, or the review to
+// finish after landing.
+async function prepareChampionReview(item) {
+  const spec = compareSpecFor(item)
+  if (!spec) return null
+  const c = item.champion || {}
+  const settings = championSettings(item)
+  const entry = (outcome, judge, note) => {
+    CHAMPION_REVIEW.push({ item: item.slug, target: c.target || null, outcome, champion: null, previous: null, judge, judge_validated: settings.gating, note })
+    blog('inspector', 'champion review for ' + item.slug + ': ' + note)
+  }
+  const missing = ['target', 'bar', 'challenger', 'challengerPack', 'metrics'].filter((k) => typeof c[k] !== 'string' || !c[k])
+  if (missing.length) {
+    entry('skipped', null, 'comparison skipped: item.champion is missing ' + missing.join(', '))
+    return null
+  }
+  const prepared = await stewardAgent('champion-prepare:' + item.slug, 'Inspect', championPreparePrompt(item, spec), SCHEMA_CHAMPION_PREPARE)
+  if (!prepared || !prepared.ok) {
+    entry('failed', null, 'comparison failed: judge error')
+    return { failed: true, reason: 'comparison failed: judge error (prepare: ' + (prepared ? prepared.detail : 'no result') + ')' }
+  }
+  if (prepared.gates !== 'pass') {
+    entry('LOSE', null, 'no comparison: metric gate failed' + (prepared.gateDetail ? ' (' + prepared.gateDetail + ')' : ''))
+    return null
+  }
+  const first = spec.agent || spec.command ? { agent: spec.agent, command: spec.command } : { agent: routeFor(item).inspector, command: null }
+  let judges = spec.fallback ? [first, spec.fallback] : [first]
+  if (prepared.missingLabel) {
+    if (!spec.fallback) {
+      entry('skipped', null, 'comparison skipped: missing label ' + prepared.missingLabel)
+      return null
+    }
+    blog('inspector', 'champion review for ' + item.slug + ': missing label ' + prepared.missingLabel + ', using the fallback judge')
+    judges = [spec.fallback]
+  }
+  const critics = championCritics(item)
+  for (let j = 0; j < judges.length; j += 1) {
+    const judge = judges[j]
+    const judgeName = judge.command ? 'command' : judge.agent
+    const outcome = await runChampionJudges(item, prepared.pairs || [], critics, judge, settings)
+    if (outcome === 'ok') return { pairing: prepared.pairing, judge: judgeName, judgeValidated: settings.gating }
+    if (outcome === 'unavailable' && j + 1 < judges.length) {
+      blog('inspector', 'champion judge unavailable for ' + item.slug + '; trying the fallback')
+      continue
+    }
+    if (outcome === 'unavailable') {
+      entry('skipped', judgeName, 'comparison skipped: judge unavailable')
+      return null
+    }
+    entry('failed', judgeName, 'comparison failed: judge error')
+    return { failed: true, reason: 'comparison failed: judge error' }
+  }
+  return null
+}
+
+// One judge per pair and critic. 'ok', 'unavailable' (a command exited 3) or 'error'.
+async function runChampionJudges(item, pairs, critics, judge, settings) {
+  const runs = []
+  for (const pair of pairs) {
+    for (const critic of critics) {
+      const verdictPath = championDir(item) + '/verdicts/' + pair.pair_id + '--' + critic.file + '.md'
+      const label = item.slug + ':' + pair.pair_id + ':' + critic.file
+      if (judge.command) {
+        runs.push(stewardAgent('judge-command:' + label, 'Inspect', judgeCommandPrompt(item, pair, critic, judge.command, verdictPath), SCHEMA_JUDGE_COMMAND)
+          .then((r) => (!r ? 'error' : r.exitCode === 3 ? 'unavailable' : r.exitCode === 0 && r.valid ? 'ok' : 'error')))
+      } else {
+        runs.push(guardedAgent('compare:' + label, 'Inspect', comparativePrompt(item, pair, critic, verdictPath, settings.metadataOnly), SCHEMA_VERDICT_RETURN, judge.agent).then((r) => (r && r.comparison && ['WIN', 'LOSE', 'TIE'].includes(r.comparison.outcome) ? 'ok' : 'error')))
+      }
+    }
+  }
+  const results = await Promise.all(runs)
+  if (results.includes('error')) return 'error'
+  if (results.includes('unavailable')) return 'unavailable'
+  return 'ok'
+}
+
+// Runs inside the land lock once the item has landed: decide and record under the target lease.
+async function promoteChampion(item, review) {
+  const out = await stewardAgent('champion-promote:' + item.slug, 'Land', championPromotePrompt(item, review), SCHEMA_CHAMPION_PROMOTE)
+  const row = {
+    item: item.slug,
+    target: item.champion.target,
+    outcome: out && out.ok ? out.outcome : 'failed',
+    champion: out && out.ok ? out.champion || null : null,
+    previous: out && out.ok ? out.previous || null : null,
+    judge: review.judge,
+    judge_validated: review.judgeValidated,
+    note: out ? out.detail : 'no result',
+  }
+  CHAMPION_REVIEW.push(row)
+  blog('landed', 'champion review for ' + item.slug + ': ' + row.outcome + (row.outcome === 'WIN' && !row.judge_validated ? ' (judge unvalidated)' : ''))
+  return row
+}
+
+// Lands the item, then finishes its champion review in the same turn of the land lock.
+const landThenPromote = async (land, item, review) => {
+  const landed = await land()
+  if (landed && landed.ok && review && !review.failed) await promoteChampion(item, review)
+  return landed
+}
+
+// The block execute returns; absent when no item compared, so every other run reads as before.
+const championReviewSummary = () => (CHAMPION_REVIEW.length ? { champion_review: CHAMPION_REVIEW.slice() } : {})
 
 async function runItem(item, promises) {
   // Yield one turn so every item's promise is registered in `promises` before any
@@ -1514,18 +1809,27 @@ async function runItem(item, promises) {
     findingsHistory.push({ agentType, attempt: i, findings: verdictResult.findings || [] })
     blog('inspector', `verdict PASS for ${item.slug} attempt ${i + 1}${verdictResult.trivialOnly ? ' (trivial findings only)' : ''}; landing`)
 
+    // Champion review: only for items whose kind compares; null for every other item.
+    const champion = await prepareChampionReview(item)
+    if (champion && champion.failed) {
+      status = 'blocked'
+      blockedReason = champion.reason
+      blog('blocked', `blocked ${item.slug}: ${blockedReason}`)
+      break
+    }
+
     // Both structured returns this dish's retro found going missing on disk are
     // already sitting right here — cookResult from the cook call above, verdictResult
     // from the inspector call just above — so build the self-heal text for each now,
     // before the steward is even dispatched, and hand both through.
     const reportReconstruction = reportReconstructionBlock(item, branch, cookResult)
     const verdictReconstruction = verdictReconstructionBlock(item, i + 1, verdictResult)
-    const landResult = await withLandLock(() => stewardAgent(
+    const landResult = await withLandLock(() => landThenPromote(() => stewardAgent(
       `steward-land:${item.slug}`,
       'Land',
       stewardLandPrompt(worktreePath, branch, reportPath, verdictPath, reportReconstruction, verdictReconstruction),
       SCHEMA_STEWARD_RETURN,
-    ))
+    ), item, champion))
 
     if (!landResult || !landResult.ok) {
       status = 'rework-needed'
@@ -1671,6 +1975,7 @@ async function runAll(items) {
     items: results,
     stoppedEarly: breakerTripped,
     reason: breakerTripped ? breakerReason : null,
+    ...championReviewSummary(),
   }
 }
 
