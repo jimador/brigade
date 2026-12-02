@@ -3,14 +3,14 @@
 
 f20_setup() {
   # $1: a name for this case; $2: the kb block for the global config. Leaves HOME and the
-  # project folder in F20_HOME and F20_REPO, with a personal lights station and a tagged show
+  # project folder in F20_HOME and F20_REPO, with a personal tinsel station and a tagged show
   # station beside the global config.
   F20_HOME="$TMP_ROOT/f20/$1/home"
   F20_REPO="$TMP_ROOT/f20/$1/repo"
   mkdir -p "$F20_HOME/.brigade" "$F20_REPO/.brigade"
   git -C "$F20_REPO" init -q 2>/dev/null || true
   printf '{ "kb": %s }\n' "$2" >"$F20_HOME/.brigade/config.json"
-  printf '{ "maxParallel": 2 }\n' >"$F20_HOME/.brigade/config-lights.json"
+  printf '{ "maxParallel": 2 }\n' >"$F20_HOME/.brigade/config-tinsel.json"
   printf '{ "knowledge": { "tag": "show-lessons" } }\n' >"$F20_HOME/.brigade/config-show.json"
 }
 
@@ -27,9 +27,9 @@ F20_PLAIN='{ "enabled": false, "cli": "kb", "search_args": ["search", "--tags", 
 
 test_f20_separate_argument_expands_to_station_id() {
   f20_setup separate "$F20_SEPARATE"
-  out="$(f20_resolve lights)"
-  [ "$(printf '%s\n' "$out" | sed -n 1p)" = 'search|--tags|brigade,heuristic,active,station-lights' ] || fail "separate argument did not expand: $out"
-  [ "$(printf '%s\n' "$out" | sed -n 2p)" = true ] || fail "lights resolve was not valid: $out"
+  out="$(f20_resolve tinsel)"
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = 'search|--tags|brigade,heuristic,active,station-tinsel' ] || fail "separate argument did not expand: $out"
+  [ "$(printf '%s\n' "$out" | sed -n 2p)" = true ] || fail "tinsel resolve was not valid: $out"
 }
 
 test_f20_joined_form_uses_knowledge_tag() {
@@ -56,7 +56,7 @@ test_f20_unknown_station_is_an_error() {
 
 test_f20_args_without_placeholder_are_unchanged() {
   f20_setup plain "$F20_PLAIN"
-  out="$(f20_resolve lights)"
+  out="$(f20_resolve tinsel)"
   [ "$(printf '%s\n' "$out" | sed -n 1p)" = 'search|--tags|brigade,heuristic,active' ] || fail "plain args changed: $out"
 }
 
