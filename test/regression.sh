@@ -407,7 +407,7 @@ EOF"
 config_run() { # brigade-config against a fixture repo and a fake home
   fixture="$1"
   shift
-  CLAUDE_PROJECT_DIR="$fixture" BRIGADE_HOME="$fixture/home" BRIGADE_STATION="${CONFIG_STATION:-}" \
+  CLAUDE_PROJECT_DIR="$fixture" BRIGADE_HOME="$fixture/home" BRIGADE_STATION="${CONFIG_STATION:-}" BRIGADE_USER_STATION="${CONFIG_USER_STATION:-}" \
     "$ROOT/scripts/brigade-config" "$@"
 }
 
@@ -642,7 +642,7 @@ PY
   station_check "$(config_run "$fixture" resolve --json --station nope)" "S13 S14 unknown station resolves"
   # H2: the id must match the file name exactly, even where the disk ignores case.
   station_check "$(config_run "$fixture" resolve --json --station Studio)" "H2 Studio is not studio"
-  station_check "$(BRIGADE_USER_STATION=other config_run "$fixture" resolve --json)" "S3 team beats userConfig"
+  station_check "$(CONFIG_USER_STATION=other config_run "$fixture" resolve --json)" "S3 team beats userConfig"
 
   # S4: at one location the station file wins over the base file; a later location wins over both.
   echo '{ "maxParallel": 8 }' >"$fixture/.brigade/config.local.json"
@@ -652,7 +652,7 @@ PY
 
   # S2: a config.md bullet picks the station when no JSON layer does; a placeholder picks nothing.
   mv "$fixture/brigade.config.json" "$fixture/brigade.config.json.off"
-  station_check "$(BRIGADE_USER_STATION=other config_run "$fixture" resolve --json)" "S3 userConfig picks other"
+  station_check "$(CONFIG_USER_STATION=other config_run "$fixture" resolve --json)" "S3 userConfig picks other"
   printf '# Brigade config\n\n## Repo\n\n- station: "studio"   # kind of work\n' >"$fixture/.brigade/config.md"
   station_check "$(config_run "$fixture" resolve --json)" "S2 S3 config.md picks studio"
   printf '# Brigade config\n\n## Repo\n\n- station: <your station>\n' >"$fixture/.brigade/config.md"

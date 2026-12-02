@@ -200,6 +200,8 @@ function localBranches(root) {
   return new Set(out ? out.split('\n') : [])
 }
 
+// Lists the repo's linked worktrees with the branch each has checked out. It is the one place
+// the busser asks git for worktrees, so a version-control hook can take its place later.
 function worktrees(root) {
   const out = git(root, ['worktree', 'list', '--porcelain'])
   const list = []
@@ -213,6 +215,12 @@ function worktrees(root) {
     }
   }
   return list
+}
+
+// Removes one worktree, never with --force, so git itself refuses one that holds changes. It is
+// the one place the busser removes a worktree, so a version-control hook can take its place later.
+function releaseWorktree(root, wtPath) {
+  git(root, ['worktree', 'remove', wtPath])
 }
 
 function defaultBranch(root, main) {
@@ -885,7 +893,7 @@ function surveyManifest(ctx, entries, report) {
 
 function act(ctx, slug, row, state) {
   if (row.kind === 'worktree') {
-    git(ctx.root, ['worktree', 'remove', row.path])
+    releaseWorktree(ctx.root, row.path)
   } else if (row.kind === 'branch') {
     git(ctx.root, ['branch', '-d', row.branch])
   } else if (row.kind === 'scratch') {

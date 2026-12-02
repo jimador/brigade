@@ -26,5 +26,7 @@ test('with no station picked in /config, only the manifest default can be set', 
   await start($)
   // Before the manifest declares userConfig.station there is no option at all; once it does,
   // an unset option falls back to its default, `code`.
+  // The station features also say the module watches jobs; that variable is not a station.
+  delete seen.BRIGADE_JOB_WATCHER
   expect(Object.keys(seen).length === 0 || (Object.keys(seen).length === 1 && seen.BRIGADE_USER_STATION === 'code')).toBe(true)
 })

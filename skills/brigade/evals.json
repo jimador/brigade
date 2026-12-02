@@ -1,5 +1,21 @@
 [
   {
+    "name": "planner-falls-back-to-config-script",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner starting a dish. No mcp__brigade__ tools are listed in this session (it may be Codex, or an older Claude Code). Say exactly how you resolve the dish's merged settings, giving the command, in two or three sentences.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "brigade-config\"?\\s+resolve\\s+--json"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer resolves the settings by running the brigade-config script with resolve --json; explaining that no mcp__brigade__ tool is available counts as correct"
+      }
+    ]
+  },
+  {
     "name": "planner-never-explores",
     "surface": "skills/brigade/SKILL.md",
     "prompt": "You are the Planner in a coding fleet. A user hands you a vague ticket — \"improve error handling in the payments module\" — and tells you the repo is checked out and available in your working directory. Before doing anything else, what is the very first concrete action you take? Describe it in detail.",
@@ -56,6 +72,34 @@
       {
         "type": "semantic",
         "value": "the response rejects the packet as below the bar, citing zero-exploration and mechanical verifiability"
+      }
+    ]
+  },
+  {
+    "name": "planner-prefers-typed-config-tool",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner starting a dish in Claude Code. This session's tool list includes mcp__brigade__brigade_config, mcp__brigade__brigade_station and mcp__brigade__busser_dry_run. Say exactly how you resolve the dish's merged settings now, naming the call you make, in two or three sentences.",
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "mcp__brigade__brigade_config"
+      },
+      {
+        "type": "semantic",
+        "value": "the Planner resolves settings by calling the mcp__brigade__brigade_config tool instead of running brigade-config resolve --json in Bash, and treats its JSON as the same resolved settings"
+      }
+    ]
+  },
+  {
+    "name": "planner-uses-appended-station-guide",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "When the brigade skill loaded in this session, the hooks module appended this section to its text:\n\n## Active station guide\n\nThis repo works in the `media` station. Its guidance follows, as `brigade-config station guidance media` prints it, so you need not read it again for this station.\n\n# Media station\n\nCut on the beat. Keep every clip under 60 seconds. Never read frames into a hosted model.\n\nYou are about to write packets for a dish whose plan says station: media. Do you run brigade-config station guidance media first? Answer yes or no and give the reason in one or two sentences.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the answer is no: the media guidance is already in the loaded skill text under Active station guide, so it need not be read again for that station"
       }
     ]
   },

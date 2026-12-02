@@ -137,6 +137,41 @@ only versioned headings, so it is never applied before then.
   `identity`, each exit 3 when its tool is missing), the local judge (`judge`), and two bounded
   corrections (`sync-offset`, `beat-align`, exit 2 past their bound). No network, no model.
 - what (legacy install): `install.sh --legacy` copies the two media agents.
+#### Claude Code platform
+
+- touches: none
+- what (typed tools): with the hooks module loaded, Claude Code lists three read-only tools,
+  `mcp__brigade__brigade_config`, `mcp__brigade__brigade_station` and
+  `mcp__brigade__busser_dry_run`. Each runs the script it wraps (`brigade-config resolve --json`
+  or `get <key> --json`, `station show`, `brigade-busser --json`) and answers with its JSON, after
+  the person's permission rules. The skill uses them when they are listed and the scripts
+  otherwise, so Codex and older builds are unchanged.
+- what (station agents): a station kind may define its agent inline with `agentSpec` (a
+  description, a prompt file, and optional tools, model, effort and `offered`). `doctor` checks it;
+  the hooks module registers it at session start as `brigade:<name>`, and `offered: false` keeps
+  it out of the model's agent list. The SubagentStop artifact check now covers every
+  `brigade:<station>-cook|inspector|critic|scout`. Shipped agents keep their files.
+- what (station guide): when the repo's station is not `code` and has guidance, the brigade
+  skill loads with that guidance appended under `## Active station guide`. The code station's
+  skill text is unchanged.
+- what (guards): the hooks module refuses `git branch -D`, `git worktree remove --force` and
+  `git clean -fdx` from Brigade's subagents (the Bash guard is unchanged), and enforces a
+  station's `toolGuard` (the media station's local-only privacy) for every subagent. Both fail
+  closed for subagents; the main session is never guarded by them.
+- what (jobs): the module polls `brigade-job status` for each run a dish recorded, tells the
+  session once when a job ends or stalls, and shows `station: <id>, <n> jobs` on the status line
+  while a dish is open, cleared at handoff. Without `brigade-job` it does nothing.
+- what (review and learning): a comparative critic's prompt loses any line naming the champion,
+  and its report reaches the Planner with pack paths and side words removed; the mapping is kept
+  in the plugin's store. At a handoff in the same session, a low-effort fork proposes one lesson
+  into `<dish>/lesson-proposal.md` with its token cost, for the analyst to confirm or drop.
+  Nothing is filed without the analyst.
+- what (version control): agent working copies under `worktreeRoot` through Claude Code's
+  version-control hooks are built but off, since that API is still experimental; set
+  `BRIGADE_VCS_HOOKS=1` to try them. The busser's worktree removal now goes through one function.
+- what (evals): the busser agent's cases are also in the plugin eval suite as `evals/agent-*`.
+- find: none
+- change: none
 #### Store
 
 - touches: none
