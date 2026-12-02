@@ -547,9 +547,33 @@ function cmdRecoverLock(args) {
   console.log('recovered the store lock; the old one is at ' + aside)
 }
 
+// Moves one stored object to another retention class. Champion review uses it: the new champion
+// becomes champion and the one it replaced becomes superseded, which prune never touches, so the
+// human can still revert at handoff. The manifest stays append-only: the move is a copy of the
+// row with the new class, and the reader takes the latest row for an id. Moving an object to the
+// class it already has changes nothing, so a re-run after a crash is safe.
+function cmdReclass(args) {
+  const a = parseArgs(args, { json: 'flag' })
+  if (a._.length !== 2) throw usage('reclass needs an id and a class')
+  const [id, cls] = a._
+  if (!isClass(cls)) throw usage('the class must be one of ' + CLASSES.join(', '))
+  const { root } = settings()
+  liveById(root, id)
+  let result = null
+  withLock(root, () => {
+    const row = liveById(root, id)
+    const from = normalClass(row.class)
+    const to = normalClass(cls)
+    if (from !== to) appendRows(path.join(root, MANIFEST), [{ ...row, class: to, reclassed: now() }])
+    result = { id, from, to, changed: from !== to }
+  })
+  if (a.json) console.log(JSON.stringify(result))
+  else console.log(result.changed ? 'reclassed ' + id + ': ' + result.from + ' -> ' + result.to : id + ' is already ' + result.to)
+}
+
 const COMMANDS = {
   classes: cmdClasses, put: cmdPut, get: cmdGet, label: cmdLabel, labels: cmdLabels, list: cmdList,
-  du: cmdDu, prune: cmdPrune, root: cmdRoot, 'recover-lock': cmdRecoverLock,
+  du: cmdDu, prune: cmdPrune, reclass: cmdReclass, root: cmdRoot, 'recover-lock': cmdRecoverLock,
 }
 
 async function main(argv) {

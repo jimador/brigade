@@ -109,3 +109,49 @@ run_test test_f90_first_then_second_champion
 run_test test_f90_rerun_after_crash
 run_test test_f90_lose_promotes_nothing
 run_test test_f90_validator_rejects_bad_records
+
+# With the real store: record moves the new champion to champion and the old one to superseded,
+# and a prune dry run of the prunable classes afterwards lists neither.
+test_f90_real_store_keeps_superseded() {
+  local base repo old new out rec
+  base="$TMP_ROOT/f90-real-store"
+  rm -rf "$base"
+  repo="$base/repo"
+  mkdir -p "$repo/.brigade/dishes/acme-teaser"
+  git -C "$repo" init -q -b main
+  git -C "$repo" -c user.name=alex -c user.email=alex@example.invalid commit -q --allow-empty -m init
+  printf 'old cut\n' >"$base/old.bin"
+  printf 'new cut\n' >"$base/new.bin"
+  old="$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" put "$base/old.bin" --class intermediate --dish acme-teaser --by cut-a --json)" ||
+    fail "store put of the old champion failed: $old"
+  old="$(printf '%s' "$old" | sed -n 's/.*"id": *"\([0-9a-f]\{16\}\)".*/\1/p' | head -n 1)"
+  new="$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" put "$base/new.bin" --class intermediate --dish acme-teaser --by cut-b --json)" ||
+    fail "store put of the challenger failed: $new"
+  new="$(printf '%s' "$new" | sed -n 's/.*"id": *"\([0-9a-f]\{16\}\)".*/\1/p' | head -n 1)"
+  [ -n "$old" ] && [ -n "$new" ] || fail "could not read the stored ids"
+  f90_decision "$base/first.json" WIN "$old" null
+  out="$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" BRIGADE_STORE="$ROOT/scripts/brigade-store" "$ROOT/scripts/brigade-champion" record \
+    --dish-dir "$repo/.brigade/dishes/acme-teaser" --decision "$base/first.json" --judge command --judge-validated false)" ||
+    fail "record of the first champion with the real store failed: $out"
+  f90_decision "$base/win.json" WIN "$new" "$old"
+  out="$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" BRIGADE_STORE="$ROOT/scripts/brigade-store" "$ROOT/scripts/brigade-champion" record \
+    --dish-dir "$repo/.brigade/dishes/acme-teaser" --decision "$base/win.json" --judge command --judge-validated false)" ||
+    fail "record with the real store failed: $out"
+  out="$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" list --json)"
+  printf '%s' "$out" | grep -Fq "\"id\":\"$new\"" || fail "the new champion is missing from the store: $out"
+  [ "$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" list --class champion)" != "" ] || fail "no champion row after record"
+  (cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" list --class champion) | grep -q "^$new" ||
+    fail "the challenger is not class champion: $out"
+  (cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" list --class superseded) | grep -q "^$old" ||
+    fail "the old champion is not class superseded: $out"
+  out="$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" reclass "$new" champion)" || fail "a repeated reclass failed: $out"
+  printf '%s' "$out" | grep -q 'already champion' || fail "a repeated reclass changed something: $out"
+  for cls in intermediate lost; do
+    out="$(cd "$repo" && BRIGADE_PROJECT_DIR="$repo" "$ROOT/scripts/brigade-store" prune --all --class "$cls" --before 2999-01-01 --json)" ||
+      fail "prune dry run of $cls failed: $out"
+    if printf '%s' "$out" | grep -Fq "$old"; then fail "a $cls prune dry run would remove the superseded champion: $out"; fi
+    if printf '%s' "$out" | grep -Fq "$new"; then fail "a $cls prune dry run would remove the new champion: $out"; fi
+  done
+}
+
+run_test test_f90_real_store_keeps_superseded

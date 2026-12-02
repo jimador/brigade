@@ -82,6 +82,7 @@ brigade-store labels <id>
 brigade-store list [--class <c>] [--dish <d>] [--json]
 brigade-store du [--json] [--if-any]
 brigade-store prune (--dish <d> | --all) --class <c> --before <YYYY-MM-DD> [--since <time>] [--id <id>]... [--apply] [--json]
+brigade-store reclass <id> <class> [--json]
 brigade-store root
 brigade-store recover-lock [--force]
 ```
@@ -93,6 +94,7 @@ brigade-store recover-lock [--force]
 - `list`: live rows, filtered by class and dish: id, class, dish, item, bytes, created and name, tab separated.
 - `du`: objects and bytes per class and in total, against the disk budget: a station's `storage.budgetGb` when set, else `store.budgetGb`. Content stored twice counts once. `--if-any` prints nothing when there is no store yet; `brigade-status` uses it.
 - `prune`: removes objects of one class stored before a UTC date. Only `intermediate` and `lost` can be pruned; `source`, `final`, `champion`, `evidence` and `superseded` are refused in any spelling, before anything is read. Without `--dish` it needs `--all`, and it is always a dry run unless `--apply`. `--since` leaves out rows stored before that time and `--id` narrows it to the rows a dry run listed. Pruning appends a `{ id, pruned }` mark, never rewrites a row, and an object another live row still uses stays on disk. A row whose path climbs out with `..`, is absolute outside the store, or is a symlink that leads out is skipped and reported, and nothing outside the store is touched.
+- `reclass`: moves a stored object to another class by appending a copy of its row with the new class. Champion review uses it to mark the new champion `champion` and the one it replaced `superseded`. Moving an object to the class it already has changes nothing, so a re-run is safe.
 - `root`: the absolute store folder.
 - `recover-lock`: writers take a `.lock` folder while they append. This clears one whose holder is gone (or that is more than ten minutes old and names no holder), moving it aside rather than deleting it. `--force` clears it even when its holder looks alive.
 - `--station <id>` on any command passes the station to `brigade-config`, so its `storage.budgetGb` applies.
