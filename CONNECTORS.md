@@ -28,10 +28,10 @@ defines four operations (list-my-tickets, read, comment, set-status; contract in
 - **`mcp`**: the session has a matching MCP server (e.g. Notion). The op→tool mapping
   is recorded in `.brigade/config.md` per the adapter; tool names are never assumed
   across deployments.
-- **`curl`**: the adapter's REST path with its token env var (named in the adapter;
-  never stored in any brigade file).
-- **`fs`**: Obsidian vault boards and local markdown folders. No service, no token;
-  the board directory is the connection.
+- **`curl`**: the adapter's REST path with its token env var, which the adapter names and no
+  brigade file ever stores.
+- **`fs`**: Obsidian vault boards and local markdown folders. There is no service and no
+  token. The board directory is the connection.
 
 A transport failure is a readiness failure: fix credentials or connectivity with the
 user before dispatching. Never guess board state.
