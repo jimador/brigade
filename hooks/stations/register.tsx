@@ -68,6 +68,8 @@ let lastStatus: string | undefined = undefined
 // Station agents registered this load, by short name, and the full names kept out of the listing.
 const registered = new Map<string, { key: string; dispose: () => unknown }>()
 const hidden = new Set<string>()
+// Job notices sent during this load, so a build without a store still tells each job once.
+const toldHere = new Set<string>()
 
 // The repository's root, where .brigade/ lives, or the session's folder outside a repository.
 // The board already asks for it and keeps the answer, so this reads the board's.
@@ -233,6 +235,7 @@ async function rememberAgent($: EngineInterface, id: string, type: string) {
 
 // Registers, replaces and drops the inline station agents the stations in play define.
 async function syncAgents($: EngineInterface, ctx: Context) {
+  if (off.has('agent.register')) return
   const configs = [...ctx.answers.values()].map(answer => answer.config).filter(Boolean)
   const specs = agentSpecsFrom(configs)
   for (const [name, entry] of specs) {
@@ -246,11 +249,15 @@ async function syncAgents($: EngineInterface, ctx: Context) {
     if (registered.get(name)?.key === key) continue
     try {
       const made = await $.agent.register(registrySpec(entry, prompt) as never)
-      registered.set(name, { key, dispose: made.dispose })
+      registered.set(name, { key, dispose: () => made.dispose() })
       const full = typeof made.agent === 'string' ? made.agent : entry.agent
       if (entry.offered) hidden.delete(full)
       else hidden.add(full)
-    } catch {
+    } catch (err) {
+      if (missing(err)) {
+        off.add('agent.register')
+        return
+      }
       // Not registered this tick; the next one tries again.
     }
   }
@@ -287,7 +294,7 @@ async function watchJobs($: EngineInterface, ctx: Context): Promise<number> {
   let running = 0
   let polled = 0
   const seen = await noticesSeen($)
-  const told = new Set(seen)
+  const told = new Set([...seen, ...toldHere])
   for (const dish of ctx.dishes) {
     if (!dish.hasProcesses) continue
     let text = ''
@@ -306,8 +313,13 @@ async function watchJobs($: EngineInterface, ctx: Context): Promise<number> {
       const key = noticeKey(run.runDir, status.state)
       if (told.has(key)) continue
       told.add(key)
+      toldHere.add(key)
       seen.push(key)
-      await $.store.set('jobs.notified', seen.slice(-KEEP_NOTICES))
+      try {
+        await $.store.set('jobs.notified', seen.slice(-KEEP_NOTICES))
+      } catch {
+        // No store on this build: this load still tells each job once, from toldHere.
+      }
       const { short, note } = jobNotice(run.dish ?? dish.slug, run.runDir, status.state, status.exitCode)
       try {
         await $.ui.notify(short, { title: 'Brigade job', key: 'job-' + key.replace(/[^A-Za-z0-9_-]/g, '-').slice(-60) })
@@ -337,20 +349,30 @@ function showStatus($: EngineInterface, ctx: Context, running: number) {
 // leaves it beside the dish for the analyst. Each dish is asked once.
 async function proposeLessons($: EngineInterface, ctx: Context) {
   for (const dish of ctx.dishes) {
+    if (off.has('model.fork')) return
     if (dish.phase !== 'handed-off' || dish.verdictAt === null || dish.verdictAt < startedAt) continue
     const key = 'lesson.' + dish.slug
     try {
       if ((await $.store.get(key)) !== undefined) continue
-      await $.store.set(key, 'asked')
     } catch {
       continue
     }
-    const reply = await $.model.fork({ prompt: lessonPrompt(dish.slug), effort: 'low' })
-    if (!reply.isAnswered) {
-      // Nothing to fork yet: ask again on a later tick.
-      if (reply.reason === 'nothing-to-fork') await $.store.delete(key)
+    let reply: Awaited<ReturnType<EngineInterface['model']['fork']>>
+    try {
+      reply = await $.model.fork({ prompt: lessonPrompt(dish.slug), effort: 'low' })
+    } catch (err) {
+      if (missing(err)) off.add('model.fork')
       continue
     }
+    // Nothing to fork yet: ask again on a later tick.
+    if (!reply.isAnswered && reply.reason === 'nothing-to-fork') continue
+    try {
+      await $.store.set(key, 'asked')
+    } catch {
+      // Without a store the dish could be asked again; stop here rather than pay twice.
+      continue
+    }
+    if (!reply.isAnswered) continue
     const cost = costLine(reply.usage)
     if (isNone(reply.text)) {
       $.ui.toast('No lesson proposed for ' + dish.slug + '. ' + cost)
@@ -369,7 +391,12 @@ async function tick($: EngineInterface) {
   if (busy) return
   busy = true
   try {
-    const ctx = await contextNow($)
+    let ctx: Context | null = null
+    try {
+      ctx = await contextNow($)
+    } catch {
+      ctx = null
+    }
     if (!ctx) return
     try {
       await syncAgents($, ctx)
@@ -397,13 +424,32 @@ async function tick($: EngineInterface) {
   }
 }
 
+// The manifest lets in Claude Code builds from 2.1.323, and some calls arrived later or changed
+// shape. A module may not test whether a call exists, so each optional feature calls and catches:
+// a TypeError means this build has no such call, and that one feature switches off for the rest of
+// this load, quietly. Any other failure is a refusal and is tried again later.
+const off = new Set<string>()
+const missing = (err: unknown) => err instanceof TypeError
+
 // Registers the typed tools. Called from the module's session.start, before turn one.
 export async function startStations($: EngineInterface) {
   for (const tool of TOOLS) {
+    if (off.has('tool.register')) break
     try {
       await $.tool.register({ ...tool, isReadOnly: true, isConcurrencySafe: true, isDeferred: true, searchHint: 'brigade config station busser' } as never)
-    } catch {
-      // Without the tool the skill falls back to the script in Bash.
+    } catch (err) {
+      if (missing(err)) {
+        off.add('tool.register')
+        break
+      }
+      // Builds before 2.1.334 know only name, description, inputSchema and isDeferred, and may
+      // refuse the rest; try the plain spec before giving up. Without the tool the skill falls
+      // back to the script in Bash.
+      try {
+        await $.tool.register({ ...tool, isDeferred: true } as never)
+      } catch {
+        // No tool this session.
+      }
     }
   }
   // Tells the job-watch monitor that this module already watches jobs, so the two never both report.
@@ -415,11 +461,16 @@ export async function startStations($: EngineInterface) {
   try {
     startedAt = await $.clock.now()
     void tick($)
-    if (!ticking) {
-      $.clock.every(TICK_MS, () => {
-        void tick($)
-      })
-      ticking = true
+    if (!ticking && !off.has('clock.every')) {
+      try {
+        $.clock.every(TICK_MS, () => {
+          void tick($)
+        })
+        ticking = true
+      } catch (err) {
+        // Without a repeating clock the features still run once at each session start.
+        if (missing(err)) off.add('clock.every')
+      }
     }
   } catch {
     // The clock features wait for the next session start.
@@ -451,137 +502,177 @@ const GUARD_FAILED = 'Brigade could not check this call against its guards, so i
 
 export const register: Register = on => {
   // The typed tools, served after the permission check so the person's rules still apply.
-  on('tool.run', { tool: /^mcp__brigade__(brigade_config|brigade_station|busser_dry_run)$/ }, async ($, e) => {
-    const name = String(e.tool).slice('mcp__brigade__'.length)
-    const input = e as unknown as Record<string, unknown>
-    const plan = argvFor(name, input, $.plugin.root)
-    if ('error' in plan) return { deny: name + ': ' + plan.error }
-    const root = await rootOf($)
-    return answerOf(name, await runScript($, plan.argv as string[], root)) as never
-  })
+  try {
+    on('tool.run', { tool: /^mcp__brigade__(brigade_config|brigade_station|busser_dry_run)$/ }, async ($, e) => {
+      const name = String(e.tool).slice('mcp__brigade__'.length)
+      const input = e as unknown as Record<string, unknown>
+      const plan = argvFor(name, input, $.plugin.root)
+      if ('error' in plan) return { deny: name + ': ' + plan.error }
+      const root = await rootOf($)
+      return answerOf(name, await runScript($, plan.argv as string[], root)) as never
+    })
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
   // Every subagent's tool call passes the forced-git check and the station's tool guard. The main
   // session never does: it is the person's own conversation.
   // The matcher takes only calls that carry an agent id, so the main session's calls never come here.
-  on('tool.call', { agentId: /^(?!undefined$)./ }, async ($, e, next) => {
-    const id = e.agentId
-    if (id === undefined) return next(e)
-    const fields = e as unknown as Record<string, unknown>
-    const type = await agentTypeOf($, id)
-    if (typeof fields.command === 'string' && (type === null || isBrigadeAgent(type))) {
-      const forced = forcedGitCommand(fields.command)
-      if (forced) return { deny: forced }
-    }
-    const guard = await currentGuard($)
-    const refused = guardVerdict(guard, { tool: fields.tool, file_path: fields.file_path })
-    if (refused) return { deny: refused }
-    return next(e)
-  }).catch(($, e, next) => (next.called || e.agentId === undefined ? next(e) : { deny: GUARD_FAILED }))
+  try {
+    on('tool.call', { agentId: /^(?!undefined$)./ }, async ($, e, next) => {
+      const id = e.agentId
+      if (id === undefined) return next(e)
+      const fields = e as unknown as Record<string, unknown>
+      const type = await agentTypeOf($, id)
+      if (typeof fields.command === 'string' && (type === null || isBrigadeAgent(type))) {
+        const forced = forcedGitCommand(fields.command)
+        if (forced) return { deny: forced }
+      }
+      const guard = await currentGuard($)
+      const refused = guardVerdict(guard, { tool: fields.tool, file_path: fields.file_path })
+      if (refused) return { deny: refused }
+      return next(e)
+    }).catch(($, e, next) => (next.called || e.agentId === undefined ? next(e) : { deny: GUARD_FAILED }))
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
   // Remembers each agent's type, and blinds a comparative critic's prompt before it starts.
   // The board has the plain agent.spawn hook, so this one carries a matcher that takes every type.
-  on('agent.spawn', { subagentType: /^/ }, async ($, e, next) => {
-    let input = e
-    let blind: ReturnType<typeof blindPrompt> | null = null
-    try {
-      if (isComparative(e.subagentType, e.prompt)) {
-        blind = blindPrompt(e.prompt)
-        input = { ...e, prompt: blind.prompt }
-      }
-    } catch {
-      blind = null
-      input = e
-    }
-    const ran = await next(input)
-    try {
-      if (ran != null && typeof ran.agentId === 'string') {
-        await rememberAgent($, ran.agentId, e.subagentType)
-        const packs = blind ? packsFrom(blind.prompt) : null
-        if (blind && packs) {
-          await update($, blindPacks, held => ({ ...held, [ran.agentId as string]: packs }))
-          await $.store.set('blind.' + ran.agentId, { a: packs.a, b: packs.b, champion: blind.champion, removedFromPrompt: blind.removed, at: await $.clock.now() })
+  try {
+    on('agent.spawn', { subagentType: /^/ }, async ($, e, next) => {
+      let input = e
+      let blind: ReturnType<typeof blindPrompt> | null = null
+      try {
+        if (isComparative(e.subagentType, e.prompt)) {
+          blind = blindPrompt(e.prompt)
+          input = { ...e, prompt: blind.prompt }
         }
+      } catch {
+        blind = null
+        input = e
       }
-    } catch {
-      // The agent runs; its calls are judged as an unknown agent's.
-    }
-    return ran
-  })
+      const ran = await next(input)
+      try {
+        if (ran != null && typeof ran.agentId === 'string') {
+          await rememberAgent($, ran.agentId, e.subagentType)
+          const packs = blind ? packsFrom(blind.prompt) : null
+          if (blind && packs) {
+            await update($, blindPacks, held => ({ ...held, [ran.agentId as string]: packs }))
+            await $.store.set('blind.' + ran.agentId, { a: packs.a, b: packs.b, champion: blind.champion, removedFromPrompt: blind.removed, at: await $.clock.now() })
+          }
+        }
+      } catch {
+        // The agent runs; its calls are judged as an unknown agent's.
+      }
+      return ran
+    })
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
   // A comparative critic's report reaches the Planner as pack A and pack B only. What was taken
   // out is kept in the plugin's store under blind.<agentId>.
-  on('agent.report', async ($, e, next) => {
-    let packs: { a: string; b: string } | undefined
-    try {
-      packs = (await read($, blindPacks))[e.agentId]
-    } catch {
-      packs = undefined
-    }
-    if (!packs) return next(e)
-    const answered = await next(e)
-    if ('consumed' in answered && answered.consumed !== undefined) return answered
-    const blinded = blindReport(answered.text, packs)
-    const kept = ((await $.store.get('blind.' + e.agentId)) ?? {}) as Record<string, unknown>
-    await $.store.set('blind.' + e.agentId, { ...kept, a: packs.a, b: packs.b, removedFromReport: blinded.removed })
-    await update($, blindPacks, held => {
-      const rest: Record<string, { a: string; b: string }> = { ...held }
-      delete rest[e.agentId]
-      return rest
-    })
-    return { ...answered, text: blinded.text }
-  }).catch(() => ({ text: 'Brigade could not blind this comparative report, so it is withheld here. Read the verdict file the critic wrote.' }))
+  try {
+    on('agent.report', async ($, e, next) => {
+      let packs: { a: string; b: string } | undefined
+      try {
+        packs = (await read($, blindPacks))[e.agentId]
+      } catch {
+        packs = undefined
+      }
+      if (!packs) return next(e)
+      const answered = await next(e)
+      if ('consumed' in answered && answered.consumed !== undefined) return answered
+      const blinded = blindReport(answered.text, packs)
+      try {
+        const kept = ((await $.store.get('blind.' + e.agentId)) ?? {}) as Record<string, unknown>
+        await $.store.set('blind.' + e.agentId, { ...kept, a: packs.a, b: packs.b, removedFromReport: blinded.removed })
+        await update($, blindPacks, held => {
+          const rest: Record<string, { a: string; b: string }> = { ...held }
+          delete rest[e.agentId]
+          return rest
+        })
+      } catch {
+        // The mapping is not kept on this build; the report is still blinded.
+      }
+      return { ...answered, text: blinded.text }
+    }).catch(() => ({ text: 'Brigade could not blind this comparative report, so it is withheld here. Read the verdict file the critic wrote.' }))
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
   // Runner-only station agents stay out of the model's listing; execute still dispatches them.
-  on('agent.offer', ($, e, next) => (hidden.has(e.agent) ? { isOffered: false } : next(e)))
+  try {
+    on('agent.offer', ($, e, next) => (hidden.has(e.agent) ? { isOffered: false } : next(e)))
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
   // An agent's working copy goes under the configured worktree root, through the one seam the
   // busser and execute already use for worktrees. Off by default: see lib/vcs.mjs.
-  on('vcs.isolate', { for: 'agent' }, async ($, e, next) => {
-    if (!(await vcsOn($))) return next(e)
-    const root = await rootOf($)
-    const copy = copyFor(await worktreeRootOf($, root), e.name)
-    if (!copy) return next(e)
-    const made = await git($, e.from, ['worktree', 'add', copy.path, '-b', copy.branch, 'HEAD'])
-    if (made.exitCode !== 0) return next(e)
-    const head = await git($, copy.path, ['rev-parse', 'HEAD'])
-    return { path: copy.path, vcs: VCS_LABEL, branch: copy.branch, revision: head.stdout.trim() }
-  })
+  try {
+    on('vcs.isolate', { for: 'agent' }, async ($, e, next) => {
+      if (!(await vcsOn($))) return next(e)
+      const root = await rootOf($)
+      const copy = copyFor(await worktreeRootOf($, root), e.name)
+      if (!copy) return next(e)
+      const made = await git($, e.from, ['worktree', 'add', copy.path, '-b', copy.branch, 'HEAD'])
+      if (made.exitCode !== 0) return next(e)
+      const head = await git($, copy.path, ['rev-parse', 'HEAD'])
+      return { path: copy.path, vcs: VCS_LABEL, branch: copy.branch, revision: head.stdout.trim() }
+    })
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
-  on('vcs.status', { vcs: VCS_LABEL }, async ($, e) => {
-    const listed = await git($, e.path, ['status', '--porcelain'])
-    if (listed.exitCode !== 0) return { unknown: listed.stderr || 'git status failed' }
-    const since = (e as { since?: string }).since
-    const ahead = since ? await git($, e.path, ['rev-list', '--count', since + '..HEAD']) : null
-    const unpublished = ahead && ahead.exitCode === 0 ? Number(ahead.stdout.trim()) || 0 : 0
-    return { changes: porcelainChanges(listed.stdout), unpublished } as never
-  })
+  try {
+    on('vcs.status', { vcs: VCS_LABEL }, async ($, e) => {
+      const listed = await git($, e.path, ['status', '--porcelain'])
+      if (listed.exitCode !== 0) return { unknown: listed.stderr || 'git status failed' }
+      const since = (e as { since?: string }).since
+      const ahead = since ? await git($, e.path, ['rev-list', '--count', since + '..HEAD']) : null
+      const unpublished = ahead && ahead.exitCode === 0 ? Number(ahead.stdout.trim()) || 0 : 0
+      return { changes: porcelainChanges(listed.stdout), unpublished } as never
+    })
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
   // Never forces: work that is not clean or not merged stays, as the busser leaves it.
-  on('vcs.release', { vcs: VCS_LABEL }, async ($, e) => {
-    const listed = await git($, e.path, ['status', '--porcelain'])
-    if (listed.exitCode !== 0 || listed.stdout.trim() !== '') return { kept: 'the copy holds work Brigade will not throw away' }
-    const branch = (await git($, e.path, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim()
-    const removed = await git($, e.path, ['worktree', 'remove', e.path])
-    if (removed.exitCode !== 0) return { kept: removed.stderr.trim() || 'git worktree remove failed' }
-    if (branch.startsWith('brigade/agent-')) await git($, (await rootOf($)), ['branch', '-d', branch])
-    return { isReleased: true } as never
-  })
+  try {
+    on('vcs.release', { vcs: VCS_LABEL }, async ($, e) => {
+      const listed = await git($, e.path, ['status', '--porcelain'])
+      if (listed.exitCode !== 0 || listed.stdout.trim() !== '') return { kept: 'the copy holds work Brigade will not throw away' }
+      const branch = (await git($, e.path, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim()
+      const removed = await git($, e.path, ['worktree', 'remove', e.path])
+      if (removed.exitCode !== 0) return { kept: removed.stderr.trim() || 'git worktree remove failed' }
+      if (branch.startsWith('brigade/agent-')) await git($, (await rootOf($)), ['branch', '-d', branch])
+      return { isReleased: true } as never
+    })
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 
   // The brigade skill gets the active station's guide appended. Code never does.
-  on('skill.prompt', async ($, e, next) => {
-    const ran = await next(e)
-    const isBrigade = e.skill === 'brigade:brigade' || (e.skill === 'brigade' && e.pluginName === 'brigade')
-    if (!isBrigade) return ran
-    try {
-      const ctx = await contextNow($, FRESH_MS)
-      if (!ctx || ctx.active === 'code') return ran
-      const answer = ctx.answers.get(ctx.active)
-      if (!answer || answer.guidance === 0) return ran
-      const printed = await runScript($, ['node', script($, 'brigade-config'), 'station', 'guidance', ctx.active], ctx.root)
-      if (printed.exitCode !== 0) return ran
-      return { ...ran, text: withStationGuide(ran.text, ctx.active, printed.stdout) }
-    } catch {
-      return ran
-    }
-  })
+  try {
+    on('skill.prompt', async ($, e, next) => {
+      const ran = await next(e)
+      const isBrigade = e.skill === 'brigade:brigade' || (e.skill === 'brigade' && e.pluginName === 'brigade')
+      if (!isBrigade) return ran
+      try {
+        const ctx = await contextNow($, FRESH_MS)
+        if (!ctx || ctx.active === 'code') return ran
+        const answer = ctx.answers.get(ctx.active)
+        if (!answer || answer.guidance === 0) return ran
+        const printed = await runScript($, ['node', script($, 'brigade-config'), 'station', 'guidance', ctx.active], ctx.root)
+        if (printed.exitCode !== 0) return ran
+        return { ...ran, text: withStationGuide(ran.text, ctx.active, printed.stdout) }
+      } catch {
+        return ran
+      }
+    })
+  } catch {
+    // This build has no such event, or refuses the matcher: that one feature stays off.
+  }
 }
