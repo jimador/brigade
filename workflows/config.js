@@ -168,6 +168,30 @@ function resolveWorktreeRoot(repoRoot, overrides) {
   return { root, custom: true, error: null }
 }
 
+// Station commands name the plugin's own scripts as "${CLAUDE_PLUGIN_ROOT}/scripts/...", but a
+// workflow agent's shell often has that variable unset, so the command would point at
+// /scripts/... and fail. The planner passes the validator's absolute path, which sits in the
+// plugin's scripts folder, so the plugin folder is two levels up from it. Without a validator
+// the folder is unknown and this gives null.
+function pluginRootFromValidator(validator) {
+  if (typeof validator !== 'string' || !validator.startsWith('/')) return null
+  const root = validator.replace(/\/+$/, '').replace(/\/[^/]*$/, '').replace(/\/[^/]*$/, '')
+  return root || null
+}
+
+// A station command with every ${CLAUDE_PLUGIN_ROOT} and $CLAUDE_PLUGIN_ROOT replaced by the
+// plugin folder, ready to hand to an agent. A command that never names the variable comes back
+// exactly as it was, and so does every command when the folder is unknown or holds a character
+// the shell would read as more than plain text (then the agent's shell expands it as before).
+// scripts/lib/plugin-root.mjs does the same for the node scripts.
+function expandPluginRoot(command, root) {
+  if (typeof command !== 'string' || command.indexOf('CLAUDE_PLUGIN_ROOT') === -1) return command
+  if (typeof root !== 'string' || !root.startsWith('/') || /["'`$\\*?[\]!#&;|<>(){}\n\r\t]/.test(root)) return command
+  const folder = root.length > 1 ? root.replace(/\/+$/, '') : root
+  return command.replace(/\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])/g, (match, offset) =>
+    (offset > 0 && command[offset - 1] === '\\' ? match : folder))
+}
+
 // Log-line badges, keyed by ROLE rather than agentType so the icons stay stable when a
 // config layer swaps an agent in. Plain unicode — renders in any terminal, no emoji font.
 const BADGE = { planner: '✦', scout: '⌕', cook: '♨', inspector: '✓', analyst: '∴', steward: '⚑', busser: '⌫', landed: '➤', blocked: '⊘' }

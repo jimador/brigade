@@ -423,6 +423,13 @@ means the verdict was written, 3 means the judge is unavailable (try the fallbac
 else is a judge error. Before `review.compare.gating` is set, score the judge with
 `brigade-judge-score` on pairs with known answers.
 
+Any station command (a station's gate, `kinds.verify`, a metric, a correction, a compare or
+fallback judge, a media adapter or local judge setting) may name the plugin's own scripts as
+`"${CLAUDE_PLUGIN_ROOT}/scripts/..."`. That variable is often empty in a workflow agent's or
+subagent's shell, so execute puts the plugin folder (two levels up from the validator the
+planner passes) in its place before handing the command on, and the scripts put in their own
+plugin folder before running one. A command that does not name the variable runs as written.
+
 On a win the store keeps the new champion under `champion` and moves the old one to
 `superseded`, which is never pruned. The old champion stays on disk and in `previous`, so the
 human can revert at handoff.
