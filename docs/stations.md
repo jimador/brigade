@@ -47,13 +47,35 @@ Files for the same station merge, and kinds merge by `id`, so the local file add
 keeps the agent and gate. Brigade checks the merged result as a whole, so a kind left with no
 agent or no gate fails `brigade-config doctor`.
 
-The plugin ships two stations you can use as they are or copy: `java` (Maven, with the
-wrapper when the repo has one) and `python` (uv, pytest and ruff). Both only add to code.
+The plugin ships four language stations you can use as they are or copy: `java` (Maven, with
+the wrapper when the repo has one), `python` (uv, pytest and ruff), `typescript` (bun or npm,
+whichever the lockfile names, with `tsc` and the repo's test script) and `kotlin` (Gradle,
+with the wrapper when the repo has one). All four only add to code.
+
+## Example text stations
+
+Two more shipped stations show work that is not code at all. Both keep everything as text in
+git and need no store and no leases.
+
+- **`home`** plans a smart home: a device inventory, plans for routines, and automation
+  files. An automation that acts on a lock, a door, an alarm or heating starts on the stronger
+  model. At handoff you run `./scripts/apply-home` yourself to install the automations.
+- **`lights`** plans a holiday light show: a channel map, a cue sheet per song and a schedule.
+  A show that times cues across more than one controller starts on the stronger model, and
+  wiring changes always do. At handoff you run `./scripts/upload-show` yourself, and Brigade
+  says plainly that it switches real lights.
+
+Each one expects a check script in your repo (`./scripts/check-home` or `./scripts/check-show`)
+as its gate; its guidance file, shown by `brigade-config station guidance <id>`, says what the
+check must catch. Copy either one into `~/.brigade/` or your repo and change what fits your
+house.
 
 ## Picking one
 
 The first of these wins: `--station <id>` on a `brigade-config` command, the
-`BRIGADE_STATION` environment variable, and a `station` key in your config. That key can come
+`BRIGADE_STATION` environment variable, and a `station` key in your config. The menu always
+passes a value along, so its own default, `code`, counts as no pick and a station your repo
+config names still wins. That key can come
 from `- station: <id>` under `## Repo` in `.brigade/config.md`, your global file, the
 **Default station** row in the plugin's `/config` menu, the team file or your local file, with
 later ones winning. With none of them, the station is `code`. The menu lists the stations the
