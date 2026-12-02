@@ -113,7 +113,7 @@ After the item's inspector PASS, execute runs it in this order:
    With `compare.requireLabels`, a side missing a label goes to `compare.fallback`, or is
    skipped with "comparison skipped: missing label <label>". Nothing is promoted when it skips
    or fails.
-3. After the item lands, inside the same land lock, a steward takes the `champion:<target>`
+3. After the item lands, inside the same land lock, a steward takes the `champion.<target>`
    lease, runs `brigade-champion decide` and `record`, and releases the lease. Only a WIN is
    promoted; the previous champion is kept as `superseded` so the human can revert.
 

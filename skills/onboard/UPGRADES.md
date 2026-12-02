@@ -95,7 +95,7 @@ only versioned headings, so it is never applied before then.
   a `champion` record that promotes only a winner and keeps the previous champion as `superseded`.
   For an item whose kind sets `compare: champion`, execute runs the judges (an agent or a local
   command, with an optional label requirement and fallback) and records the result under the land
-  lock and a `champion:<target>` lease; its ledger carries `champion_review`, which the handoff
+  lock and a `champion.<target>` lease; its ledger carries `champion_review`, which the handoff
   lists, showing only champions. New `brigade-judge-score` scores a judge against labelled pairs.
 - what (settings): `review.compare.critics`, `review.compare.gating` (default false) and
   `review.compare.scoreRecord`. Only the operator turns gating on, after a passing judge score;

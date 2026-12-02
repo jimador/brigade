@@ -1060,7 +1060,7 @@ const emptyLedgerEntry = (slug, status, blockedReason) => ({
 // of the new output and the current champion, labelled only A and B. Blind judges then score
 // both sides, one per station review lens: a comparative inspector agent, or a local command
 // when the kind names one. After the item lands, still inside the land lock, a steward takes
-// the champion:<target> lease, decides with brigade-champion decide and records the result,
+// the champion.<target> lease, decides with brigade-champion decide and records the result,
 // which promotes only a winner and keeps the previous champion as superseded so the human
 // can revert at handoff. The Planner passes item.champion = { target, bar, challenger,
 // challengerPack, metrics, seed? }. Items of any other kind never reach any of this.
@@ -1191,7 +1191,8 @@ last lines of the judge's output in detail.
 
 const championPromotePrompt = (item, review) => {
   const c = item.champion
-  const lease = championQuote('champion:' + c.target)
+  // Resource names are lowercase letters, digits, dots, dashes and underscores, so no colon.
+  const lease = championQuote('champion.' + String(c.target).toLowerCase().replace(/[^a-z0-9._-]/g, '-'))
   const decision = championQuote(A.dishDir + '/champions/' + c.target + '-decision.json')
   return `
 You are the Steward recording a champion review. The land lock is already held for you. Run these

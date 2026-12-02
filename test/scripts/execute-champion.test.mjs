@@ -128,10 +128,10 @@ test('C3: decide and record run inside the land lock and the target lease', asyn
   assert.ok(start > timeline.indexOf('land-end:a'), timeline.join(' '))
   assert.equal(end, start + 1, 'nothing else ran inside the lock while promoting: ' + timeline.join(' '))
   const promote = calls.find((c) => c.label === 'champion-promote:a').prompt
-  const acquire = promote.indexOf("res-acquire 'champion:look'")
+  const acquire = promote.indexOf("res-acquire 'champion.look'")
   const decide = promote.indexOf(' decide ')
   const record = promote.indexOf(' record ')
-  const release = promote.indexOf("res-release 'champion:look'")
+  const release = promote.indexOf("res-release 'champion.look'")
   assert.ok(acquire > 0 && acquire < decide && decide < record && record < release, promote)
   assert.ok(promote.includes('--judge-validated false'))
 })
