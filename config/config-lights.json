@@ -1,0 +1,131 @@
+{
+  "gate": [
+    "./scripts/check-show"
+  ],
+  "kinds": [
+    {
+      "id": "show",
+      "agent": "brigade:brigade-cook",
+      "heavyAgent": "brigade:brigade-cook-heavy",
+      "gate": [
+        "./scripts/check-show"
+      ],
+      "evidence": [
+        "show-check"
+      ],
+      "triggers": [
+        "changes timing across more than one controller",
+        "raises how many channels are on at the same moment"
+      ]
+    },
+    {
+      "id": "schedule",
+      "agent": "brigade:brigade-cook",
+      "heavyAgent": "brigade:brigade-cook-heavy",
+      "gate": [
+        "./scripts/check-show"
+      ],
+      "evidence": [
+        "show-check"
+      ]
+    },
+    {
+      "id": "wiring",
+      "agent": "brigade:brigade-cook",
+      "heavyAgent": "brigade:brigade-cook-heavy",
+      "heavy": true,
+      "gate": [
+        "./scripts/check-show"
+      ],
+      "evidence": [
+        "show-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "show-check",
+        "patterns": [
+          "\\bcheck-show\\b"
+        ]
+      }
+    ]
+  },
+  "packet": {
+    "template": "config-lights.packet.md",
+    "rules": "config-lights.rules.md",
+    "rulePrefix": "L",
+    "sizeBar": {
+      "files": 2,
+      "lines": 160
+    }
+  },
+  "handoff": {
+    "review": [
+      "The show plays end to end in the preview, in time with its song, with no channel left on at the end.",
+      "No moment of the show draws more than the power budget the channel map allows.",
+      "The schedule runs the show only inside the hours it names."
+    ],
+    "apply": {
+      "dryRun": "./scripts/upload-show --dry-run",
+      "command": "./scripts/upload-show",
+      "effects": "physical"
+    }
+  },
+  "review": {
+    "lenses": [
+      {
+        "id": "lights-power",
+        "title": "Power",
+        "lens": "A moment where the channels on at once draw more than the budget, or a controller is asked for more than its ports carry."
+      },
+      {
+        "id": "lights-timing",
+        "title": "Timing",
+        "lens": "A cue that lands off the beat, overlaps the song's end, or depends on two controllers keeping the same clock."
+      },
+      {
+        "id": "lights-neighbours",
+        "title": "Neighbours",
+        "lens": "A schedule that runs the show outside its stated hours or every night when it should not."
+      }
+    ]
+  },
+  "settings": [
+    {
+      "name": "preview.target",
+      "type": "enum",
+      "values": [
+        "simulator",
+        "controller"
+      ],
+      "default": "simulator",
+      "description": "Where a show plays during review: the simulator, or the real controller."
+    }
+  ],
+  "overrides": [
+    {
+      "when": {
+        "setting": "preview.target",
+        "in": [
+          "controller"
+        ]
+      },
+      "set": {
+        "kinds": [
+          {
+            "id": "show",
+            "agent": "brigade:brigade-cook",
+            "gate": [
+              "./scripts/check-show --strict"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "knowledge": {
+    "tag": "lights"
+  }
+}
