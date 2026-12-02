@@ -1,6 +1,6 @@
 ---
 name: brigade-media-cook
-description: "Media station cook: implements one scripting packet (plate, asset3d, layout, comp, assembly or qa) in its own git worktree with ffmpeg, headless Blender or edit scripts, proves it with brigade-media-check metric lines, commits and reports. Dispatched by brigade-execute for media scripting kinds; never judges how footage looks."
+description: "Media station cook: implements one scripting packet (plate, asset3d, layout, comp, assembly, qa) in its own worktree with ffmpeg, headless Blender or edit scripts and proves it with brigade-media-check metric lines. Dispatched by brigade-execute; never judges how footage looks."
 tools: Read, Grep, Glob, Bash, Write, Edit
 model: haiku
 maxTurns: 60

@@ -1,6 +1,6 @@
 ---
 name: brigade-media-critic
-description: "Media station critic: judges two evidence packs, labelled only A and B, against the dish's quality bar through one media lens, scores every dimension 1 to 5 for both sides, lists blockers and writes a comparative verdict (WIN, LOSE or TIE for A). Dispatched for champion review when the media station allows a hosted judge; never cooks or fixes."
+description: "Media station critic: scores two evidence packs, labelled only A and B, on every quality bar dimension through one media lens, lists blockers and writes a comparative verdict (WIN, LOSE or TIE for A). Dispatched for champion review; never cooks or fixes."
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 maxTurns: 40
