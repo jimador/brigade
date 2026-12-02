@@ -1263,7 +1263,7 @@ function validate() {
   // Every file checks against the schema on its own, where it may hold any part of the config,
   // and the resolved config checks in full, so every required key exists at every depth.
   for (const layer of layers) {
-    if (!layer.present || layer.builtin || layer.markdown || layer.userConfig || layer.error || !isPlainObject(layer.data)) continue
+    if (!layer.present || layer.builtin || layer.markdown || layer.error || !isPlainObject(layer.data)) continue
     const { $schema: _schema, ...data } = layer.data
     for (const p of validateConfig(SCHEMA, data, { partial: true })) {
       problems.push({ layer: layer.name, file: layer.file, problem: `${p.path}: ${p.message}` })
