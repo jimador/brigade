@@ -135,7 +135,8 @@ let repoAsk: RepoAsk | null = null
 // Goes up at the start of every refresh pass.
 let pass = 0
 
-async function rootOf($: EngineInterface) {
+// Shared with the station features, so the session asks for its repository once for both.
+export async function rootOf($: EngineInterface) {
   const session = (await $.session.root()).replace(/[\\/]+$/, '')
   const kept = repoAsk
   if (kept !== null && kept.session === session && !(kept.failed && kept.pass !== pass)) return kept.root
