@@ -76,6 +76,34 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+#### Store
+
+- touches: none
+- what (artifact store): the new `brigade-store` script keeps large outputs out of git, as plain
+  files under `store.root` (default `.brigade/store` in the main checkout, shared by every
+  worktree): content by sha256, an append-only `manifest.jsonl` with each output's retention
+  class, dish, item and name, and free-text labels in `labels.jsonl`. Commands: `classes`,
+  `put`, `get`, `label`, `labels`, `list`, `du`, `prune`, `root` and `recover-lock`. Only
+  the `intermediate` and `lost` classes can ever be pruned.
+- what (settings): new keys `store.root`, `store.budgetGb` (a station's `storage.budgetGb`
+  wins) and `leases.staleAfterMinutes`, all checked by `doctor`. The plugin's `/config` menu
+  can set the store folder and disk budget, handed to scripts as `BRIGADE_USER_STORE_ROOT` and
+  `BRIGADE_USER_DISK_BUDGET_GB` at the same rank as the menu's station. `doctor` now also checks
+  the menu's values against the schema.
+- what (reports and scope): a cook report may list `artifacts` it stored; such a report may
+  leave out `branch` and have `files_changed: []`. `brigade-scope --report <file> --item
+  <slug>` flags a stored artifact outside the item's `outputs`. Existing reports validate
+  unchanged.
+- what (status): `brigade-status` adds a `## store` section (size by class against the budget)
+  and a `## resources` section (resource holds, `(stale)` past `leases.staleAfterMinutes`),
+  each only when there is something to show.
+- what (busser): for finished dishes the busser also prunes the store's `intermediate` and
+  `lost` objects the dish stored after it started, records `extra.bytes_freed_store`, removes
+  the plan's `disposable_caches`, lists other caches under the store's `cache/` folder with
+  their size, and measures `extra.budget_used_pct` against the store's budget when one is set.
+
 ### 0.55.0
 
 - touches: dishes
