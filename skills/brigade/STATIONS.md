@@ -18,8 +18,10 @@ dish runs as the built-in `code` station, which is exactly today's fleet.
 - The code station
 - Language stations
 - Profile fields
+- Recipe ledger
 - Station settings
 - Kinds and routing
+- Lessons
 - Packets
 - Handoff
 - Worktree root
@@ -218,6 +220,41 @@ field name, one per line.
 A kind's agent that matches the reviewer roles (`inspector`, `reviewer`) may not run on a
 haiku-class model; `doctor` fails it.
 
+## Recipe ledger
+
+A station that experiments records every run in a recipe ledger: a JSON Lines file, one row per
+run, append-only, with no frontmatter and no database, kept in git beside the recipes. Write and
+check it only with `scripts/brigade-ledger`. A row, shown here across lines:
+
+```json
+{ "id": "r2", "hash": "sha256:<hex>", "recipe": { "tempo": 120, "palette": "warm", "out": "renders/r2" },
+  "parent": "r1", "delta": [{ "key": "out", "change": "changed", "from": "renders/r1", "to": "renders/r2" },
+  { "key": "tempo", "change": "changed", "from": 110, "to": 120 }],
+  "experiment": "tempo-sweep", "vary": ["tempo"],
+  "metrics": { "word error rate": { "value": 0.08, "unit": "ratio", "tool": "caption-check", "tool_version": "2.1" },
+               "sync offset": { "value": 40, "unit": "ms", "tool": "sync-probe", "tool_version": "0.9" } } }
+```
+
+- `id`: `r1`, `r2` and so on, or one given with `--id`. `hash`: sha256 of the recipe as
+  canonical JSON (keys sorted at every depth, no whitespace).
+- `parent` and `delta`: the run this one changed, and each top-level key changed, added or
+  removed with its old and new value. A row with no parent has an empty delta.
+- `experiment` and `vary`: the first row of an experiment declares the variables it may change,
+  so a designed experiment can vary several at once. A later row that declares a different list
+  is refused.
+- `metrics` (optional): what a run measured, each with `value`, `unit`, `tool` and
+  `tool_version`. Metrics are results, never recipe changes.
+
+`brigade-ledger lint <ledger>` recomputes every hash and delta and fails any row that changed a
+key its experiment did not declare, naming the row and the key; `out` is ignored by default
+because an output path differs on every run. `brigade-ledger note <ledger> <row> --champion
+<champions/<target>.md> --out <file>` turns the champion's row and champion record into a
+pattern-kind note (recipe, parent, delta, metrics, scores and why) and prints the knowledge-base
+ingest command, built from `kb.ingest_args` with `--kind pattern` and the tags
+`<station tag>,recipe,champion`. When the previous champion has a note, `--supersedes <path>`
+records it in the new note for the retro to act on. The script never runs the command: the retro
+files the note on the operator's yes (`RETRO.md` Layer 2), never a cook.
+
 ## Station settings
 
 A station can declare its own settings, so a concern that belongs to one kind of work lives in
@@ -267,6 +304,19 @@ kind's own `ladder` when it has one and the tier's ladder otherwise. A kind with
 starts on the heavy rung. The gate for an item is the first that is set: its kind's `gate`, then
 its station's gate, then the dish gate. One dish can mix kinds. An item with no kind, or a station
 with no kinds, routes exactly as the code fleet does today (`EXECUTE.md`).
+
+## Lessons
+
+A station's lessons are heuristics filed under its tag: `knowledge.tag`, else `station-<id>`. A
+`station-{station}` segment in `kb.search_args` or `kb.ingest_args` expands to that tag on the
+active station and drops out on code (`CONFIG.md`), so station lessons are filed and searched
+apart from code lessons. At dish start the Planner runs the station-tagged search and reads the
+station's guidance with `brigade-config station guidance <id>`, which carries the lessons a
+brain-upgrade pass absorbed under a `## Lessons` heading. That pass (`RETRO.md` Layer 3) writes
+lessons only into the guidance file of a station the plugin ships, `config/config-<id>.md` in
+the plugin source, never into the shared skill, and skips team and personal stations, whose
+owners keep their own guidance. A guidance file is prose for the Planner: `doctor` accepts any
+text in it, a `## Lessons` section included.
 
 ## Packets
 
@@ -336,5 +386,5 @@ store's budget when one is set, with `budget_warning` at 90% or more.
 ## Not acted on yet
 
 `doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
-`knowledge`, `corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
+`corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.

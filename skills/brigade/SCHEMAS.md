@@ -556,6 +556,7 @@ role: analyst
 model: <model id that wrote this file>
 created: 2026-07-04T03:10:00Z
 mode: standard         # standard|intensive — intensive is the ★★★ end-of-dish retro
+station: lights        # optional; a station dish other than code (absent means code)
 items_total: 8
 items_reworked: 2
 escalations: 1
@@ -563,17 +564,23 @@ conflicts: 0
 proposals:
   - { id: P1, destination: learnings|heuristic|installed-brain|tooling,
       change: <one line>, evidence: <artifact path or file:line> }
+  - { id: P2, destination: heuristic, station: lights,
+      change: <one line>, evidence: <artifact path or file:line> }
 ---
 
 Body sections, in order: `## Scorecard` (one line per axis: metric, number, worst
-offender), `## Proposal ledger` (intensive only — one line per prior-retro proposal:
+offender), then on a station retro an optional level-two `Station metrics` section (a table read
+from the recipe ledger and cleanup reports, one row per metric with its value, unit and
+source), then `## Proposal ledger` (intensive only — one line per prior-retro proposal:
 ruling applied/ignored/dead, proof), `## Patterns`, `## Proposals` (per proposal: the
 change, motivating evidence, and for `heuristic` destinations the ready-to-ingest
 one-liner), `## Kept` (one thing that worked). Authority: artifacts the dish produced
 (plan, briefs, reports, verdicts, git log); intensive additionally reads prior analyst
 reports, the brigade-status efficiency aggregate, the live heuristic set, and the web
 for tooling research. Proposals: ≤ 3 standard, ≤ 5 intensive; `tooling` is
-intensive-only. Budget: ≤ 120 lines standard, ≤ 200 intensive.
+intensive-only. Budget: ≤ 120 lines standard, ≤ 200 intensive; a station retro gets ≤ 140
+standard and ≤ 220 intensive. In a station retro a Station metrics section with no table,
+or a `heuristic` proposal with no `station:` (as on P2 above), fails validation.
 
 ### `design_swag` — Design pass and its decision ledger (`.brigade/dishes/<slug>/DESIGN.md`)
 

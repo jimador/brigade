@@ -87,6 +87,20 @@ directly.
   get its recorded dry run and the command, and you run it. The fleet never applies work to the
   world.
 
+## Lessons and recipes
+
+A station keeps its lessons apart from code. Give your knowledge-base arguments a
+`station-{station}` tag, as in `brigade,heuristic,active,station-{station}`, and Brigade fills in
+the station's own tag (its `knowledge.tag`, or `station-<id>`), or drops it on code. At dish
+start the Planner also searches the station's lessons and reads its guidance, and the retro
+reports the station's metrics and tags each lesson it proposes with the station. When a lesson
+earns a place in the plugin, it goes into that station's guidance, never the shared skill.
+
+A station that experiments can record every run in a recipe ledger with
+`brigade-ledger append`, check that each run changed only the variables its experiment declared
+with `brigade-ledger lint`, and turn a winning recipe into a knowledge-base note with
+`brigade-ledger note`. See [Scripts](scripts.md#brigade-ledger).
+
 ## What never changes
 
 - You still have exactly two checkpoints: approve the plan, review the handoff.

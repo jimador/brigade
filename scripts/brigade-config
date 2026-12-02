@@ -1177,8 +1177,57 @@ function resolveConfig({ preset = null } = {}) {
   // The station's own settings resolve last, and the overrides they switch on patch the
   // merged profile.
   applyStationSettings(merged, provenance, station.id)
+  applyKbStationTag(merged, station)
   merged.writing = finishWriting(merged.writing, provenance, preset)
   return { config: merged, provenance, layers, station }
+}
+
+// --- knowledge-base station tag ----------------------------------------------
+
+// kb.search_args and kb.ingest_args may carry a `{station}` placeholder inside one
+// comma-separated segment, like `brigade,heuristic,active,station-{station}`, either as its own
+// argument or joined to a flag as `--tags=...`. That segment becomes the active station's tag:
+// its knowledge.tag when the station sets one, otherwise the segment with the station id filled
+// in. On the code station the segment is dropped along with its comma, so code heuristics keep
+// their plain tags; a flag whose only value was that segment goes too. Arguments without the
+// placeholder pass through untouched. An unknown station leaves the arguments as they are, and
+// validate() reports it.
+const KB_STATION_ARGS = ['search_args', 'ingest_args']
+const STATION_PLACEHOLDER = '{station}'
+
+function expandStationArgs(args, stationId, tag) {
+  const out = []
+  for (const arg of args) {
+    if (typeof arg !== 'string' || !arg.includes(STATION_PLACEHOLDER)) {
+      out.push(arg)
+      continue
+    }
+    const joined = arg.match(/^(-[^=]+=)(.*)$/)
+    const prefix = joined ? joined[1] : ''
+    const segments = (joined ? joined[2] : arg).split(',').flatMap((segment) => {
+      if (!segment.includes(STATION_PLACEHOLDER)) return [segment]
+      if (stationId === 'code') return []
+      return [tag || segment.split(STATION_PLACEHOLDER).join(stationId)]
+    }).filter((segment) => segment !== '')
+    if (segments.length) {
+      out.push(prefix + segments.join(','))
+    } else if (!prefix && out.length && /^-/.test(out[out.length - 1]) && !out[out.length - 1].includes('=')) {
+      out.pop()
+    }
+  }
+  return out
+}
+
+function kbUsesStationPlaceholder(kb) {
+  return isPlainObject(kb) && KB_STATION_ARGS.some((key) => Array.isArray(kb[key]) && kb[key].some((a) => typeof a === 'string' && a.includes(STATION_PLACEHOLDER)))
+}
+
+function applyKbStationTag(config, station) {
+  if (!kbUsesStationPlaceholder(config.kb) || !station.files.length) return
+  const tag = isPlainObject(config.knowledge) && typeof config.knowledge.tag === 'string' && config.knowledge.tag.trim() ? config.knowledge.tag.trim() : null
+  for (const key of KB_STATION_ARGS) {
+    if (Array.isArray(config.kb[key])) config.kb[key] = expandStationArgs(config.kb[key], station.id, tag)
+  }
 }
 
 // --- prompt / agent overrides ------------------------------------------------
@@ -1403,6 +1452,9 @@ function validate() {
   }
   if (config.kb && config.kb.enabled && !config.kb.cli) {
     problems.push({ layer: 'merged', file: null, problem: 'kb.enabled is true but kb.cli is not set' })
+  }
+  if (kbUsesStationPlaceholder(config.kb) && !station.files.length) {
+    problems.push({ layer: stationName, file: null, problem: `kb arguments use {station}, but station ${quotedStation(station.id)} is not defined anywhere, so its tag is unknown` })
   }
 
   // Duplicate ids have to be caught per layer: the merge keys by id, so by the time a

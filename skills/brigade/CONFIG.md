@@ -60,7 +60,7 @@ one without restating the list. Types: `static-file`, `mcp`, `skill`, `command`
 
 Knowledge base — if the resolved `kb.enabled` is true and `kb.cli` is on PATH, run it with
 the configured `search_args` / `ingest_args`; otherwise skip silently. Never hard-require a
-specific vendor CLI.
+specific vendor CLI. A `{station}` tag segment arrives already expanded for the active station.
 
 ## Prompt overrides
 
