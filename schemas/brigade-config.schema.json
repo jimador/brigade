@@ -278,9 +278,15 @@
           "description": "brigade-status marks a resource hold stale once its run's heartbeat is older than this many minutes. Only a hint: a lease never expires on its own.",
           "exclusiveMinimum": 0,
           "type": "number"
+        },
+        "waitMinutes": {
+          "description": "Minutes an item waits for a resource that other dishes hold before execute reports it blocked. Waiting on an item of the same run never times out, since that item always ends.",
+          "exclusiveMinimum": 0,
+          "type": "number"
         }
       },
       "required": [
+        "waitMinutes",
         "staleAfterMinutes"
       ],
       "type": "object"
@@ -1168,7 +1174,7 @@
     },
     "leases": {
       "$ref": "#/definitions/LeaseSettings",
-      "description": "Resource leases: when brigade-status calls a hold stale."
+      "description": "Resource leases: how long an item waits for a resource other dishes hold, and when status calls a hold stale."
     },
     "mainBranch": {
       "type": "string"

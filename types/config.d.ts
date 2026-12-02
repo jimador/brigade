@@ -104,6 +104,12 @@ export interface BusserSettings {
 /** Resource leases: the holds runs take on shared things like a GPU, a render slot or a budget. */
 export interface LeaseSettings {
   /**
+   * Minutes an item waits for a resource that other dishes hold before execute reports it
+   * blocked. Waiting on an item of the same run never times out, since that item always ends.
+   * @exclusiveMinimum 0
+   */
+  waitMinutes: number
+  /**
    * brigade-status marks a resource hold stale once its run's heartbeat is older than this many
    * minutes. Only a hint: a lease never expires on its own.
    * @exclusiveMinimum 0
@@ -228,7 +234,7 @@ export interface BrigadeConfig extends Omit<StationFields, 'review'> {
   writing: Writing
   /** The busser: the cleanup role that sweeps finished dishes. */
   busser: BusserSettings
-  /** Resource leases: when brigade-status calls a hold stale. */
+  /** Resource leases: how long an item waits for a resource other dishes hold, and when status calls a hold stale. */
   leases: LeaseSettings
   events?: Events
   /** Values for each station's own settings: stationSettings.<station>.<dotted name>. */

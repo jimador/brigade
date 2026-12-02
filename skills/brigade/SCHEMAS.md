@@ -226,6 +226,57 @@ not `done`: park that implementation until the contract merges.
 The `items` list in frontmatter is the machine state; body packets carry the detail. Keep
 frontmatter `status` current at every transition — resume trusts it.
 
+#### Resources, outputs, recipes and budgets
+
+Optional, like the additions above: a plan without these keys parses and validates exactly as
+before. Each one is approved with the plan at the planning checkpoint. For example, a plan
+with `budgets: [{ name: gpu-hours, limit: 12, unit: h }]` and `disposable_caches: [tmp/cache]`
+whose item adds `resources: [{ name: gpu-hours, amount: 4 }], outputs: [out/model.bin],
+recipe: recipes/train.sh, recipe_sha256: <64 lowercase hex chars>` to its inline fields.
+
+On an item:
+
+- `resources`: a list of `{ name, amount }`, the resources the item uses. `name` matches
+  `^[a-z0-9][a-z0-9._-]*$` (the lease-name rule `brigade-coord` uses). `amount` is a positive
+  number, whole or decimal, and is 1 when left out.
+- `outputs`: a list of repo-relative path patterns the item creates, in the same dialect as
+  `files`. No absolute path and no `..` segment.
+- `recipe`: a repo-relative path to a recipe file the item runs. No absolute path, no leading
+  `~` and no `..` segment.
+- `recipe_sha256`: the sha256 of the recipe file's bytes, 64 lowercase hex characters. A recipe
+  always carries one: the hash is what the operator approves.
+
+At the top level:
+
+- `budgets`: a list of `{ name, limit, unit }`, the dish's own budgets. `name` follows the
+  resource-name rule and is unique; `limit` is a positive number and required; `unit`, when
+  given, is a non-empty string.
+- `disposable_caches`: a list of repo-relative folders the fleet may delete freely. No absolute
+  path (`/...`), nothing starting with `~`, no Windows drive path, no `..` segment and no
+  empty string.
+
+A plan with `budgets` shows them in a `## Budgets` body section, a table with columns
+`name | limit | unit | items` (the items that draw on each budget), which the plan summary at
+the planning checkpoint shows. A plan budget belongs to the dish and is leased per dish; a
+station resource (the `resources` list in the station's config) is shared across dishes.
+
+`scripts/lib/plan.mjs` exposes these as `item.resources`, `item.outputs`, `item.recipe`,
+`item.recipe_sha256`, `plan.budgets` and `plan.disposableCaches`, each only when written.
+`brigade-validate` (`checkPlanResources`) fails the plan on:
+
+- any wrong shape above, naming the item slug (or the budget) and the field;
+- `recipe_sha256` without `recipe`, `recipe` without `recipe_sha256`, a recipe file missing
+  from the plan's repo, or a recipe whose bytes hash differently (both hashes are named);
+- an item resource that is neither a plan budget nor a station resource:
+  `item '<slug>' uses resource '<name>', which no plan budget or station resource defines`.
+  Station resources come from `brigade-config resolve --json` run in the plan's repo, with
+  `--station` set to the item's `station`, else the plan's. It runs only when some item
+  resource is not a plan budget. When it cannot run or its output does not parse, that is one
+  problem: `could not resolve station resources with brigade-config to check item resources`.
+
+It warns, without failing, when the plan has budgets but no `## Budgets` section. When the
+parser cannot read the plan, these checks are skipped along with the C1 checks.
+
 ### `packet` — one work item's contract (embedded in PLAN.md)
 
 Producer: Planner. Consumer: cook. Format and quality bar live in

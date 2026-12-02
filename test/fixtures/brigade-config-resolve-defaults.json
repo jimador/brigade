@@ -36,7 +36,8 @@
       "staleLeaseHours": 24
     },
     "leases": {
-      "staleAfterMinutes": 60
+      "staleAfterMinutes": 60,
+      "waitMinutes": 30
     },
     "circuitBreaker": {
       "maxLadderExhausts": 2,
@@ -272,6 +273,7 @@
     "busser.diskBudgetGb": "defaults",
     "busser.staleLeaseHours": "defaults",
     "leases.staleAfterMinutes": "defaults",
+    "leases.waitMinutes": "defaults",
     "circuitBreaker.maxLadderExhausts": "defaults",
     "circuitBreaker.maxTotalFails": "defaults",
     "graphite.restack": "defaults",

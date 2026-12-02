@@ -335,6 +335,6 @@ store's budget when one is set, with `budget_warning` at 90% or more.
 
 ## Not acted on yet
 
-`doctor` checks these fields, but nothing acts on them yet: `resources`, `storage` (except `storage.budgetGb`),
+`doctor` checks these fields, but nothing acts on them yet: `storage` (except `storage.budgetGb`),
 `knowledge`, `corrections`, `review` and `kinds.compare`, `kinds.metrics`, `kinds.rubric`.
 Setting them is safe; they change nothing until their mechanism lands.

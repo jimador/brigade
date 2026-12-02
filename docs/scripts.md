@@ -195,25 +195,35 @@ brigade-coord path-acquire <dish> <owner> <path>...
 brigade-coord path-release <dish> <owner>
 brigade-coord path-list
 brigade-coord hot-files [--days <n>] [--min <n>] [--json]
+brigade-coord res-acquire <name> <dish> --kind mutex|capacity|budget [--amount <n>] [--limit <n>] [--unit <u>] --run-dir <dir>
+brigade-coord res-release <name> <dish> [--run-dir <dir>]
+brigade-coord res-status [<name>] [--json]
+brigade-coord res-break --dead <name> <run-dir>
 ```
+
+Every command also takes `--repo <folder>`. Without it the repo is the one `CLAUDE_PROJECT_DIR` names, else the git repo around the working directory; a linked worktree or a subfolder resolves to its main checkout, where the leases live.
 
 - `key`: the dish slug for a ticket. Reuses an existing dish whose `PLAN.md` names the same source and ticket, else derives one.
 - `review-key`: the slug and lease name for a review ref. `feature/Foo_Bar` becomes `feature-foo-bar`.
 - `acquire`: takes the lease and returns an `owner` token. Keep it: `heartbeat`, `release` and the path commands need it.
 - `status`: whether a dish is held, and by whom.
 - `heartbeat`: refreshes the lease timestamp.
-- `release`: drops the lease and the dish's path leases.
-- `break --force`: archives a lease someone else holds, for operator-approved recovery. The evidence is kept, not deleted.
-- `recover-lock --force`: archives a stuck operation lock. Pass `.path-leases` to clear the shared path-lease lock.
-- `list`: every lease.
+- `release`: drops the lease, the dish's path leases and its resource holds.
+- `break --force`: archives a lease someone else holds, for operator-approved recovery. The evidence is kept, not deleted. The dish's resource holds are dropped.
+- `recover-lock --force`: archives a stuck operation lock. Pass `.path-leases` to clear the shared path-lease lock, or `.res-<name>` for a resource's lock.
+- `list`: every lease, and every resource with its holds under `resources`.
 - `watch`: a change feed of what the other runtime does: leases taken, released or changing hands, and reports landing in dishes this session doesn't hold. The plugin's monitor runs it. `--runtime` names your own runtime (default `claude`), `--interval` sets the poll in seconds (default 5, minimum 2), and `--once --state <file>` runs a single diff against a saved state file.
 - `preflight`: before cutting a delivery branch, checks for local and remote branch collisions, an open PR on the branch, files another active dish still has in flight, and two dishes racing for the same branch. A check that can't run (no remote, no `gh`) is reported as unchecked with a reason.
 - `path-acquire`: leases repo paths for a dish so no other live dish edits them. Needs the dish lease first. Absolute paths and `..` are refused.
 - `path-release`: drops a dish's path leases.
 - `path-list`: every dish's leased paths and whether its lease is live.
 - `hot-files`: files several dishes changed on the main branch lately. `--days` sets the window (default 30) and `--min` the dish count (default 3).
+- `res-acquire`: takes a hold on a shared resource for a dish. A `mutex` has one holder, a `capacity` resource shares its `--limit` between holders, and a `budget` draws its amount down for good. The first acquire records the kind, limit and unit; a later one that disagrees exits 2. The run folder is where the holder shows it is alive: the mtime of `heartbeat`, a `pid` file, and an `exit` file when it is done.
+- `res-release`: ends a dish's hold (one run folder, or all of them). Capacity comes back; a budget stays drawn.
+- `res-status`: each resource's use and what remains, and each hold's heartbeat age and run state (`exited`, `dead`, `alive` or `unknown`).
+- `res-break --dead`: releases the holds of a run folder only when its `exit` file exists or the process in its `pid` file is gone.
 
-Dish names must match `[a-z0-9][a-z0-9._-]*`.
+Dish and resource names must match `[a-z0-9][a-z0-9._-]*`.
 
 Exit codes:
 
@@ -221,10 +231,11 @@ Exit codes:
 | --- | --- |
 | 0 | Done |
 | 1 | Usage error, bad input, or `preflight` found conflicts |
-| 2 | Owner token mismatch, `path-acquire` without a held dish lease, or a `preflight` usage error |
-| 3 | `acquire` found the lease held, or `path-acquire` found a path another dish holds |
-| 4 | No lease to act on, an invalid lease, or an ambiguous existing dish for `key` |
+| 2 | Owner token mismatch, `path-acquire` without a held dish lease, a `preflight` usage error, or a `res-acquire` that disagrees with the resource's recorded kind, limit or unit |
+| 3 | `acquire` found the lease held, `path-acquire` found a path another dish holds, `res-acquire` would go past the resource's limit, or `res-break --dead` found the run not proven over |
+| 4 | No lease or hold to act on, an invalid lease, or an ambiguous existing dish for `key` |
 | 5 | Another coordination operation is running on the same lock |
+| 6 | No repository found from the working directory, the project variables or `--repo` |
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord" acquire acme-42 claude

@@ -366,6 +366,31 @@ or disable one without restating the list.
 Every source soft-fails: an unreachable MCP server or a missing file is logged, never fatal.
 The Planner writes the gathered digest to `.brigade/dishes/<slug>/CONTEXT.md`.
 
+## Resource leases
+
+```json
+{
+  "leases": { "waitMinutes": 30 },
+  "resources": [{ "name": "gpu", "kind": "capacity", "limit": 1, "unit": "slots" }]
+}
+```
+
+Some work needs a scarce thing that several dishes share: a GPU, a render slot, a spending
+budget. A station lists those in `resources` (`kind` is `mutex`, `capacity` or `budget`),
+and a plan adds its own budgets, approved with the plan. Each plan item names the resources it
+uses. Execute then never runs items past a resource's capacity or budget, and the cook running
+an item holds a `brigade-coord` lease, so other dishes see the hold.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `leases.waitMinutes` | `30` | how long an item waits for a resource other dishes hold before execute reports it blocked |
+
+Waiting on another item of the same dish never times out, since that item always finishes. A
+budget that runs out blocks only the items that draw on it; the rest of the dish carries on,
+and nobody is asked for more budget mid-dish. `doctor` rejects a `waitMinutes` that is not a
+number above 0. `brigade-coord res-status` shows every resource, what is left and who holds it
+(see [Scripts](scripts.md#brigade-coord)).
+
 ## Review dimensions
 
 `review.dimensions` follows the same merge-by-`id` shape for the eight lenses of

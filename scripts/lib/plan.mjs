@@ -12,11 +12,21 @@
 // parsePlan(text) -> {
 //   frontmatter: { [key]: string },   // top-level scalar keys, unquoted
 //   items: [{ slug, status, depends_on, files, heavy, contract, kind?,   // kind only when written
+//             resources?, outputs?, recipe?, recipe_sha256?,             // each only when written
 //             attempts: [{ model, trigger, result, cause, reason }] }],
+//   budgets?: [{ name, limit, unit }],   // only when the frontmatter writes `budgets`
+//   disposableCaches?: [string],         // only when it writes `disposable_caches`
 //   parked: [{ id, question, reopensAt, raised }],
 //   packets: [slug],                  // every `## Packet: <slug>` heading
 //   errors: [string],
 // }
+//
+// The resource fields keep a wrong shape where the validator can see it instead of dropping
+// it: a resource or budget entry that is not a mapping is null, a path entry that is not a
+// string is null, and an amount or limit that is not a number is NaN. A resource's amount is
+// 1 when left out and a budget's unit is '' when left out. Resource and budget entries carry
+// the same non-enumerable `raw` as items, so a caller can tell a key left out from one left
+// empty.
 
 // Walks YAML text and returns { depth, text }: `depth` is the net count of open flow brackets
 // outside quotes and comments, `text` the input with each comment cut to its line's end and
@@ -292,6 +302,28 @@ const withRaw = (record, source) => {
   for (const [k, v] of Object.entries(source)) raw[k] = flowText(v)
   return Object.defineProperty(record, 'raw', { value: raw, enumerable: false })
 }
+
+// A number written as plain text (`2`, `0.5`, `1e3`), or NaN for anything else, so the
+// validator can say the value is wrong instead of the parser guessing a number.
+const num = (v) => (typeof v === 'string' && /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v.trim()) ? Number(v.trim()) : NaN)
+
+// A list value as an array. One scalar stands for a list of one, like `files: a.ts`; an empty
+// value is an empty list; a mapping is a list of one wrong entry, which `each` turns into null.
+const listOf = (v) => (Array.isArray(v) ? v : v === '' || v === undefined ? [] : [v])
+
+// Path lists (outputs, disposable caches): strings kept as written, empty ones included so the
+// validator can reject them, anything else null.
+const pathList = (v) => listOf(v).map((x) => (typeof x === 'string' ? x : null))
+
+// Item resources: { name, amount }, amount 1 when left out.
+const resourceList = (v) => listOf(v).map((r) =>
+  isMap(r)
+    ? withRaw({ name: str(r.name), amount: r.amount === undefined || r.amount === '' ? 1 : num(r.amount) }, r)
+    : null)
+
+// Plan budgets: { name, limit, unit }, limit NaN and unit '' when left out.
+const budgetList = (v) => listOf(v).map((b) =>
+  isMap(b) ? withRaw({ name: str(b.name), limit: num(b.limit), unit: str(b.unit) }, b) : null)
 const lineOf = (list, k) => (list && list.lines && list.lines[k] ? ` (frontmatter line ${list.lines[k]})` : '')
 
 function normaliseAttempt(a, errors, where) {
@@ -324,6 +356,11 @@ function normaliseItem(raw, errors, n, at) {
   }
   // Only set when the item writes one, so a plan without kinds parses exactly as before.
   if (typeof raw.kind === 'string' && raw.kind.trim() !== '') item.kind = raw.kind.trim()
+  // The same goes for what an item uses and makes: each field only when the item writes it.
+  if (raw.resources !== undefined) item.resources = resourceList(raw.resources)
+  if (raw.outputs !== undefined) item.outputs = pathList(raw.outputs)
+  if (raw.recipe !== undefined) item.recipe = str(raw.recipe)
+  if (raw.recipe_sha256 !== undefined) item.recipe_sha256 = str(raw.recipe_sha256)
   return withRaw(item, raw)
 }
 
@@ -392,6 +429,10 @@ export function parsePlan(text) {
             })
           }
         }
+        // Budgets and disposable caches are plan-wide; like the item fields, they are only set
+        // when written, so a plan without them parses to the same shape as before.
+        if (top.budgets !== undefined) result.budgets = budgetList(top.budgets)
+        if (top.disposable_caches !== undefined) result.disposableCaches = pathList(top.disposable_caches)
       }
     }
     let fenced = false

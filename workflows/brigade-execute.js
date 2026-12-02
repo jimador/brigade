@@ -278,7 +278,7 @@ function validateArgs(spec, A) {
 // pins that a malformed one leaves every prompt as it was rather than stopping the run.
 const ARGS_EXECUTE = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', deliveryBranch: 'string', deliverySlug: 'string', items: 'array', gate: 'string[]' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean', budgets: 'array', resourceStatus: 'object' },
 }
 const ARGS_RESEARCH = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', questions: 'array' },
@@ -688,7 +688,7 @@ returning a path you did not actually write is a failed attempt.
 An Inspector will read that report and write its verdict to: ${verdictPath}
 
 Verification gate — run every command, paste the real output as evidence:
-${gateBlock(item)}
+${gateBlock(item)}${resourceBlock(item)}
 ${findingsHistoryBlock(findingsHistory)}
 ${ledgerBlock(item, attemptIndex)}
 THE PACKET (your entire contract):
@@ -1196,6 +1196,289 @@ const withLandLock = (landFn) => {
   return turn
 }
 
+// ---- Resource capacity and budgets ----
+//
+// An item can use shared resources (a GPU, a render slot, a spending budget). Execute never
+// runs items past a resource's capacity or budget: it counts holds in-process, the way the cook
+// semaphore above counts cooks, and the cook running an item takes and releases the matching
+// brigade-coord lease, so other dishes see the hold too. A resource name on an item means the
+// plan's budget of that name first (args.budgets, leased per dish as <dish>.<name>), then its
+// station's `resources` entry (shared by every dish under its own name). With no resources
+// anywhere, nothing here runs and every prompt reads as before.
+//
+// The counts start from `brigade-coord res-status --json`, which the planner passes as
+// args.resourceStatus, so a re-invoked dish sees what earlier runs and other dishes still hold
+// and what budgets already spent. An item that would go past a budget, or needs more than a
+// resource's whole limit, is blocked at once and the rest of the dish carries on. An item
+// waiting on another item of this run waits until that one is done; one waiting on holds other
+// dishes own polls every few minutes and is blocked after leases.waitMinutes (default 30).
+
+const resourceConfig = () => (A.overrides && A.overrides.config ? A.overrides.config : A.overrides || {})
+const LEASE_WAIT_MINUTES = (() => {
+  const leases = resourceConfig().leases
+  const minutes = leases && leases.waitMinutes
+  return typeof minutes === 'number' && minutes > 0 ? minutes : 30
+})()
+const RESOURCE_POLL_MINUTES = Math.min(5, LEASE_WAIT_MINUTES)
+const COORD = A.validator
+  ? `'${String(A.validator).replace(/\/[^/]*$/, '')}/brigade-coord'`
+  : '"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord"'
+const resourceRunDir = (item) => `${A.dishDir}/runs/${item.slug}`
+const sameDir = (a, b) => String(a || '').replace(/\/+$/, '') === String(b || '').replace(/\/+$/, '')
+
+function planBudgets() {
+  return Array.isArray(A.budgets) ? A.budgets.filter((b) => b && typeof b.name === 'string') : []
+}
+
+function stationResources(stationId) {
+  const config = !stationId || stationId === DISH_STATION ? resourceConfig() : stationConfig(stationId)
+  return Array.isArray(config.resources) ? config.resources : []
+}
+
+// What one resource name means for one item, or null when nothing defines it.
+function resourceDefinition(item, name) {
+  const budget = planBudgets().find((b) => b.name === name)
+  if (budget) return { name, lease: `${dishSlug()}.${name}`, kind: 'budget', limit: Number(budget.limit), unit: budget.unit || null }
+  const resource = stationResources(stationOf(item)).find((r) => r && r.name === name)
+  if (!resource) return null
+  return { name, lease: name, kind: resource.kind, limit: resource.kind === 'mutex' ? 1 : Number(resource.limit), unit: resource.unit || null }
+}
+
+// The resources one item needs, with any problem that makes the item impossible to run.
+function resourceNeeds(item) {
+  const needs = []
+  const errors = []
+  const listed = item && Array.isArray(item.resources) ? item.resources : []
+  for (const entry of listed) {
+    const name = entry && typeof entry.name === 'string' ? entry.name : ''
+    const amount = entry && entry.amount != null ? Number(entry.amount) : 1
+    const def = name ? resourceDefinition(item, name) : null
+    if (!def) {
+      errors.push(`item ${item.slug} uses resource ${JSON.stringify(name)}, which no plan budget or station resource defines`)
+      continue
+    }
+    if (!(amount > 0)) errors.push(`item ${item.slug} needs a positive amount of ${name}`)
+    else if (!['mutex', 'capacity', 'budget'].includes(def.kind)) errors.push(`resource ${name} has kind ${JSON.stringify(def.kind)}; use mutex, capacity or budget`)
+    else if (!(def.limit > 0)) errors.push(`resource ${name} has no positive limit`)
+    else if (def.kind === 'mutex' && amount !== 1) errors.push(`item ${item.slug} needs ${amount} of mutex ${name}; a mutex is held whole`)
+    else {
+      const same = needs.find((n) => n.lease === def.lease)
+      if (same) same.amount += amount
+      else needs.push({ ...def, amount })
+    }
+  }
+  return { needs, errors }
+}
+
+function resourceErrors(items) {
+  return (Array.isArray(items) ? items : []).flatMap((item) => (item ? resourceNeeds(item).errors : []))
+}
+
+// In-process state per lease: held by items of this run, held by anyone else, and drawn so far.
+const RESOURCES = {}
+let resourceStatus = A.resourceStatus && Array.isArray(A.resourceStatus.resources) ? A.resourceStatus : { resources: [] }
+const ownRunDirs = () => (Array.isArray(A.items) ? A.items : []).filter(Boolean).map(resourceRunDir)
+
+// Reads one lease's line from res-status: holds by other dishes (or earlier, dead runs of
+// items that are not ours now) count as taken, and a budget starts from what is already drawn.
+// A record whose kind, limit or unit disagrees with this dish's declaration blocks its items,
+// because the cook's acquire would be refused anyway.
+function seedResource(state, def) {
+  const entry = resourceStatus.resources.find((r) => r && r.name === def.lease)
+  if (!entry) return
+  if (entry.invalid) {
+    state.mismatch = 'has an unreadable lease record; run brigade-coord res-status'
+    return
+  }
+  if (entry.kind !== def.kind || Number(entry.limit) !== def.limit || (def.unit && entry.unit !== def.unit)) {
+    state.mismatch = `is recorded as ${entry.kind} with limit ${entry.limit}${entry.unit ? ` ${entry.unit}` : ''}, but this dish declares ${def.kind} with limit ${def.limit}${def.unit ? ` ${def.unit}` : ''}`
+    return
+  }
+  state.mismatch = null
+  const mine = ownRunDirs()
+  const holds = Array.isArray(entry.holds) ? entry.holds : []
+  state.external = holds.filter((h) => !mine.some((dir) => sameDir(dir, h.run_dir))).reduce((sum, h) => sum + (Number(h.amount) || 0), 0)
+  if (def.kind === 'budget') state.drawn = Math.max(Number(entry.drawn) || 0, state.seedDrawn + state.ownDrawn)
+}
+
+function resourceState(def) {
+  if (!RESOURCES[def.lease]) {
+    RESOURCES[def.lease] = { held: 0, external: 0, drawn: 0, seedDrawn: 0, ownDrawn: 0, mismatch: null }
+    seedResource(RESOURCES[def.lease], def)
+    RESOURCES[def.lease].seedDrawn = RESOURCES[def.lease].drawn
+  }
+  return RESOURCES[def.lease]
+}
+
+const unitText = (need) => (need.unit ? ` ${need.unit}` : '')
+
+// Why an item can never get its resources in this run, or null.
+function resourceRefusal(needs) {
+  for (const need of needs) {
+    const state = resourceState(need)
+    if (state.mismatch) return `resource ${need.name} ${state.mismatch}`
+    if (need.kind === 'budget' && state.drawn + need.amount > need.limit) {
+      return `budget ${need.name} is spent: ${Math.max(0, need.limit - state.drawn)} of ${need.limit}${unitText(need)} left, and the item needs ${need.amount}`
+    }
+    if (need.kind !== 'budget' && need.amount > need.limit) return `the item needs ${need.amount} of ${need.name}, more than its whole limit of ${need.limit}${unitText(need)}`
+  }
+  return null
+}
+
+const resourceFits = (need) => {
+  const state = resourceState(need)
+  return need.kind === 'budget' ? state.drawn + need.amount <= need.limit : state.external + state.held + need.amount <= need.limit
+}
+// True when the room this need is waiting for is held by items of this run, which always finish.
+const freesInRun = (need) => {
+  const state = resourceState(need)
+  return need.kind !== 'budget' && state.held > 0 && state.external + need.amount <= need.limit
+}
+
+let resourceWaiters = []
+const nextResourceRelease = () => new Promise((resolve) => { resourceWaiters.push(resolve) })
+const wakeResourceWaiters = () => {
+  const waiting = resourceWaiters
+  resourceWaiters = []
+  for (const resolve of waiting) resolve()
+}
+
+const resourcePollPrompt = () => `
+You are the Steward checking shared resources for an item that is waiting on other dishes.
+Run exactly this one command, with a Bash timeout of 600000 ms, and change nothing:
+
+  sleep ${RESOURCE_POLL_MINUTES * 60}; ${COORD} --repo '${A.repoRoot}' res-status --json
+
+Return ok: true with the command's JSON output, exactly as printed, as detail. If it fails,
+return ok: false with the error as detail.
+`
+
+// One poll at a time, shared by every waiting item: a steward sleeps, then reads res-status.
+let resourcePoll = null
+let resourcePolls = 0
+function pollResources() {
+  if (!resourcePoll) {
+    resourcePolls += 1
+    resourcePoll = stewardAgent(`resources:poll:${resourcePolls}`, 'Cook', resourcePollPrompt(), SCHEMA_STEWARD_RETURN)
+      .then((out) => {
+        const text = out && typeof out.detail === 'string' ? out.detail : ''
+        const start = text.indexOf('{')
+        const end = text.lastIndexOf('}')
+        let parsed = null
+        try {
+          parsed = start >= 0 && end > start ? JSON.parse(text.slice(start, end + 1)) : null
+        } catch {
+          parsed = null
+        }
+        if (parsed && Array.isArray(parsed.resources)) {
+          resourceStatus = parsed
+          for (const lease of Object.keys(RESOURCES)) {
+            const def = { lease, ...RESOURCES[lease].def }
+            if (RESOURCES[lease].def) seedResource(RESOURCES[lease], def)
+          }
+        } else {
+          blog('planner', `resource poll returned no res-status JSON: ${text.split('\n')[0].slice(0, 160)}`)
+        }
+      })
+      .finally(() => { resourcePoll = null })
+  }
+  return resourcePoll
+}
+
+// Waits until every resource the item needs has room, then counts the item's holds. Returns
+// { needs } when it may run (needs is empty for an item with no resources), or { blocked }.
+async function takeResources(item) {
+  const { needs } = resourceNeeds(item)
+  if (!needs.length) return { needs }
+  for (const need of needs) resourceState(need).def = { name: need.name, kind: need.kind, limit: need.limit, unit: need.unit }
+  let waited = 0
+  let said = false
+  for (;;) {
+    const refusal = resourceRefusal(needs)
+    if (refusal) return { blocked: refusal }
+    if (breakerTripped) return { blocked: `circuit breaker: ${breakerReason}` }
+    if (needs.every(resourceFits)) {
+      for (const need of needs) {
+        const state = resourceState(need)
+        if (need.kind === 'budget') {
+          state.drawn += need.amount
+          state.ownDrawn += need.amount
+        } else {
+          state.held += need.amount
+        }
+      }
+      return { needs }
+    }
+    const busy = needs.filter((need) => !resourceFits(need)).map((need) => need.name).join(', ')
+    if (needs.every((need) => resourceFits(need) || freesInRun(need))) {
+      if (!said) blog('cook', `${item.slug} waits for ${busy}, held by another item of this dish`)
+      said = true
+      await nextResourceRelease()
+      continue
+    }
+    if (waited >= LEASE_WAIT_MINUTES) {
+      return { blocked: `waited ${waited} minutes for ${busy}, held by other dishes (leases.waitMinutes is ${LEASE_WAIT_MINUTES}); see brigade-coord res-status` }
+    }
+    blog('cook', `${item.slug} waits for ${busy}, held by other dishes (${waited} of ${LEASE_WAIT_MINUTES} minutes)`)
+    await pollResources()
+    waited += RESOURCE_POLL_MINUTES
+  }
+}
+
+const resourceAcquireLine = (need, item) => `${COORD} --repo '${A.repoRoot}' res-acquire ${need.lease} ${dishSlug()} --kind ${need.kind} --amount ${need.amount}${need.kind === 'mutex' ? '' : ` --limit ${need.limit}`}${need.unit ? ` --unit '${need.unit}'` : ''} --run-dir '${resourceRunDir(item)}'`
+const resourceReleaseLine = (need, item) => `${COORD} --repo '${A.repoRoot}' res-release ${need.lease} ${dishSlug()} --run-dir '${resourceRunDir(item)}'`
+
+// The lease lines added to a cook's prompt, or '' for an item with no resources.
+function resourceBlock(item) {
+  const { needs } = resourceNeeds(item)
+  if (!needs.length) return ''
+  return `
+
+SHARED RESOURCES: this item uses resources other dishes may hold too. The workflow has
+checked there is room; the lease is what makes the hold real. Before your first edit, take
+every lease below, in order:
+${needs.map((need) => `  ${resourceAcquireLine(need, item)}`).join('\n')}
+If an acquire exits non-zero it was refused: run the res-release line of every lease you
+already took, do no work, and return status: blocked with a blockedReason that starts
+"resource refused:" followed by the command's output. Never retry a refused acquire and never
+lease under another name.
+While you work, run touch '${resourceRunDir(item)}/heartbeat' after each verification command.
+Before you return, done or blocked, release every lease you took:
+${needs.map((need) => `  ${resourceReleaseLine(need, item)}`).join('\n')}`
+}
+
+// A proxy runs a background job and owns its leases through the job's run folder, so execute
+// leaves them to it (and to brigade-coord res-break --dead once the run is over).
+const isProxyAgent = (agentType) => /proxy/i.test(String(agentType || ''))
+
+const resourceReleasePrompt = (item, needs) => `
+You are the Steward cleaning up after a cook that ended without returning (it died or ran out
+of turns), so the shared resource leases it took may still be held. Run each line once and
+change nothing else. Exit code 4 means that lease was never taken or is already released,
+which is fine.
+
+${needs.map((need) => `  ${resourceReleaseLine(need, item)}`).join('\n')}
+
+Return ok: true when every line exited 0 or 4, with their output as detail; otherwise
+ok: false with the failing output as detail.
+`
+
+// Gives back what takeResources counted once a cook attempt is over: capacity returns, a budget
+// stays drawn. When the cook died or hit its turn cap it never released its file leases, so a
+// steward releases them here, unless the item ran on a proxy, which owns its own.
+async function giveBackResources(item, taken, cookResult, agentType, attemptIndex) {
+  if (!taken || !taken.needs || !taken.needs.length) return
+  for (const need of taken.needs) {
+    if (need.kind !== 'budget') resourceState(need).held -= need.amount
+  }
+  wakeResourceWaiters()
+  if (cookResult || isProxyAgent(agentType)) return
+  const out = await stewardAgent(`resources:release:${item.slug}:${attemptIndex}`, 'Cook', resourceReleasePrompt(item, taken.needs), SCHEMA_STEWARD_RETURN)
+  blog('steward', out && out.ok
+    ? `released ${item.slug}'s resource leases after its cook ended without a result`
+    : `could not release ${item.slug}'s resource leases: ${out ? out.detail : 'no result'}; brigade-coord res-status shows them`)
+}
+
 // The runtime rejects agent() when a subagent ends without its structured return —
 // a turn cap hit mid-report, a dead agent, a schema it never called. One item's
 // rejection must not abort every other item in the run: guard each call so it
@@ -1331,6 +1614,14 @@ async function runItem(item, promises) {
       blog('blocked', `breaker tripped mid-ladder: stopping ${item.slug} after attempt ${i}`)
       break
     }
+    // Shared resources: an item that can never get them stops before its worktree is made.
+    const resourceStop = resourceRefusal(resourceNeeds(item).needs)
+    if (resourceStop) {
+      status = 'blocked'
+      blockedReason = resourceStop
+      blog('blocked', `blocked ${item.slug}: ${blockedReason}`)
+      break
+    }
     if (i === 0) {
       blog('steward', `dispatch ${item.slug}: preparing worktree`)
       const creation = await guarded(`steward-create:${item.slug}`, () => structuredAgent(stewardCreatePrompt(workspace), {
@@ -1352,6 +1643,13 @@ async function runItem(item, promises) {
     const agentType = ladder[i]
     blog('cook', `dispatch ${item.slug}: cook attempt ${i + 1} (${agentType})`)
     emit(i === 0 ? 'dispatched' : 'rework', { role: 'cook', item: item.slug, attempt: i + 1, station: stationOf(item), kind: item.kind, status: 'cooking', artifactPath: reportPath })
+    const taken = await takeResources(item)
+    if (taken.blocked) {
+      status = 'blocked'
+      blockedReason = taken.blocked
+      blog('blocked', `blocked ${item.slug}: ${blockedReason}`)
+      break
+    }
     await acquireCookSlot()
     let cookResult
     try {
@@ -1369,6 +1667,7 @@ async function runItem(item, promises) {
     } finally {
       releaseCookSlot()
     }
+    await giveBackResources(item, taken, cookResult, agentType, i)
 
     if (!cookResult) {
       attempts.push({ agentType, result: 'failed', cause: 'no-result' })
@@ -1657,7 +1956,7 @@ async function runBusser(results) {
 
 async function runAll(items) {
   if (!ARGS_CHECK.ok) return invalidArgs()
-  const routeErrors = [...(WORKTREES.error ? [WORKTREES.error] : []), ...KIND_ERRORS]
+  const routeErrors = [...(WORKTREES.error ? [WORKTREES.error] : []), ...KIND_ERRORS, ...resourceErrors(items)]
   if (routeErrors.length) return refuseRoute(routeErrors)
   const promises = {}
   for (const item of items) {

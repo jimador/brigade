@@ -1324,6 +1324,15 @@ function validate() {
       }
     }
   }
+  // Resource leases: how many minutes an item may wait for a resource other dishes hold.
+  const leases = config.leases
+  if (leases != null) {
+    if (!isPlainObject(leases)) {
+      problems.push({ layer: 'merged', file: null, problem: 'leases must be an object with waitMinutes' })
+    } else if (typeof leases.waitMinutes !== 'number' || !(leases.waitMinutes > 0)) {
+      problems.push({ layer: 'merged', file: null, problem: 'leases.waitMinutes must be a number above 0' })
+    }
+  }
   // Every verdict comes from a fresh sonnet-or-stronger session, so a haiku-class model is refused
   // for the inspector and in any reviewer command.
   const HAIKU = /haiku/i
