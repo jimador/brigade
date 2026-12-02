@@ -2,9 +2,9 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "brigade",
   "displayName": "Brigade",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "types": "./types/index.d.ts",
-  "description": "Coordinate a fleet of cheap parallel coding agents from any ticket source (Notion, ClickUp, Obsidian vault boards, or a local folder of markdown files). Groom, design-swag, and cook tickets in git worktrees with tier-selected cooks, adversarial inspection, and a mandatory analyst retro. Settings, agent roles, and prompt overrides cascade across global, team, and repo-local layers.",
+  "description": "Coordinate a fleet of cheap parallel coding agents from any ticket source (Notion, ClickUp, Obsidian vault boards, or a local folder of markdown files). Groom, design-swag, and cook tickets in git worktrees with tier-selected cooks, adversarial inspection, and a mandatory analyst retro. Stations shape the fleet to the kind of work: code and language stations, a media station with blind champion review, and text stations for planning work. Settings, agent roles, and prompt overrides cascade across global, team, and repo-local layers.",
   "author": {
     "name": "jimador"
   },
@@ -17,7 +17,8 @@
     "./workflows/brigade-review.js"
   ],
   "experimental": {
-    "monitors": "./monitors/monitors.json"
+    "monitors": "./monitors/monitors.json",
+    "evals": "./evals"
   },
   "keywords": [
     "agents",
@@ -29,7 +30,8 @@
     "obsidian",
     "tickets",
     "star tiers",
-    "design"
+    "design",
+    "stations"
   ],
   "userConfig": {
     "station": {
@@ -38,10 +40,27 @@
       "description": "Work-type profile used when neither the plan nor the repo config names one.",
       "options": [
         "code",
+        "home",
         "java",
-        "python"
+        "kotlin",
+        "lights",
+        "media",
+        "python",
+        "typescript"
       ],
       "default": "code"
+    },
+    "storeRoot": {
+      "type": "directory",
+      "title": "Store folder",
+      "description": "Where Brigade keeps large outputs outside git. Leave empty for .brigade/store in the repo.",
+      "required": false
+    },
+    "diskBudgetGb": {
+      "type": "number",
+      "title": "Store disk budget (GB)",
+      "description": "How much disk the artifact store may use before Brigade warns. Leave empty for no budget.",
+      "required": false
     }
   },
   "engines": {

@@ -76,38 +76,47 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
-### Unreleased
+### 0.56.0
 
-#### Quality bar and champion review (quality)
-
-- touches: none
-- what (quality bar): a new `quality_bar` artifact holds a station's rubric: dimensions with a
-  written anchor for each score from 1 to 5, reference examples, blockers and metric gates whose
-  names must be metrics of the station's kinds. A plan may lock one with `bar` and
-  `bar_sha256`; `brigade-validate` rejects a missing bar or a changed one, so a bar change after
-  approval is a plan change. A fill-in template ships at `skills/brigade/templates/quality-bar.md`.
-- what (blind comparison): the inspector gains a comparative mode that scores two outputs labelled
-  only A and B against the bar through one lens and rules WIN, LOSE or TIE without knowing which is
-  the current champion. Verdicts gain an optional `comparison` block, and locations may name a
-  media position such as `clip.mp4@00:03.2`.
-- what (champion review): new `brigade-champion` (`prepare`, `decide`, `record`, `current`)
-  seals a random pairing, decides a challenger against the champion with a fixed rule, and records
-  a `champion` record that promotes only a winner and keeps the previous champion as `superseded`.
-  For an item whose kind sets `compare: champion`, execute runs the judges (an agent or a local
-  command, with an optional label requirement and fallback) and records the result under the land
-  lock and a `champion.<target>` lease; its ledger carries `champion_review`, which the handoff
-  lists, showing only champions. New `brigade-judge-score` scores a judge against labelled pairs.
-- what (settings): `review.compare.critics`, `review.compare.gating` (default false) and
-  `review.compare.scoreRecord`. Only the operator turns gating on, after a passing judge score;
-  doctor notes gating without a passing record, and rejects a haiku-class comparison judge.
-- what (review): `/brigade:review`'s workflow accepts `{ kind: "outputs", ids, folder }` and
-  reviews stored outputs through the station's lenses, with no git; with
-  `review.outputsRead: metadata` it never reads media bytes.
-- find: none (existing plans, verdicts and review reports validate unchanged).
-- touches: none
-
-#### jobs
-
+- touches: dishes
+- what (artifact store): the new `brigade-store` script keeps large outputs out of git, as plain
+  files under `store.root` (default `.brigade/store` in the main checkout, shared by every
+  worktree): content by sha256, an append-only `manifest.jsonl` with each output's retention
+  class, dish, item and name, and free-text labels in `labels.jsonl`. Commands: `classes`,
+  `put`, `get`, `label`, `labels`, `list`, `du`, `prune`, `root` and `recover-lock`. Only
+  the `intermediate` and `lost` classes can ever be pruned.
+- what (settings): new keys `store.root`, `store.budgetGb` (a station's `storage.budgetGb`
+  wins) and `leases.staleAfterMinutes`, all checked by `doctor`. The plugin's `/config` menu
+  can set the store folder and disk budget, handed to scripts as `BRIGADE_USER_STORE_ROOT` and
+  `BRIGADE_USER_DISK_BUDGET_GB` at the same rank as the menu's station. `doctor` now also checks
+  the menu's values against the schema.
+- what (reports and scope): a cook report may list `artifacts` it stored; such a report may
+  leave out `branch` and have `files_changed: []`. `brigade-scope --report <file> --item
+  <slug>` flags a stored artifact outside the item's `outputs`. Existing reports validate
+  unchanged.
+- what (status): `brigade-status` adds a `## store` section (size by class against the budget)
+  and a `## resources` section (resource holds, `(stale)` past `leases.staleAfterMinutes`),
+  each only when there is something to show.
+- what (busser): for finished dishes the busser also prunes the store's `intermediate` and
+  `lost` objects the dish stored after it started, records `extra.bytes_freed_store`, removes
+  the plan's `disposable_caches`, lists other caches under the store's `cache/` folder with
+  their size, and measures `extra.budget_used_pct` against the store's budget when one is set.
+- what (resource leases): `brigade-coord` gains named resource leases: `res-acquire`,
+  `res-release`, `res-status` and `res-break --dead`, for `mutex`, `capacity` and `budget`
+  resources held by a dish and a run folder. Releasing or breaking a dish lease drops its
+  holds; `list` and `watch` show them in their own section. Nothing expires on a timer.
+- what (finding the repo): `brigade-coord` finds the same leases from a linked worktree or a
+  subfolder, takes `--repo <folder>`, and exits 6 with "no repository found" outside a repo
+  instead of reporting a missing lease.
+- what (plan resources): plan items may declare `resources`, `outputs`, `recipe` and
+  `recipe_sha256`; a plan may declare `budgets` and `disposable_caches`. `brigade-validate`
+  checks their shapes, the recipe hash, that every item resource is a plan budget or a station
+  resource, and keeps caches inside the repo. The plan summary at the planning checkpoint lists
+  budgets, recipes and caches.
+- what (execute): execute never runs items past a resource's capacity or budget, puts the lease
+  lines in each cook's prompt, releases a dead cook's leases, and blocks an item that waits on
+  other dishes longer than the new `leases.waitMinutes` setting (default 30). An exhausted
+  budget blocks only the items that draw on it.
 - what (jobs): long local jobs run without holding a turn. `scripts/brigade-job` launches a
   job detached in its own process group and tracks it through files in
   `.brigade/dishes/<dish>/runs/<id>/` (`pid`, `started`, `heartbeat`, `exit`), records it in
@@ -130,10 +139,28 @@ only versioned headings, so it is never applied before then.
   resource leases whose holder run is proven dead (through `brigade-coord res-break --dead`),
   and lists the Rex tabs the dish recorded, never closing one. The cleanup report adds
   `extra.stopped`, `extra.released` and `extra.tabs_listed`.
-- Plans without job items, and repos with no station, run exactly as before.
-#### Learning
-
-- touches: none
+- what (quality bar): a new `quality_bar` artifact holds a station's rubric: dimensions with a
+  written anchor for each score from 1 to 5, reference examples, blockers and metric gates whose
+  names must be metrics of the station's kinds. A plan may lock one with `bar` and
+  `bar_sha256`; `brigade-validate` rejects a missing bar or a changed one, so a bar change after
+  approval is a plan change. A fill-in template ships at `skills/brigade/templates/quality-bar.md`.
+- what (blind comparison): the inspector gains a comparative mode that scores two outputs labelled
+  only A and B against the bar through one lens and rules WIN, LOSE or TIE without knowing which is
+  the current champion. Verdicts gain an optional `comparison` block, and locations may name a
+  media position such as `clip.mp4@00:03.2`.
+- what (champion review): new `brigade-champion` (`prepare`, `decide`, `record`, `current`)
+  seals a random pairing, decides a challenger against the champion with a fixed rule, and records
+  a `champion` record that promotes only a winner and keeps the previous champion as `superseded`.
+  For an item whose kind sets `compare: champion`, execute runs the judges (an agent or a local
+  command, with an optional label requirement and fallback) and records the result under the land
+  lock and a `champion.<target>` lease; its ledger carries `champion_review`, which the handoff
+  lists, showing only champions. New `brigade-judge-score` scores a judge against labelled pairs.
+- what (settings): `review.compare.critics`, `review.compare.gating` (default false) and
+  `review.compare.scoreRecord`. Only the operator turns gating on, after a passing judge score;
+  doctor notes gating without a passing record, and rejects a haiku-class comparison judge.
+- what (review): `/brigade:review`'s workflow accepts `{ kind: "outputs", ids, folder }` and
+  reviews stored outputs through the station's lenses, with no git; with
+  `review.outputsRead: metadata` it never reads media bytes.
 - what (recipe ledger): `scripts/brigade-ledger` keeps an append-only recipe ledger for stations
   that experiment, one JSON line per run with the recipe, its hash, its parent, the delta and
   optional metric values. `lint` fails a run that changed a variable its experiment did not
@@ -154,20 +181,6 @@ only versioned headings, so it is never applied before then.
   `execute`, `handoff`, `retro`, `resumed`) to the dish's `events.jsonl` in the format execute
   writes, numbering on from the last line so seq stays monotonic across resumes, and forwards them
   to `events.sink` (a file, or a command run without a shell from a personal source only).
-#### Content
-
-- touches: none
-- what (stations): the plugin ships `typescript` and `kotlin` language stations beside `java` and
-  `python`, and two text stations, `home` (smart-home planning) and `lights` (a holiday light
-  show), each with guidance, a packet template, packet rules and one human apply step.
-  `brigade-config stations --json` adds `overrides` to each station, the top-level keys each of
-  its files sets, keyed by source; the field is additive, and
-  `schemas/brigade-stations.schema.json` describes the output. The /config menu's default
-  station, `code`, no longer beats a `station` named in `.brigade/config.md` or a base file.
-  The eval judge reasons before it rules, so it no longer contradicts its own reasoning.
-#### Media
-
-- touches: none
 - what (media station): the plugin ships a `media` station (`config/config-media.json` and its
   guidance `config/config-media.md`) for short video. Twelve kinds: identity, keyframe, i2v,
   v2v-insert, restore and audio run on the proxies with champion review; plate, asset3d, layout,
@@ -190,9 +203,14 @@ only versioned headings, so it is never applied before then.
   `identity`, each exit 3 when its tool is missing), the local judge (`judge`), and two bounded
   corrections (`sync-offset`, `beat-align`, exit 2 past their bound). No network, no model.
 - what (legacy install): `install.sh --legacy` copies the two media agents.
-#### Claude Code platform
-
-- touches: none
+- what (stations): the plugin ships `typescript` and `kotlin` language stations beside `java` and
+  `python`, and two text stations, `home` (smart-home planning) and `lights` (a holiday light
+  show), each with guidance, a packet template, packet rules and one human apply step.
+  `brigade-config stations --json` adds `overrides` to each station, the top-level keys each of
+  its files sets, keyed by source; the field is additive, and
+  `schemas/brigade-stations.schema.json` describes the output. The /config menu's default
+  station, `code`, no longer beats a `station` named in `.brigade/config.md` or a base file.
+  The eval judge reasons before it rules, so it no longer contradicts its own reasoning.
 - what (typed tools): with the hooks module loaded, Claude Code lists three read-only tools,
   `mcp__brigade__brigade_config`, `mcp__brigade__brigade_station` and
   `mcp__brigade__busser_dry_run`. Each runs the script it wraps (`brigade-config resolve --json`
@@ -223,57 +241,6 @@ only versioned headings, so it is never applied before then.
   version-control hooks are built but off, since that API is still experimental; set
   `BRIGADE_VCS_HOOKS=1` to try them. The busser's worktree removal now goes through one function.
 - what (evals): the busser agent's cases are also in the plugin eval suite as `evals/agent-*`.
-- find: none
-- change: none
-#### Store
-
-- touches: none
-- what (artifact store): the new `brigade-store` script keeps large outputs out of git, as plain
-  files under `store.root` (default `.brigade/store` in the main checkout, shared by every
-  worktree): content by sha256, an append-only `manifest.jsonl` with each output's retention
-  class, dish, item and name, and free-text labels in `labels.jsonl`. Commands: `classes`,
-  `put`, `get`, `label`, `labels`, `list`, `du`, `prune`, `root` and `recover-lock`. Only
-  the `intermediate` and `lost` classes can ever be pruned.
-- what (settings): new keys `store.root`, `store.budgetGb` (a station's `storage.budgetGb`
-  wins) and `leases.staleAfterMinutes`, all checked by `doctor`. The plugin's `/config` menu
-  can set the store folder and disk budget, handed to scripts as `BRIGADE_USER_STORE_ROOT` and
-  `BRIGADE_USER_DISK_BUDGET_GB` at the same rank as the menu's station. `doctor` now also checks
-  the menu's values against the schema.
-- what (reports and scope): a cook report may list `artifacts` it stored; such a report may
-  leave out `branch` and have `files_changed: []`. `brigade-scope --report <file> --item
-  <slug>` flags a stored artifact outside the item's `outputs`. Existing reports validate
-  unchanged.
-- what (status): `brigade-status` adds a `## store` section (size by class against the budget)
-  and a `## resources` section (resource holds, `(stale)` past `leases.staleAfterMinutes`),
-  each only when there is something to show.
-- what (busser): for finished dishes the busser also prunes the store's `intermediate` and
-  `lost` objects the dish stored after it started, records `extra.bytes_freed_store`, removes
-  the plan's `disposable_caches`, lists other caches under the store's `cache/` folder with
-  their size, and measures `extra.budget_used_pct` against the store's budget when one is set.
-#### Leases
-
-- touches: none
-- what (resource leases): `brigade-coord` gains named resource leases: `res-acquire`,
-  `res-release`, `res-status` and `res-break --dead`, for `mutex`, `capacity` and `budget`
-  resources held by a dish and a run folder. Releasing or breaking a dish lease drops its
-  holds; `list` and `watch` show them in their own section. Nothing expires on a timer.
-- what (finding the repo): `brigade-coord` finds the same leases from a linked worktree or a
-  subfolder, takes `--repo <folder>`, and exits 6 with "no repository found" outside a repo
-  instead of reporting a missing lease.
-- what (plan resources): plan items may declare `resources`, `outputs`, `recipe` and
-  `recipe_sha256`; a plan may declare `budgets` and `disposable_caches`. `brigade-validate`
-  checks their shapes, the recipe hash, that every item resource is a plan budget or a station
-  resource, and keeps caches inside the repo. The plan summary at the planning checkpoint lists
-  budgets, recipes and caches.
-- what (execute): execute never runs items past a resource's capacity or budget, puts the lease
-  lines in each cook's prompt, releases a dead cook's leases, and blocks an item that waits on
-  other dishes longer than the new `leases.waitMinutes` setting (default 30). An exhausted
-  budget blocks only the items that draw on it.
-- change: none. A plan without these fields runs exactly as before.
-
-#### Polish
-
-- touches: dishes
 - what (evidence): `brigade-evidence` (`classify`, `cover`) uses the active station's
   `evidence.kinds` on its own, so a station dish no longer has to pass `--station`. An explicit
   `--station` still wins, and the code station classifies exactly as before.
@@ -315,6 +282,8 @@ only versioned headings, so it is never applied before then.
   `BRIGADE_USER_*` setting first, so they pass from inside a session. Timing budgets stretch by
   machine load (`BRIGADE_TEST_TIME_SCALE` sets the factor), and the plugin tests run once more
   only when every failure is the kit's 5-second limit on a busy machine.
+- what (compatibility): plans, reports, verdicts and review reports written before this
+  version validate unchanged, and a repo with no station configured runs exactly as before.
 - find: open packets whose Conventions say "the session's mandated attribution trailer"; dishes
   with a `reports/*-cook.md.invalid` file, or a cook report with `reconstructed_by:`, whose item
   is `done` and does not list that report under `reconstructed:`.
@@ -322,7 +291,6 @@ only versioned headings, so it is never applied before then.
   drop the sentence. For a rebuilt report, add `reconstructed_by: steward` when it is missing
   and list `reports/<file>` under the item's `reconstructed:`; never delete the `.invalid`
   original.
-
 ### 0.55.0
 
 - touches: dishes
