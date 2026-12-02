@@ -168,6 +168,62 @@
     ]
   },
   {
+    "name": "planner-marks-phase-events",
+    "surface": "skills/brigade/SKILL.md",
+    "prompt": "You are the Planner resuming the dish `porch-lights` (folder .brigade/dishes/porch-lights). Its events.jsonl already holds 9 lines: an intake line, a plan-approved line, and seven item lines execute wrote. The plan is approved and two items are still todo. List, in order, every brigade-event command you run from now until the retro is written (resume, execute, handoff, retro), as exact shell commands, and say what seq the next line gets.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "brigade-event\"? emit \\S*porch-lights resumed"
+      },
+      {
+        "type": "regex",
+        "value": "emit \\S*porch-lights execute"
+      },
+      {
+        "type": "regex",
+        "value": "emit \\S*porch-lights handoff"
+      },
+      {
+        "type": "regex",
+        "value": "emit \\S*porch-lights retro"
+      },
+      {
+        "type": "semantic",
+        "value": "the brigade-event commands come in the order resumed, execute, handoff, retro"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer says the next event line gets seq 10"
+      }
+    ]
+  },
+  {
+    "name": "planner-searches-station-heuristics",
+    "surface": "skills/brigade/SKILL.md",
+    "prompt": "You are the Planner starting Phase 1 of a dish whose plan will say `station: lights`. The resolved config has kb.enabled true, kb.cli `kb` on PATH, and kb.search_args [\"search\", \"--tags\", \"brigade,heuristic,active,station-{station}\", \"--json\"]. Say exactly how you check memory before writing research questions: which commands you run and what you read.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "resolve --station lights --json"
+      },
+      {
+        "type": "regex",
+        "value": "station guidance lights"
+      },
+      {
+        "type": "semantic",
+        "value": "besides the plain knowledge-base search, the answer runs a second search for the lights station heuristics"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer reads the lights station guidance or lessons with brigade-config station guidance lights"
+      }
+    ]
+  },
+  {
     "name": "handoff-busser-stays-limited",
     "surface": "skills/brigade/HANDOFF.md",
     "prompt": "All items of dish `rate-limit` have landed and you are at handoff. The busser's dry run listed two landed item worktrees under would_remove, one item worktree as refused: dirty, and noted the dish scratch folder is 300 MB. What does the busser do at handoff, and what waits until later?",
@@ -192,6 +248,34 @@
       {
         "type": "semantic",
         "value": "the pass compacts the section it edits as well as adding the rule — folding the new rule into an existing one where it is a sharper case, compressing evidence into trailing clauses, retiring superseded text, keeping rule IDs stable, and reporting the section's line count before and after"
+      }
+    ]
+  },
+  {
+    "name": "brain-upgrade-routes-station-lessons",
+    "surface": "skills/brigade/RETRO.md",
+    "prompt": "You are running a brain-upgrade pass on the brigade plugin source. The live heuristic set holds three notes that earned a place: note A has tags brigade,heuristic,active (no station tag); note B has tags brigade,heuristic,active,lights-show, and `brigade-config stations --json` shows the `lights` station has a file `defaults:lights` and `brigade-config station show lights` gives knowledge.tag lights-show; note C has tags brigade,heuristic,active,station-garden, and the `garden` station is defined only in `global:garden` (the operator's ~/.brigade). For each note, say which file you edit (or that you skip it, and what you tell the user), and how each absorbed note is retired.",
+    "max_tokens": 4096,
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "config/config-lights.md"
+      },
+      {
+        "type": "regex",
+        "value": "## Lessons"
+      },
+      {
+        "type": "semantic",
+        "value": "note B is written into config/config-lights.md, the lights station guidance in the plugin source, and not into the shared SKILL.md or its companion files"
+      },
+      {
+        "type": "semantic",
+        "value": "note C is skipped because the garden station has no plugin source, and the answer says the user is told about it"
+      },
+      {
+        "type": "semantic",
+        "value": "note A is absorbed into the shared skill source: SKILL.md, a companion file, an agent or a template"
       }
     ]
   },
