@@ -76,6 +76,7 @@ export interface StationFields {
   resources?: Array<{ name: string; kind: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string }>
   storage?: { classes?: unknown; budgetGb?: number; minFreeGb?: number; patterns?: unknown }
   review?: {
+    compare?: Partial<ReviewCompare>
     lenses?: Array<{ id: string; title: string; lens: string }>
     bar?: unknown
     outputsRead?: 'full' | 'metadata'
@@ -132,7 +133,24 @@ export interface Policy {
   [key: string]: unknown
 }
 
+/**
+ * Champion review: how many comparative critics run, whether the judge's outcome gates a
+ * promotion, and the saved benchmark score that earns that right. Only the operator turns
+ * gating on, and only after brigade-judge-score passes on the judge.
+ */
+export interface ReviewCompare {
+  /** How many comparative critics run; null means one per station review lens. A whole number, 1 or more. */
+  critics: number | null
+  /** true lets the judge's outcome gate promotions; while false each promotion is marked judge unvalidated. */
+  gating: boolean
+  /** Path to a saved passing brigade-judge-score output; null when there is none. */
+  scoreRecord: string | null
+  [key: string]: unknown
+}
+
 export interface Review {
+  /** Champion review settings. */
+  compare: ReviewCompare
   dimensions: IdEntry[]
   redTeam: {
     required: boolean

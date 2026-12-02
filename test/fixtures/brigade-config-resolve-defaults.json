@@ -53,6 +53,11 @@
     "remotePr": true,
     "contextSources": [],
     "review": {
+      "compare": {
+        "critics": null,
+        "gating": false,
+        "scoreRecord": null
+      },
       "dimensions": [],
       "redTeam": {
         "required": true,
@@ -274,6 +279,9 @@
     "kb.ingest_args": "defaults",
     "worktreeRoot": "defaults",
     "remotePr": "defaults",
+    "review.compare.critics": "defaults",
+    "review.compare.gating": "defaults",
+    "review.compare.scoreRecord": "defaults",
     "review.redTeam.required": "defaults",
     "review.redTeam.findingFormat": "defaults",
     "review.redTeam.ruleNamespace": "defaults",
