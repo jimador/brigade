@@ -7,7 +7,7 @@ This page covers what Brigade needs, how to install and set it up, and what to d
 
 ## Requirements
 
-- **Claude Code** with plugin support. The live board pane (`/brigade-board`) also needs a build with mods (function hooks); everything else works without it.
+- **Claude Code** with plugin support. The live board pane (`/brigade-board`) also needs a Claude Code build that can load a plugin's hooks module, the code file a plugin runs inside the session. Every dish runs without it. [Troubleshooting](troubleshooting.md#the-brigade-tools-station-agents-or-station-guide-are-missing) shows how to check whether your build loads it.
 - **git**, for worktrees, branches and landing.
 - **Node**, for the helper scripts. They use only the Node standard library, so there is nothing to `npm install`.
 - **python3**, for the git-hygiene guard hook.
@@ -32,7 +32,7 @@ Working from a local clone, pass the clone's path to `marketplace add` instead. 
 claude --plugin-dir /path/to/brigade
 ```
 
-For environments without plugin support there is a legacy copy install, `./install.sh --legacy`, and `./install.sh --uninstall` removes it.
+For environments without plugin support, `./install.sh --legacy` copies the `brigade` and `groom` skills into `~/.claude/skills` and eleven agent files, listed in `install.sh`, into `~/.claude/agents`. Set `CLAUDE_DIR` to copy into another folder. A legacy install has no hooks, no slash commands, no workflow scripts, and no helper scripts. `./install.sh --uninstall` removes the copies.
 
 ## Set up a repo
 
