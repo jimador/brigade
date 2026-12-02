@@ -25,6 +25,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { budget } from '../timing.mjs'
 import {
   parseRoadmap, parseRoadmapFiles, children, ancestors, depth, descendants, findCycles, danglingRefs,
   leafReadiness, frontier, coverage, compareIds,
@@ -209,7 +210,7 @@ test('E1 hardening: findCycles answers a 40-node sparse acyclic graph fast and f
   const cycles = findCycles(m, probe)
   const ms = performance.now() - t0
   assert.deepEqual(cycles, [])
-  assert.ok(ms < 250, `40 nodes took ${ms.toFixed(1)} ms`)
+  assert.ok(ms < budget(250), `40 nodes took ${ms.toFixed(1)} ms, over ${budget(250)} ms`)
   assert.ok(probe.visits <= 2 * 40, `40 nodes took ${probe.visits} node visits`)
 })
 
@@ -219,7 +220,7 @@ test('E1 hardening: findCycles stays linear on a 200-node sparse acyclic graph',
   const t0 = performance.now()
   assert.deepEqual(findCycles(m, probe), [])
   const ms = performance.now() - t0
-  assert.ok(ms < 1000, `200 nodes took ${ms.toFixed(1)} ms`)
+  assert.ok(ms < budget(1000), `200 nodes took ${ms.toFixed(1)} ms, over ${budget(1000)} ms`)
   assert.ok(probe.visits <= 2 * 200, `200 nodes took ${probe.visits} node visits`)
 })
 

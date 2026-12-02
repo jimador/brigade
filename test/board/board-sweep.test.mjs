@@ -9,6 +9,7 @@ import { draw } from '../../hooks/board/lib/board-paint.mjs'
 import { arrange } from '../../hooks/board/lib/board-layout.mjs'
 import { cardLines } from '../../hooks/board/lib/stage.mjs'
 import { ROLES } from '../../hooks/board/lib/sprites.mjs'
+import { budget, budgetNote, timeScale } from '../timing.mjs'
 
 const DEFAULT_SEED = 20261002
 const SEED = seedFromEnv(process.env.BOARD_SWEEP_SEED)
@@ -18,8 +19,8 @@ const MAX_WIDTH = 160
 // At these widths every agent gets hovered; at every other width one of up to three chosen agents
 // does, taking turns, so each chosen one is hovered across the whole range and the gate stays fast.
 const FULL_HOVER_WIDTHS = new Set([24, 40, 60, 100, 124, 160])
-// A blow-up should fail the run, not hang it. The sweep takes about 10 seconds at best, and this
-// is four times that, rounded up.
+// A blow-up should fail the run, not hang it. The sweep takes about 10 seconds at best on a quiet
+// machine, and this is four times that, rounded up. A busy machine stretches it (test/timing.mjs).
 const BUDGET_MS = 40000
 // The sweep is drawn up to this many times, so a busy machine gets more than one chance.
 const RUNS = 5
@@ -301,10 +302,13 @@ function drawSweep() {
 // rather than a timeout; a sweep that never finishes still hits the timeout.
 before(() => {
   let drawn = null
-  const ms = fastestOf(RUNS, () => { drawn = drawSweep() }, BUDGET_MS)
+  const ms = fastestOf(RUNS, () => { drawn = drawSweep() }, budget(BUDGET_MS))
   sweep = { ...drawn, ms }
-  assert.ok(ms < BUDGET_MS, `drawing the sweep took ${Math.round(ms)} ms at best of ${RUNS}, over the ${BUDGET_MS} ms budget`)
-}, { timeout: (RUNS + 1) * BUDGET_MS })
+  // The load may have climbed while the sweep drew, so the larger reading counts.
+  const scale = timeScale()
+  const limit = budget(BUDGET_MS, scale)
+  assert.ok(ms < limit, `drawing the sweep took ${Math.round(ms)} ms at best of ${RUNS}, over the ${limit} ms budget (${budgetNote(scale)})`)
+}, { timeout: (RUNS + 1) * budget(BUDGET_MS, Math.max(2, timeScale())) })
 
 function* allFrames() {
   for (const c of sweep.cases) {

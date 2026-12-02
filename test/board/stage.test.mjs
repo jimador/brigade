@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { advance, settled, hitTest, kTokens, elapsed, cardLines } from '../../hooks/board/lib/stage.mjs'
+import { budget, budgetNote } from '../timing.mjs'
 
 // Runs `fn` `runs` times and gives back the fastest run in milliseconds. A busy machine only ever
 // makes a run slower, so the fastest one is the closest to what the code itself costs.
@@ -329,7 +330,7 @@ function sweepAll() {
 test(`seeded sweep: ${CASES} generated boards, no overlap at any tick, all settle (seed ${SEED})`, () => {
   const took = fastestOf(5, sweepAll)
   console.log(`sweep: ${CASES} cases, seed ${SEED}, ${Math.round(took)} ms at best of five`)
-  assert.ok(took < 20000, `sweep took ${Math.round(took)} ms at best of five`)
+  assert.ok(took < budget(20000), `sweep took ${Math.round(took)} ms at best of five, over ${budget(20000)} ms (${budgetNote()})`)
 })
 
 test('hitTest picks the later of two overlapping regions, and null outside both', () => {

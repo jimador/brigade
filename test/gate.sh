@@ -29,7 +29,7 @@ claude plugin validate .claude-plugin/plugin.json
 claude plugin validate .claude-plugin/marketplace.json
 node --test test/board/*.test.mjs
 node --test test/scripts/*.test.mjs
-claude plugin test .
+test/plugin-test.sh
 ./test/regression.sh
 
 echo "GATE OK"
