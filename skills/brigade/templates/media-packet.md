@@ -41,7 +41,7 @@ run and pasted the output below it). A command that was not checked is not a com
 
 | output | path or store id | retention class |
 | --- | --- | --- |
-| <name> | <path> | <champion, intermediate or scratch> |
+| <name> | <path> | <champion, final, evidence or intermediate> |
 
 ### Acceptance
 

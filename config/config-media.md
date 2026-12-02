@@ -26,8 +26,10 @@ and the final cut. It runs in git like every station, with large outputs in the 
 | qa | `brigade:brigade-media-cook`, with the rubric when hosted judging is allowed | no |
 
 asset3d and layout make guides with headless Blender and take the `blender` lease. Generation
-kinds take `gpu` capacity in GB. The station leaves the `gpu` and `disk` limits unset; set them
-in a local or team station file once you know the machine.
+kinds take `gpu` capacity in GB. The station leaves the `gpu` and `disk` limits unset, and execute
+refuses an item that declares one until it has a limit: set them in a local or team station file
+once you know the machine, for example `{ "resources": [{ "name": "gpu", "kind": "capacity", "limit": 96, "unit": "GB" }] }`
+in `.brigade/config.local-media.json`.
 
 ## Metrics
 

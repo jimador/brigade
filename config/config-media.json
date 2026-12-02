@@ -402,7 +402,12 @@
       {
         "id": "source",
         "keep": "forever",
-        "note": "Original footage and references. Never pruned."
+        "note": "Original footage and references."
+      },
+      {
+        "id": "final",
+        "keep": "forever",
+        "note": "Delivered cuts."
       },
       {
         "id": "champion",
@@ -415,14 +420,19 @@
         "note": "Previous champions, kept so a promotion can be undone."
       },
       {
-        "id": "intermediate",
-        "keep": "until handoff",
-        "note": "Frames, mattes and losing takes."
+        "id": "evidence",
+        "keep": "forever",
+        "note": "Contact sheets, metric files and verdicts behind a decision."
       },
       {
-        "id": "scratch",
-        "keep": "until the dish ends",
-        "note": "Temporary files a run leaves behind."
+        "id": "lost",
+        "keep": "until pruned",
+        "note": "Takes that lost a comparison."
+      },
+      {
+        "id": "intermediate",
+        "keep": "until pruned",
+        "note": "Frames, mattes and other working files."
       }
     ],
     "minFreeGb": 20,

@@ -10,6 +10,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { METRIC_IDS, thresholdProblem } from '../../scripts/lib/media-metrics.mjs'
+import { CLASSES } from '../../scripts/lib/store.mjs'
 
 const run = promisify(execFile)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -111,6 +112,11 @@ test('comp forbids the four shortcuts, in its kind and in its overlay', async ()
     assert.ok(comp.forbid.some((f) => re.test(f)), 'forbid misses ' + re)
     assert.match(overlay, re)
   }
+})
+
+test('the storage classes are the artifact store retention classes', async () => {
+  const { unset } = await cases
+  assert.deepEqual(unset.config.storage.classes.map((c) => c.id), CLASSES)
 })
 
 test('the kind overlays exist and their kinds point at them', async () => {

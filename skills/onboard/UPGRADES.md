@@ -78,7 +78,7 @@ only versioned headings, so it is never applied before then.
 
 ### Unreleased
 
-#### media
+#### Media
 
 - touches: none
 - what (media station): the plugin ships a `media` station (`config/config-media.json` and its
