@@ -116,7 +116,8 @@ operator, like a leftover dish lease.
 ## The wire contract
 
 The shared wire contract is the canonical paths and shapes in `SCHEMAS.md`: PLAN statuses,
-`reports/<item>-cook.md`, `reports/<item>-verdict.md`, `state/<item>.md`,
+`reports/<item>-cook.md`, `reports/<item>-verdict.md` (earlier attempts kept as
+`reports/<item>-verdict-<n>.md`), `state/<item>.md`,
 `wip/<delivery-slug>/<item>`, `<worktreeRoot>/<delivery-slug>--<item>`
 (the `worktreeRoot` setting, default `.brigade/worktrees`), and attempt records
 `{model, trigger, result}`. Runtime/model identifiers are opaque provenance strings;

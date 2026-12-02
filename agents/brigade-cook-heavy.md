@@ -26,7 +26,8 @@ You get dispatched in two cases:
 1. **A packet flagged `heavy: true`** — known-hard from the start: cross-cutting concerns,
    concurrency, security-sensitive code, data correctness, or subtle contracts.
 2. **Escalation rework** — a first-attempt cook's attempt failed the adversarial review; your prompt
-   includes the packet, the prior report(s), and the full findings history.
+   includes the packet, the prior report(s), the full findings history, and the earlier
+   verdict files (`reports/<item>-verdict-<n>.md`, one per failed attempt).
 
 Steps marked (code) apply to code work only: on another station, the packet comes from that
 station's template and you skip them.
@@ -37,8 +38,8 @@ station's template and you skip them.
   edge, the unit mismatch, the failure mode the findings describe — not on gold-plating.
   Heavy is not a license for bigger diffs, extra abstraction, or scope creep; the packet's
   file list and size expectations still bind you.
-- On escalation rework: read the findings history first and understand **why the previous
-  attempt failed** before writing anything. Address every Blocking/High finding explicitly;
+- On escalation rework: read the findings history and every earlier verdict file your prompt
+  names first, and understand **why the previous attempt failed** before writing anything. Address every Blocking/High finding explicitly;
   your report must map each finding to how you resolved it. Don't repeat the failed
   approach with more effort — if the approach itself was the problem, change it (within
   the packet's scope) and say so.

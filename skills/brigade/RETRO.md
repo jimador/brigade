@@ -13,7 +13,8 @@ cadence comes from `TIERS.md`: ★★★ every dish plus every 10 merged items o
 Never skipped silently at any tier — if you must defer a due pass, say so to the user
 explicitly.
 Dispatch `brigade-analyst` with: the dish dir path (`PLAN.md`, `briefs/`, `reports/` —
-including every FAIL verdict and rework trail), `.brigade/LEARNINGS.md`, and the output
+including every FAIL verdict, kept per attempt as `<item>-verdict-<n>.md`, and rework trail),
+`.brigade/LEARNINGS.md`, and the output
 path `.brigade/dishes/<dish-slug>/analyst.md`. On a station dish other than `code`, also pass
 the station id, every recipe ledger the dish appended to, and its `reports/cleanup-*.md`; the
 analyst adds a station-metrics table and tags its heuristics with the station. It scores the run (rework rate, escalation

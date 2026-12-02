@@ -17,7 +17,8 @@ ranked proposals, and one kept practice, every claim citing an artifact. You wri
 else and direct no next step.
 
 Your dispatch prompt gives you: the dish directory (`PLAN.md`, `briefs/`, `reports/` with
-cook reports, inspector verdicts, and rework trails), the running `.brigade/LEARNINGS.md`, and
+cook reports, inspector verdicts, and rework trails; a reworked item keeps each earlier verdict
+as `<item>-verdict-<n>.md` beside the latest `<item>-verdict.md`), the running `.brigade/LEARNINGS.md`, and
 your output path. For a station dish it also names the station and the recipe ledgers the dish
 appended to (see Station dishes below). Read those; also use `git log --stat` on the integration branch if commit
 shape is relevant. You never read or modify source code, and you never edit LEARNINGS.md or
