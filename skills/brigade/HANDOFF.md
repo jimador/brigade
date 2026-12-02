@@ -50,7 +50,8 @@ writer/consumer boundary. Its dispatch prompt demands the section 2 evidence tab
 
 Build the checklist (one row per acceptance criterion across all items, one row per `TP<k>`
 ticket test plan item by id, plus ticket-level success criteria) and dispatch `brigade-inspector` in Mode 4 with it, the delivery worktree,
-the gate commands, stage or run instructions when the deliverable runs, and the output path
+the gate commands, stage or run instructions when the deliverable runs, the earlier verdicts of
+reworked items (`reports/<item>-verdict-<n>.md`), and the output path
 `reports/acceptance-verdict.md`. Never run the pass yourself. The prompt requires:
 
 - Exactly one verdict per criterion: VERIFIED (human-openable evidence attached),
@@ -64,6 +65,8 @@ the gate commands, stage or run instructions when the deliverable runs, and the 
   from the documented empty state, drive the runbook, and watch the runtime path actually
   resolve and fire, writing a conforming report into `reports/`. Compile-and-install suites
   prove nothing about the runtime path; one live fire caught three demo-blocking defects.
+- Re-check every Blocking or High finding in an earlier verdict against the assembled dish: a
+  rework fixed it on its own branch, and a later item can undo the fix.
 - Re-read every deferral the intake or plan recorded against the diff the dish actually
   landed: a deferral judged reachability under the old code. A fix that made the deferred
   bug reachable, likelier, or worse makes it undeferrable — fold it in or block on it.
@@ -185,7 +188,7 @@ the acceptance pass or the evidence requirement.
 ## 5. Ticket and comment
 
 First rule every out-of-scope note. Collect the `## Out of scope` lines of every cook report and
-every out-of-scope finding in the verdicts, and add one `## Follow-ups` row each (`SCHEMAS.md`
+every out-of-scope finding in the verdicts (earlier attempts' `<item>-verdict-<n>.md` included), and add one `## Follow-ups` row each (`SCHEMAS.md`
 § plan): `filed` as a new ticket, `covered` by an existing ticket, or `dropped` with the reason.
 A filed ticket has a title, a goal, acceptance criteria, the board's backlog status, the same
 project, and a `related` link to this ticket; create it with the source adapter's create-ticket

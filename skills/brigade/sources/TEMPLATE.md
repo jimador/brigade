@@ -63,5 +63,8 @@ Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | 
   unshared board, wrong property name) and its fix. A silent no-op write is the worst bug a
   source adapter can have.
 - **One cheap read as the init smoke test** — name which op to use.
+- **Timestamps come from the clock.** Any timestamp an op writes (a comment line, a `created:`
+  date) comes from `date -u +%Y-%m-%dT%H:%M:%SZ`, run just before the write, never from memory.
+  A source that stamps comments itself needs nothing more.
 - The source holds **tickets, statuses, comments**. It does NOT hold the work-item DAG —
   that lives in `.brigade/dishes/<slug>/PLAN.md`. Don't invent per-source subtask handling.

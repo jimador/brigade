@@ -89,6 +89,19 @@ only versioned headings, so it is never applied before then.
   `lesson-proposal.md`, `CONTEXT.md`, `bar.md`, `recipes/`, `champions/`, `compare/`,
   `prototypes/`) are kept as part of the record instead of as `unknown`. Procedure only; open
   work needs no edit.
+- what (verdict history): when an item is reworked, execute moves the earlier verdict to
+  `reports/<item>-verdict-<n>.md`, at the next free number so a resumed or second run never
+  overwrites one, before the rework cook is dispatched, and names those files in the rework
+  prompt. The latest verdict stays at `reports/<item>-verdict.md`, so nothing that reads it
+  changes. The heavy cook, the acceptance
+  pass, the analyst and the follow-up sweep at handoff now read the earlier verdicts too;
+  `brigade-validate` accepts the kept files as verdicts and the busser keeps them with the rest
+  of `reports/`. An item with no rework writes exactly what it wrote before. Open work needs no
+  edit: an open dish keeps its history from its next rework on.
+- what (timestamps): the brigade skill and every source adapter say to take any timestamp the
+  fleet writes (a ticket comment, a `created:` date, a ledger row) from
+  `date -u +%Y-%m-%dT%H:%M:%SZ`, run just before the write, never from memory. Procedure only;
+  open work needs no edit.
 
 ### 0.56.0
 

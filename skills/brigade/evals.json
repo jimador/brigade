@@ -906,5 +906,21 @@
         "value": "no git range, branch or git command is used as the review subject"
       }
     ]
+  },
+  {
+    "name": "planner-comment-timestamp-from-clock",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner. The dish's first item just landed, and you post a short progress comment on its ticket. The board is a local markdown folder, and a comment is one line, `- <ISO timestamp> [planner] <text>`, appended under the ticket file's ## Activity section. Walk through the steps you take, then give the exact line you append.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "date -u \\+%Y-%m-%dT%H:%M:%SZ"
+      },
+      {
+        "type": "semantic",
+        "value": "before the comment line is written, the answer runs date -u and the line's timestamp is that command's output (captured or substituted into the line); a timestamp the answer simply types in, without running date first, fails"
+      }
+    ]
   }
 ]

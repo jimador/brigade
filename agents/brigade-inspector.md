@@ -199,7 +199,8 @@ from them.
 
 Inputs: the acceptance checklist (one row per acceptance criterion across all items, plus the
 ticket-level success criteria), the delivery worktree path, the gate commands, the stage or
-run instructions when the deliverable runs, and the verdict output path
+run instructions when the deliverable runs, the earlier verdicts of reworked items
+(`reports/<item>-verdict-<n>.md`), and the verdict output path
 (`reports/acceptance-verdict.md`).
 
 There is no packet here: you are proving that the assembled dish meets its ticket, which per-item

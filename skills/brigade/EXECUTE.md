@@ -88,7 +88,10 @@ fails is one warning and never fails the dish. The runtime has no clock, so `ts`
 
 The script runs the whole DAG: per-item worktree creation, the tier's escalation ladder
 (haiku retry → heavy cook, in order), adversarial review, linear rebase + fast-forward
-landing, cleanup, and a circuit breaker on repeated failure. It returns one ledger:
+landing, cleanup, and a circuit breaker on repeated failure. Before a rework cook it moves the
+earlier verdict to `reports/<item>-verdict-<n>.md` (`<n>` is the next free number) and names
+that file in the rework prompt, so `verdictPath` is always the latest verdict and the earlier ones
+stay beside it. It returns one ledger:
 `{ items: [{slug, status: 'done'|'rework-needed'|'blocked'|'blocked-on-dep'|'skipped'|'running'|'failed',
 attempts, landedRange, reportPath, verdictPath, findings, blockedReason}], stoppedEarly,
 reason }`.
@@ -137,7 +140,8 @@ record `landedRange` beside it when present, copy a non-empty `reconstructed` li
 item's `reconstructed:`, and transition a board-ticket item live per
 SKILL.md's Status mapping (in-progress → done, or → blocked), never batched. Then run the
 retro-readiness check: every `done` item has a populated `attempts:` entry in PLAN.md and
-both a surviving `reports/<item>-cook.md` and `reports/<item>-verdict.md` on disk —
+both a surviving `reports/<item>-cook.md` and `reports/<item>-verdict.md` on disk (a reworked
+item also keeps its earlier `reports/<item>-verdict-<n>.md` files; never delete them) —
 subagents have returned verdicts to the ledger without writing the file, leaving resume and
 retro blind on exactly the items most worth auditing. Reconstruct any missing artifact from
 the ledger's structured data (attributed as such) before the dish counts as retro-ready, and

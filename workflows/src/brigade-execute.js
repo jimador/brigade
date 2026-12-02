@@ -165,7 +165,7 @@ ${MD_SCHEMA_BLOCKS.ledger}
 `
 }
 
-const cookPrompt = (item, agentType, worktreePath, branch, reportPath, verdictPath, findingsHistory, attemptIndex) => `
+const cookPrompt = (item, agentType, worktreePath, branch, reportPath, verdictPath, findingsHistory, attemptIndex, keptVerdicts = []) => `
 You are cooking ONE work packet in an automated cook/inspect/land pipeline.
 
 WORKTREE (work ONLY here, never the main checkout): ${worktreePath}
@@ -181,7 +181,7 @@ An Inspector will read that report and write its verdict to: ${verdictPath}
 
 Verification gate — run every command, paste the real output as evidence:
 ${gateBlock(item)}${resourceBlock(item)}
-${findingsHistoryBlock(findingsHistory)}
+${findingsHistoryBlock(findingsHistory)}${earlierVerdictsBlock(keptVerdicts)}
 ${ledgerBlock(item, attemptIndex)}
 THE PACKET (your entire contract):
 
@@ -671,6 +671,44 @@ ok: false and change nothing. Write no other file.
 // Added to the second inspector's prompt when the first returned a verdict but no file.
 const redoInspectorSentence = (verdictPath) => `A previous inspector returned a verdict without writing ${verdictPath}. Review the diff yourself and write the file with your Write tool before returning; nothing lands without it.`
 
+// Where an earlier verdict is kept once a rework is on its way, so the rework's verdict never
+// writes over it: reports/<item>-verdict.md becomes reports/<item>-verdict-<n>.md. The steward
+// picks n on disk as the next free number, one above the highest kept file (1 when there is
+// none), so a resumed or second execute run never writes over a verdict an earlier run kept.
+const keptVerdictPrefix = (verdictPath) => verdictPath.replace(/\.md$/, '-')
+
+// The kept path the steward reported, or null when it kept nothing.
+const keptVerdictFrom = (detail, verdictPath) => {
+  const said = `kept: ${keptVerdictPrefix(verdictPath)}`
+  const at = detail.indexOf(said)
+  if (at < 0) return null
+  const n = detail.slice(at + said.length).match(/^(\d+)\.md/)
+  return n ? `${keptVerdictPrefix(verdictPath)}${n[1]}.md` : null
+}
+
+// Moves the verdict the last attempt left to the next free kept name. The latest verdict then
+// always sits at the usual path, and every earlier one survives beside it.
+const keepVerdictPrompt = (verdictPath) => {
+  const prefix = keptVerdictPrefix(verdictPath)
+  return `
+You are the Steward keeping an earlier inspector verdict before a rework is reviewed. Run
+exactly this one command and nothing else:
+
+n=1; for f in '${prefix}'*.md; do k=\${f#'${prefix}'}; k=\${k%.md}; case "$k" in ''|*[!0-9]*) ;; *) [ "$k" -ge "$n" ] && n=$((k + 1)) ;; esac; done; if [ -f '${verdictPath}' ] && [ ! -e '${prefix}'"$n".md ]; then mv '${verdictPath}' '${prefix}'"$n".md && printf 'kept: %s\\n' '${prefix}'"$n".md; else echo 'nothing to keep'; fi
+
+Return ok: true with the exact line it printed as detail. Never edit, copy over or delete
+any verdict file.
+`
+}
+
+// The earlier verdicts a rework cook reads in full before writing anything; the findings
+// above them in its prompt are only one-line summaries. Empty on a first attempt.
+const earlierVerdictsBlock = (keptVerdicts) => (keptVerdicts.length === 0 ? '' : `
+Earlier verdicts on this item, oldest first. Read each one in full before you write
+anything:
+${keptVerdicts.map((p) => `  ${p}`).join('\n')}
+`)
+
 // Every steward call after worktree creation goes through here: the staged-work commit,
 // landing, the verdict probe and the transcriber. The busser at handoff goes through it too,
 // with its own agent type: it is the same kind of mechanical shell work. Only the steward
@@ -1002,6 +1040,15 @@ async function giveBackResources(item, taken, cookResult, agentType, attemptInde
   blog('steward', out && out.ok
     ? `released ${item.slug}'s resource leases after its cook ended without a result`
     : `could not release ${item.slug}'s resource leases: ${out ? out.detail : 'no result'}; brigade-coord res-status shows them`)
+}
+
+// Keeps the verdict an earlier attempt left at verdictPath under the next free number, before a
+// rework writes a new one there. Returns the kept path when there is a file to read, else null.
+async function keepPreviousVerdict(item, verdictPath, attemptIndex) {
+  const out = await stewardAgent(`keep-verdict:${item.slug}:${attemptIndex}`, 'Cook', keepVerdictPrompt(verdictPath), SCHEMA_STEWARD_RETURN)
+  const detail = out && typeof out.detail === 'string' ? out.detail : ''
+  blog('steward', `keep verdict ${item.slug} before attempt ${attemptIndex + 1}: ${detail || 'steward returned no result'}`)
+  return keptVerdictFrom(detail, verdictPath)
 }
 
 // The runtime rejects agent() when a subagent ends without its structured return —
@@ -1394,6 +1441,7 @@ async function runItem(item, promises) {
 
   const attempts = []
   const findingsHistory = []
+  const keptVerdicts = []
   let landedRange = null
   let status = null
   let blockedReason = null
@@ -1435,6 +1483,12 @@ async function runItem(item, promises) {
       }
     }
 
+    // A rework keeps the verdict the attempt before it left, under the next free number.
+    if (i > 0) {
+      const kept = await keepPreviousVerdict(item, verdictPath, i)
+      if (kept) keptVerdicts.push(kept)
+    }
+
     const agentType = ladder[i]
     blog('cook', `dispatch ${item.slug}: cook attempt ${i + 1} (${agentType})`)
     emit(i === 0 ? 'dispatched' : 'rework', { role: 'cook', item: item.slug, attempt: i + 1, station: stationOf(item), kind: item.kind, status: 'cooking', artifactPath: reportPath })
@@ -1451,7 +1505,7 @@ async function runItem(item, promises) {
       cookResult = await guarded(`cook:${item.slug}:${i}`, () => structuredAgent(
         withWritingRules(
           withPromptOverrides(
-            cookPrompt(item, agentType, worktreePath, branch, reportPath, verdictPath, findingsHistory, i),
+            cookPrompt(item, agentType, worktreePath, branch, reportPath, verdictPath, findingsHistory, i, keptVerdicts),
             extrasFor(item).cook,
           ),
           WRITING,

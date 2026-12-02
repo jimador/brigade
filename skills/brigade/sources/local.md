@@ -35,7 +35,7 @@ created: 2026-07-06
 
 ## Activity
 
-- 2026-07-06T18:40Z [planner] Split from "auth cleanup" during grooming.
+- 2026-07-06T18:40:00Z [planner] Split from "auth cleanup" during grooming.
 ```
 
 `## Activity` is the comment thread: append-only, one `- <ISO timestamp> [<author>] <text>`
@@ -63,7 +63,8 @@ file is reported precisely (file + value), never skipped.
 ## Op 4 — Post a comment
 
 Append a timestamped line to `## Activity` (create the section if missing). Never rewrite
-existing Activity history.
+existing Activity history. Take the timestamp from `date -u +%Y-%m-%dT%H:%M:%SZ`, run just before
+you append, never from memory.
 
 ## UI samples (Designer)
 
@@ -74,7 +75,7 @@ inside `## UI samples` (SCHEMAS.md). Copy files in; never overwrite a different 
 ## Optional — Create a ticket
 
 Write a new file with the frontmatter above (slugified title as filename); refuse to
-overwrite an existing file. Used by idea intake, grooming splits and handoff follow-ups. A
+overwrite an existing file. `created:` is the date part of `date -u +%Y-%m-%dT%H:%M:%SZ`. Used by idea intake, grooming splits and handoff follow-ups. A
 follow-up sets `status: backlog` and `related: [<current ticket id>]`.
 
 Roadmap tickets (see `TEMPLATE.md` § Roadmap tickets) are created through this same op with
