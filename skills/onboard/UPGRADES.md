@@ -76,6 +76,20 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+#### Content
+
+- touches: none
+- what (stations): the plugin ships `typescript` and `kotlin` language stations beside `java` and
+  `python`, and two text stations, `home` (smart-home planning) and `lights` (a holiday light
+  show), each with guidance, a packet template, packet rules and one human apply step.
+  `brigade-config stations --json` adds `overrides` to each station, the top-level keys each of
+  its files sets, keyed by source; the field is additive, and
+  `schemas/brigade-stations.schema.json` describes the output. The /config menu's default
+  station, `code`, no longer beats a `station` named in `.brigade/config.md` or a base file.
+  The eval judge reasons before it rules, so it no longer contradicts its own reasoning.
+
 ### 0.55.0
 
 - touches: dishes
