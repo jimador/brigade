@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// brigade-media-check: the media station's checks and corrections, with no model and no
+// network. Every metric it prints is one JSON line: { name, value, unit, tool, tool_version }
+// plus pass when a threshold was given. A check whose local tool is missing prints
+// { name, unavailable: "<reason>" } and exits 3.
+//
+// Usage:
+//   brigade-media-check metrics [--json]
+//       the metric ids, their units and directions
+//   brigade-media-check qa <clip> --spec <json or file> [--cmd <recipe command>]
+//       format, size, fps, frame count, duration, black and frozen frames, cuts, loudness and
+//       true peak against the spec; with --cmd, also refuses a frame-rate chain using minterpolate
+//   brigade-media-check wer <clip> --script <text file> [--transcript <text file>]
+//   brigade-media-check syncnet <clip>
+//   brigade-media-check identity <reference image> <image or clip>
+//       optional local model checks (local Whisper, a lip sync model, image embeddings)
+//   brigade-media-check judge --bar <path> --a <pack> --b <pack> --lens <id> --out <verdict.md>
+//       a comparative verdict from a local vision runner on this machine
+//   brigade-media-check sync-offset <clip> <measurements.json> --max-ms <n> --out <file>
+//   brigade-media-check beat-align <music> <beats.json> <marks.json> --max-stretch <percent> --out <file>
+//       measured, bounded corrections
+//
+// Exit codes: 0 pass, 1 a check failed, 2 usage error or a correction past its bound or a
+// tool answer that could not be read, 3 a local tool or runner is unavailable.
+import { EXIT, METRICS, UsageError } from './lib/media-metrics.mjs'
+
+const COMMANDS = {
+  qa: () => import('./lib/media-qa.mjs'),
+  wer: () => import('./lib/media-adapters.mjs'),
+  syncnet: () => import('./lib/media-adapters.mjs'),
+  identity: () => import('./lib/media-adapters.mjs'),
+  judge: () => import('./lib/media-judge.mjs'),
+  'sync-offset': () => import('./lib/media-corrections.mjs'),
+  'beat-align': () => import('./lib/media-corrections.mjs'),
+}
+
+function usage() {
+  process.stderr.write('usage: brigade-media-check <metrics|' + Object.keys(COMMANDS).join('|') + '> ...\n')
+  return EXIT.usage
+}
+
+async function main(argv) {
+  const [command, ...rest] = argv
+  if (command === 'metrics') {
+    if (rest.includes('--json')) process.stdout.write(JSON.stringify(METRICS, null, 2) + '\n')
+    else for (const [id, m] of Object.entries(METRICS)) process.stdout.write(id + '\t' + m.unit + '\t' + m.direction + '\n')
+    return EXIT.ok
+  }
+  if (!command || !COMMANDS[command]) return usage()
+  const mod = await COMMANDS[command]()
+  return mod.run(command, rest)
+}
+
+main(process.argv.slice(2)).then(
+  (code) => { process.exitCode = code },
+  (err) => {
+    if (err instanceof UsageError) {
+      process.stderr.write('brigade-media-check: ' + err.message + '\n')
+      process.exitCode = EXIT.usage
+    } else {
+      process.stderr.write('brigade-media-check: ' + (err && err.stack || err) + '\n')
+      process.exitCode = EXIT.usage
+    }
+  },
+)
