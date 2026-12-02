@@ -343,11 +343,6 @@
       "present": false
     },
     {
-      "layer": "userConfig",
-      "file": null,
-      "present": true
-    },
-    {
       "layer": "team",
       "file": "<fixture>/brigade.config.json",
       "present": false
