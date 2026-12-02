@@ -76,6 +76,36 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+- touches: none
+
+#### jobs
+
+- what (jobs): long local jobs run without holding a turn. `scripts/brigade-job` launches a
+  job detached in its own process group and tracks it through files in
+  `.brigade/dishes/<dish>/runs/<id>/` (`pid`, `started`, `heartbeat`, `exit`), records it in
+  the dish's `processes.jsonl`, and reports `status` (running, done, dead, stalled,
+  timed-out), `kill`s only a run folder it can prove is its own, and `watch --all`es every run.
+  A new plugin monitor, `job-watch`, runs `brigade-job watch --all` and prints a line when a
+  job changes state.
+- what (proxies): two new agents, `brigade-proxy` (haiku) and `brigade-proxy-heavy` (sonnet),
+  run one job from a run recipe locked with the plan by `recipe_sha256`. A station kind routes
+  to them by naming the proxy as its `agent`. `brigade-execute` launches the job and returns
+  with the item `running`; calling it again with `resume: [<run-dir>]` measures the run,
+  writes `reports/<item>-proxy.md`, releases the leases and sends the report to the inspector.
+  A dead, stalled or timed-out run fails the item, and the ladder decides any retry. New role
+  keys `models.proxy` and `models.proxyHeavy`; new artifact types `run_recipe` and
+  `proxy_report` (the validator rejects a report that carries a verdict, quality, score,
+  winner or approval); a plan item may be `running` and carry `recipe`, `recipe_sha256`,
+  `resources`, `attempt` and `run_dir`. The legacy `install.sh` installs both agents.
+- what (busser): for a finished dish, the busser now stops recorded jobs whose run is over but
+  left a process behind or ran past its wall clock (through `brigade-job kill`), frees
+  resource leases whose holder run is proven dead (through `brigade-coord res-break --dead`),
+  and lists the Rex tabs the dish recorded, never closing one. The cleanup report adds
+  `extra.stopped`, `extra.released` and `extra.tabs_listed`.
+- Plans without job items, and repos with no station, run exactly as before.
+
 ### 0.55.0
 
 - touches: dishes
