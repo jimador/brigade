@@ -76,6 +76,20 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+- touches: none
+- what (busser): a finished dish's delivery branch and its worktree now show up in the cleanup
+  report. Once main holds every commit of the branch (after a local handoff a person
+  fast-forwarded main, say), the busser removes the worktree with `git worktree remove` and the
+  branch with `git branch -d`, through the same re-checks as item branches. A squash-merged or
+  unmerged delivery branch is kept as `not-contained`, one checked out in the main checkout or
+  outside the worktree root is refused as `checked-out`, and main and the default branch stay
+  `protected`. Files Brigade writes into a dish folder (`events.jsonl`, `pr-body.md`,
+  `lesson-proposal.md`, `CONTEXT.md`, `bar.md`, `recipes/`, `champions/`, `compare/`,
+  `prototypes/`) are kept as part of the record instead of as `unknown`. Procedure only; open
+  work needs no edit.
+
 ### 0.56.0
 
 - touches: dishes
