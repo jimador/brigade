@@ -44,6 +44,12 @@ const DEFAULT_AGENTS = {
   // The cleanup agent execute sends once at handoff. It runs on haiku (set in its own
   // agent file) and only drives the brigade-busser script, so it needs no strong model.
   busser: 'brigade:brigade-busser',
+  // The proxy rungs, for a station kind that runs a local job from a recipe instead of
+  // cooking code: the plain proxy (haiku) launches and resumes the job, and the heavy proxy
+  // (sonnet) is the heavy rung for recipes that need judgement about which allowed
+  // correction to apply. TIERS.md describes the same two rungs.
+  proxy: 'brigade:brigade-proxy',
+  proxyHeavy: 'brigade:brigade-proxy-heavy',
 }
 
 // Fold the resolved config (from `brigade-config resolve --json`, handed in as
@@ -278,7 +284,7 @@ function validateArgs(spec, A) {
 // pins that a malformed one leaves every prompt as it was rather than stopping the run.
 const ARGS_EXECUTE = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', deliveryBranch: 'string', deliverySlug: 'string', items: 'array', gate: 'string[]' },
-  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean' },
+  optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', writing: 'any', maxParallel: 'number', validator: 'string', busser: 'boolean', station: 'string', stations: 'object', eventSeq: 'number', eventLog: 'boolean', resume: 'string[]' },
 }
 const ARGS_RESEARCH = {
   required: { dishDir: 'string', repoRoot: 'string', now: 'string', questions: 'array' },
@@ -1153,12 +1159,14 @@ const redoInspectorSentence = (verdictPath) => `A previous inspector returned a 
 // landing, the verdict probe and the transcriber. The busser at handoff goes through it too,
 // with its own agent type: it is the same kind of mechanical shell work. Only the steward
 // gets the pinned model; the busser's model is set in its own agent file.
-const stewardAgent = (label, phase, prompt, schema, agentType = POLICY.agents.steward) => guarded(label, () => structuredAgent(prompt, {
+// A job item's proxy and the inspector of its proxy report go through it as well, with effort
+// null so they keep their own agent's default effort instead of the steward's low one.
+const stewardAgent = (label, phase, prompt, schema, agentType = POLICY.agents.steward, effort = STEWARD.effort) => guarded(label, () => structuredAgent(prompt, {
   label,
   phase,
   schema,
   agentType,
-  effort: STEWARD.effort,
+  ...(effort ? { effort } : {}),
   model: agentType === POLICY.agents.steward ? POLICY.stewardModel : undefined,
 }))
 
@@ -1306,6 +1314,9 @@ async function runItem(item, promises) {
     blog('blocked', `breaker tripped: not starting ${item.slug}`)
     return emptyLedgerEntry(item.slug, 'blocked', `circuit breaker: ${breakerReason}`)
   }
+
+  // A job item runs through its proxy, not the cook ladder below.
+  if (isProxyItem(item)) return runProxyItem(item)
 
   const workspace = makeWorkspace(item)
   const worktreePath = workspace.path
@@ -1571,6 +1582,239 @@ async function runItem(item, promises) {
   }
 }
 
+// Long jobs run by a proxy. A station kind whose agent is a proxy (brigade-proxy or
+// brigade-proxy-heavy, or whatever models.proxy and models.proxyHeavy point at) does not cook
+// code in a worktree: its proxy starts a local job from the item's locked run recipe and
+// returns at once, so no agent holds a turn while the job runs. The item comes back as
+// running with its run folder. When the job ends (the job-watch monitor line or brigade-job
+// status says so), the session calls execute again with that folder in resume, and a proxy in
+// resume mode measures the job, writes its proxy report and frees the leases; then the
+// inspector reviews that report. A dead, stalled or timed-out job fails the item with that
+// state, and the item's ladder, never the proxy, decides whether another run follows.
+
+// The scripts the proxy runs sit next to the validator the planner passed, or in the plugin.
+const JOB_SCRIPTS = A.validator ? String(A.validator).replace(/\/[^/]*$/, '') : '${CLAUDE_PLUGIN_ROOT}/scripts'
+
+// The two proxy rungs for an item's station: models.proxy and models.proxyHeavy when the
+// config names them, else the shipped proxies. They are read here rather than in resolvePolicy,
+// so a dish with no job items resolves exactly as it always has.
+const proxyAgentsOf = (item) => {
+  const models = proxyStationConfig(item).models || {}
+  return {
+    plain: typeof models.proxy === 'string' && models.proxy ? models.proxy : DEFAULT_AGENTS.proxy,
+    heavy: typeof models.proxyHeavy === 'string' && models.proxyHeavy ? models.proxyHeavy : DEFAULT_AGENTS.proxyHeavy,
+  }
+}
+
+// True when an item's route starts on a proxy, so it runs as a job instead of a cook.
+function isProxyItem(item) {
+  const { plain, heavy } = proxyAgentsOf(item)
+  const first = routeFor(item).ladder[0]
+  return [plain, heavy, DEFAULT_AGENTS.proxy, DEFAULT_AGENTS.proxyHeavy].includes(first)
+}
+
+// The item's ladder in proxy terms: a plain proxy rung stays the configured proxy, and every
+// other rung (a heavy cook the kind inherited, or the heavy proxy) becomes the heavy proxy.
+function proxyLadder(item) {
+  const { plain, heavy } = proxyAgentsOf(item)
+  return routeFor(item).ladder.map((agentType) => (agentType === plain || agentType === DEFAULT_AGENTS.proxy ? plain : heavy))
+}
+
+const proxyRecipeSha = (item) => item.recipe_sha256 || item.recipeSha256 || null
+const proxyRunsDir = () => A.dishDir + '/runs'
+// Which rung to launch: item.attempt is 1-based and set by the planner after a failed run.
+const proxyRung = (item) => (Number.isInteger(item.attempt) && item.attempt > 0 ? item.attempt - 1 : 0)
+// A fresh run folder for one launch, named from the item, the run's stamp and the rung, so a
+// relaunch on the next rung never reuses a folder and the same args always give the same name.
+const proxyRunDir = (item) => proxyRunsDir() + '/' + item.slug + '-' + String(A.now || 'now').replace(/[^0-9A-Za-z]/g, '') + '-a' + (proxyRung(item) + 1)
+const recordedRunDir = (item) => item.runDir || item.run_dir || null
+const RESUME = A && Array.isArray(A.resume) ? A.resume.map((dir) => String(dir).replace(/\/+$/, '')) : []
+// The run folder this call resumes for an item, if any: the item's recorded folder, or a folder
+// directly under runs/ named for the item.
+function resumeDirFor(item) {
+  const recorded = recordedRunDir(item)
+  return RESUME.find((dir) => (recorded && dir === String(recorded).replace(/\/+$/, '')) ||
+    (dir.startsWith(proxyRunsDir() + '/' + item.slug + '-') && !dir.slice(proxyRunsDir().length + 1).includes('/'))) || null
+}
+
+// Problems with proxy items and resume folders, found before anything is dispatched.
+function proxyArgErrors() {
+  const items = Array.isArray(A.items) ? A.items.filter(Boolean) : []
+  const errors = []
+  const proxyItems = items.filter((item) => policyFor(stationOf(item)) && isProxyItem(item))
+  for (const item of proxyItems) {
+    if (item.status === 'done') continue
+    if (typeof item.recipe !== 'string' || !item.recipe) errors.push('proxy item ' + item.slug + ' has no recipe: set recipe to its run recipe path in the plan')
+    if (!/^[0-9a-f]{64}$/.test(String(proxyRecipeSha(item) || ''))) errors.push('proxy item ' + item.slug + ' has no recipe_sha256 locked with the plan (64 hex characters)')
+  }
+  for (const dir of RESUME) {
+    if (!dir.startsWith(proxyRunsDir() + '/')) { errors.push('resume folder ' + dir + ' is not under ' + proxyRunsDir()); continue }
+    if (!proxyItems.some((item) => resumeDirFor(item) === dir)) errors.push('resume folder ' + dir + ' matches no proxy item in this run')
+  }
+  return errors
+}
+
+const sq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'"
+
+// The resolved config of an item's station, for its resources and corrections.
+const proxyStationConfig = (item) => {
+  const stationId = stationOf(item)
+  if (!stationId || stationId === DISH_STATION) return A.overrides && A.overrides.config ? A.overrides.config : A.overrides || {}
+  return stationConfig(stationId)
+}
+
+// The exact lease lines for the item's resources: each is a name or { name, amount }, and its
+// kind, limit and unit come from the station's resources list.
+function proxyLeaseLines(item, runDir) {
+  const declared = Array.isArray(proxyStationConfig(item).resources) ? proxyStationConfig(item).resources : []
+  const wanted = Array.isArray(item.resources) ? item.resources : []
+  return wanted.map((r) => {
+    const name = typeof r === 'string' ? r : r && r.name
+    if (typeof name !== 'string' || !name) return null
+    const amount = r && typeof r === 'object' && r.amount != null ? r.amount : 1
+    const spec = declared.find((d) => d && d.name === name) || {}
+    const kind = spec.kind || 'mutex'
+    const limit = spec.limit != null ? spec.limit : 1
+    const unit = spec.unit ? ' --unit ' + sq(spec.unit) : ''
+    return {
+      name,
+      acquire: JOB_SCRIPTS + '/brigade-coord res-acquire ' + sq(name) + ' ' + dishSlug() + ' --kind ' + kind + ' --amount ' + amount + ' --limit ' + limit + unit + ' --run-dir ' + sq(runDir),
+      release: JOB_SCRIPTS + '/brigade-coord res-release ' + sq(name) + ' ' + dishSlug() + ' --run-dir ' + sq(runDir),
+    }
+  }).filter(Boolean)
+}
+
+const proxyHeader = (item, mode, runDir, reportPath) => {
+  const leases = proxyLeaseLines(item, runDir)
+  const corrections = Array.isArray(proxyStationConfig(item).corrections) ? proxyStationConfig(item).corrections : []
+  return 'You are the proxy for ONE job item, in ' + mode.toUpperCase() + ' mode. Follow the ' + mode + ' steps in your agent instructions, in order.\n\n' +
+    'Dish: ' + dishSlug() + '\nItem: ' + item.slug + '\nRepo root: ' + A.repoRoot + '\nRun folder: ' + runDir + '\n' +
+    'Recipe: ' + item.recipe + '\nrecipe_sha256 (locked with the approved plan): ' + proxyRecipeSha(item) + '\n' +
+    'Scripts folder: ' + JOB_SCRIPTS + ' (brigade-job, brigade-coord, brigade-validate, brigade-ledger, brigade-store)\n' +
+    'Stamp for report frontmatter (created:): ' + A.now + '\n' +
+    (reportPath ? 'Write your proxy report to: ' + reportPath + '\n' : '') +
+    (item.ledger ? 'Recipe ledger: ' + item.ledger + (item.parent ? ' (--parent ' + item.parent + ')' : '') + (item.experiment ? ' (--experiment ' + item.experiment + ')' : '') + '\n' : 'Recipe ledger: none named, so skip the ledger append.\n') +
+    '\nLease lines (res-acquire in launch, res-release when the run is finished or fails):\n' +
+    (leases.length ? leases.map((l) => '  ' + l.acquire + '\n  ' + l.release).join('\n') : '  none: this item holds no resources') + '\n' +
+    (corrections.length ? '\nStation correction commands (use only those the recipe lists, within its bounds):\n' + corrections.map((c) => '  ' + c.name + ': ' + c.command + ' (bounds ' + JSON.stringify(c.bounds) + ')').join('\n') + '\n' : '')
+}
+
+const proxyLaunchPrompt = (item, runDir) => proxyHeader(item, 'launch', runDir, null) + '\n' +
+  'Start the job and return as soon as brigade-job status shows it started. Never wait for it to finish.\n' +
+  'Return status running (with runDir), failed (with the reason, and state when the job died at once) or blocked (a lease was refused).\n\n' +
+  'THE PACKET (context only; the recipe is your contract):\n\n' + (item.packet || '(none)') + '\n'
+
+const proxyResumePrompt = (item, runDir, reportPath) => proxyHeader(item, 'resume', runDir, reportPath) + '\n' +
+  'The job was launched earlier; this is its resume. Resume is idempotent: if your report already exists for this run folder, ' +
+  're-check it against the job files and write the same report.\n' +
+  'Return status running (the job has not ended: change nothing), done (the job ended with exit 0 and every metric passed), ' +
+  'or failed with state dead, stalled or timed-out, or with reason recipe-changed when the recipe hash differs.\n'
+
+const proxyInspectorPrompt = (item, runDir, reportPath, verdictPath) => '\nYou are the Inspector reviewing ONE job item that a proxy ran from a run recipe.\n\n' +
+  'Repo root: ' + A.repoRoot + '\nRun folder: ' + runDir + '\nRecipe: ' + item.recipe + ' (recipe_sha256 ' + proxyRecipeSha(item) + ')\n' +
+  'Proxy report: ' + reportPath + '\nStamp for verdict frontmatter (created:): ' + A.now + '\n' +
+  'Write your verdict to: ' + verdictPath + '\n' +
+  'When you return, put the exact full text of the verdict file you wrote in verdictDoc.\n\n' +
+  'There is no diff to land. Check the report against the recipe and the run folder: the recipe hash matches, every recipe metric ' +
+  'was measured with real command output in Evidence, each pass or fail follows from the value and the threshold, only corrections ' +
+  'the recipe lists were applied and within bounds, the stored artifacts carry hashes, and the report claims no quality judgement. ' +
+  'Run ' + VALIDATOR + ' on the report. Rule PASS or FAIL with severity-ranked findings; never edit any file but your verdict.\n\n' +
+  'THE PACKET:\n\n' + (item.packet || '(none)') + '\n\nVerdict schema: follow this shape exactly:\n' + MD_SCHEMA_BLOCKS.verdict + '\n'
+
+const SCHEMA_PROXY_RETURN = { type: 'object', required: ['status', 'runDir', 'detail'], properties: { status: { enum: ['running', 'done', 'failed', 'blocked'] }, runDir: { type: 'string' }, state: { enum: ['running', 'done', 'dead', 'stalled', 'timed-out'] }, reportPath: { type: 'string' }, reason: { type: 'string' }, detail: { type: 'string' } } }
+
+const proxyEntry = (item, status, fields) => ({
+  ...emptyLedgerEntry(item.slug, status, fields.blockedReason || null),
+  runDir: fields.runDir || null,
+  runState: fields.runState || null,
+  nextAttempt: fields.nextAttempt != null ? fields.nextAttempt : null,
+  attempts: fields.attempts || [],
+  reportPath: fields.reportPath || null,
+  verdictPath: fields.verdictPath || null,
+  findings: fields.findings || [],
+})
+
+// A finished run that did not pass: the item fails with the run's state, and the ladder says
+// whether a next rung exists. Only the planner relaunches it, by setting attempt to nextAttempt.
+function failProxyRun(item, ladder, rung, agentType, runDir, runState, reason, extra = {}) {
+  const nextRung = rung + 1 < ladder.length ? rung + 2 : null
+  const attempts = [{ agentType, result: 'failed', cause: 'blocked-other', runState }]
+  emit('failed', { role: 'proxy', item: item.slug, attempt: rung + 1, station: stationOf(item), kind: item.kind, status: 'failed', artifactPath: runDir })
+  if (nextRung === null) {
+    recordLadderExhaust(item.slug)
+    blog('blocked', 'job ' + item.slug + ' failed (' + runState + ') on the last rung: ' + reason)
+    return proxyEntry(item, 'blocked', { ...extra, runDir, runState, attempts, blockedReason: 'job ' + runState + ' and the ladder is exhausted: ' + reason })
+  }
+  blog('blocked', 'job ' + item.slug + ' failed (' + runState + '): ' + reason + '; next rung is attempt ' + nextRung)
+  return proxyEntry(item, 'failed', { ...extra, runDir, runState, attempts, nextAttempt: nextRung, blockedReason: 'job ' + runState + ': ' + reason })
+}
+
+async function launchProxyJob(item, ladder, rung, agentType) {
+  const runDir = proxyRunDir(item)
+  blog('cook', 'launch ' + item.slug + ': job attempt ' + (rung + 1) + ' (' + agentType + ') in ' + runDir)
+  await acquireCookSlot()
+  let out
+  try {
+    out = await stewardAgent('proxy-launch:' + item.slug + ':' + rung, 'Cook',
+      withPromptOverrides(proxyLaunchPrompt(item, runDir), extrasFor(item).proxy), SCHEMA_PROXY_RETURN, agentType, null)
+  } finally {
+    releaseCookSlot()
+  }
+  if (!out) return proxyEntry(item, 'blocked', { runDir, blockedReason: 'proxy launch returned no result' })
+  if (out.status === 'running' || out.status === 'done') {
+    emit('dispatched', { role: 'proxy', item: item.slug, attempt: rung + 1, station: stationOf(item), kind: item.kind, status: 'running', artifactPath: runDir })
+    blog('cook', 'running ' + item.slug + ': job launched in ' + runDir + '; resume it with this folder once it ends')
+    return proxyEntry(item, 'running', { runDir, runState: 'running' })
+  }
+  if (out.status === 'blocked') return proxyEntry(item, 'blocked', { runDir, blockedReason: out.reason || out.detail })
+  return failProxyRun(item, ladder, rung, agentType, runDir, out.state || 'dead', out.reason || out.detail)
+}
+
+async function resumeProxyJob(item, ladder, rung, agentType, runDir) {
+  const reportPath = A.dishDir + '/reports/' + item.slug + '-proxy.md'
+  const verdictPath = A.dishDir + '/reports/' + item.slug + '-verdict.md'
+  blog('cook', 'resume ' + item.slug + ': job attempt ' + (rung + 1) + ' (' + agentType + ') from ' + runDir)
+  const out = await stewardAgent('proxy-resume:' + item.slug + ':' + rung, 'Cook',
+    withPromptOverrides(proxyResumePrompt(item, runDir, reportPath), extrasFor(item).proxy), SCHEMA_PROXY_RETURN, agentType, null)
+  if (!out) return proxyEntry(item, 'running', { runDir, runState: 'running', blockedReason: 'proxy resume returned no result; resume again' })
+  if (out.status === 'running') return proxyEntry(item, 'running', { runDir, runState: 'running' })
+  if (out.status === 'blocked') return proxyEntry(item, 'blocked', { runDir, reportPath, blockedReason: out.reason || out.detail })
+  if (out.status !== 'done') {
+    const reason = out.reason === 'recipe-changed' ? 'the recipe no longer matches recipe_sha256 from the approved plan' : (out.reason || out.detail)
+    return failProxyRun(item, ladder, rung, agentType, runDir, out.state || 'dead', reason, { reportPath })
+  }
+  // The job passed its numbers; the inspector still gates the item.
+  const verdict = await stewardAgent('inspect:' + item.slug + ':proxy', 'Inspect',
+    withPromptOverrides(proxyInspectorPrompt(item, runDir, reportPath, verdictPath), extrasFor(item).inspector), SCHEMA_VERDICT_RETURN, routeFor(item).inspector, null)
+  const findings = verdict && verdict.findings ? verdict.findings : []
+  emit('verdict', { role: 'inspector', item: item.slug, attempt: rung + 1, station: stationOf(item), kind: item.kind, status: verdict ? verdict.verdict : 'none', artifactPath: verdictPath })
+  if (!verdict) return proxyEntry(item, 'blocked', { runDir, runState: 'done', reportPath, verdictPath, blockedReason: 'inspector returned no verdict on the proxy report' })
+  if (verdict.verdict === 'FAIL' && !verdict.trivialOnly) {
+    recordInspectorFail(item.slug)
+    return failProxyRun(item, ladder, rung, agentType, runDir, 'done', 'inspector FAIL on the proxy report', { reportPath, verdictPath, findings })
+  }
+  blog('inspector', 'verdict PASS for job ' + item.slug + ' attempt ' + (rung + 1))
+  return proxyEntry(item, 'done', { runDir, runState: 'done', reportPath, verdictPath, findings, attempts: [{ agentType, result: 'done' }] })
+}
+
+// One proxy item: resume it when this call names its run folder, leave it alone while its job
+// runs, otherwise launch it on the rung the planner asked for.
+async function runProxyItem(item) {
+  const ladder = proxyLadder(item)
+  const rung = proxyRung(item)
+  if (rung >= ladder.length) {
+    return proxyEntry(item, 'blocked', { blockedReason: 'attempt ' + (rung + 1) + ' is past the ladder of ' + ladder.length + ' rungs' })
+  }
+  const agentType = ladder[rung]
+  const resumeDir = resumeDirFor(item)
+  if (resumeDir) return resumeProxyJob(item, ladder, rung, agentType, resumeDir)
+  if (item.status === 'running') {
+    blog('cook', 'running ' + item.slug + ': job still running in ' + (recordedRunDir(item) || 'its run folder') + '; not relaunched')
+    return proxyEntry(item, 'running', { runDir: recordedRunDir(item), runState: 'running' })
+  }
+  return launchProxyJob(item, ladder, rung, agentType)
+}
+
 // Stops the run before any dispatch when the worktree root or an item's kind is unusable.
 function refuseRoute(errors) {
   for (const error of errors) blog('blocked', error)
@@ -1657,7 +1901,7 @@ async function runBusser(results) {
 
 async function runAll(items) {
   if (!ARGS_CHECK.ok) return invalidArgs()
-  const routeErrors = [...(WORKTREES.error ? [WORKTREES.error] : []), ...KIND_ERRORS]
+  const routeErrors = [...(WORKTREES.error ? [WORKTREES.error] : []), ...KIND_ERRORS, ...(KIND_ERRORS.length ? [] : proxyArgErrors())]
   if (routeErrors.length) return refuseRoute(routeErrors)
   const promises = {}
   for (const item of items) {

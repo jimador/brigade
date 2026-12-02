@@ -9,6 +9,7 @@ Read when: before pre-flight, when a ledger returns, and when resuming mid-execu
 - Apply the ledger
 - When an agent's write is refused
 - Stop conditions
+- Jobs run by a proxy
 - Landing, worktrees, and working memory
 - Resuming mid-execute
 - Complete when
@@ -86,7 +87,7 @@ fails is one warning and never fails the dish. The runtime has no clock, so `ts`
 The script runs the whole DAG: per-item worktree creation, the tier's escalation ladder
 (haiku retry → heavy cook, in order), adversarial review, linear rebase + fast-forward
 landing, cleanup, and a circuit breaker on repeated failure. It returns one ledger:
-`{ items: [{slug, status: 'done'|'rework-needed'|'blocked'|'blocked-on-dep'|'skipped',
+`{ items: [{slug, status: 'done'|'rework-needed'|'blocked'|'blocked-on-dep'|'skipped'|'running'|'failed',
 attempts, landedRange, reportPath, verdictPath, findings, blockedReason}], stoppedEarly,
 reason }`.
 
@@ -114,6 +115,7 @@ drops the gate-rerun evidence that made it worth anything. Then act on status:
 - `done` — landed and cleaned up; nothing further.
 - `skipped` — was already `status: done` in PLAN.md when the script started (resume).
 - `blocked-on-dep` — a dependency did not land this run; re-invoke execute once it does.
+- `running` or `failed` — a job item (see Jobs run by a proxy).
 - `rework-needed` — PASS, but landing failed; `blockedReason` names which: a rebase
   conflict, contamination in the main checkout, or a branch not contained in the delivery
   branch. Resolving a conflict changes the shipped diff: fix it in the item worktree, have a
@@ -186,6 +188,37 @@ else is a reason to stop and ask.
 - `stoppedEarly` — re-plan from first principles; bring the operator in only if the
   requirements themselves look suspect.
 
+## Jobs run by a proxy
+
+A station kind whose `agent` is `brigade:brigade-proxy` (heavy rung `brigade:brigade-proxy-heavy`,
+`TIERS.md` § Proxy rungs) runs a local job, such as a render, from a run recipe instead of
+cooking code. Copy each such item's `recipe`, `recipe_sha256`, `resources`, `attempt` and
+`runDir` from PLAN.md into `items`, plus `ledger`, `parent` and `experiment` when it records
+to a recipe ledger. Execute refuses a job item with no `recipe_sha256` before any dispatch: the
+hash is locked with the plan at approval (`SCHEMAS.md` § run_recipe).
+
+- **Launch.** Execute sends the proxy in launch mode, which takes the item's resource leases
+  (the exact `brigade-coord res-acquire` lines are in its prompt), starts the job with
+  `brigade-job launch`, and returns. The item comes back `running` with its `runDir`; set
+  `status: running` and `run_dir` in PLAN.md. Nobody waits: no agent holds a turn while the
+  job runs, and a `running` item is left alone by later execute calls.
+- **Resume.** When a `job-watch` monitor line (`brigade-job watch --all`) or
+  `brigade-job status <run-dir>` says the job ended (done, dead, stalled or timed-out),
+  re-invoke execute with the same args plus `resume: [<run-dir>]`. The proxy in resume mode
+  measures the run against the recipe, writes `reports/<item>-proxy.md`, releases the leases,
+  and a done run goes to the inspector, whose PASS makes the item `done`. Resume is safe to
+  repeat; a job still running comes back `running` unchanged.
+- **Failure states.** Resume fails the item with `runState`: `dead` (the wrapper is gone and
+  no exit was recorded, or it was killed), `stalled` (its heartbeat stopped), `timed-out` (it
+  hit the recipe's `maxWallSec`), or `done` with a changed recipe or an inspector FAIL. A
+  recipe whose hash differs from `recipe_sha256` always fails. Nothing is retried on its own:
+  the result's `nextAttempt` names the ladder's next rung, so set the item's `attempt` to it,
+  `status: rework`, and re-invoke execute to launch a fresh run folder. `nextAttempt: null`
+  means the ladder is exhausted and the item is `blocked`, handled like any exhausted ladder.
+
+A dish cannot enter handoff while any item is `running`: wait for its job, resume it, and
+apply the ledger first.
+
 ## Landing, worktrees, and working memory
 
 Worktrees are script-owned, not native. The steward stage creates each item's worktree
@@ -227,7 +260,7 @@ only, never the source of truth for what already landed — PLAN.md and the repo
 
 ## Complete when
 
-Every item in the ledger is `done` or `skipped` and PLAN.md mirrors it; every done item has
+Every item in the ledger is `done` or `skipped` (none `running`) and PLAN.md mirrors it; every done item has
 its cook report and verdict on disk (reconstructions reported as healed); or a stop condition
 above has been reported to the operator with a decision-ready question. When the wave ran at
 `level: contracts`, return to `SKILL.md` Phase 2: set `level: implementation`, write the

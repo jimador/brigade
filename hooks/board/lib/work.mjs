@@ -206,6 +206,7 @@ function byStatus(item) {
     case 'rework': return lane('rework', 'sent back', true)
     case 'in_review': return lane('review')
     case 'dispatched': return lane('cooking')
+    case 'running': return lane('cooking', 'job running')
     default: return lane('todo', item.heavy === true ? 'heavy' : null)
   }
 }
