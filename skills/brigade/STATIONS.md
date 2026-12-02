@@ -84,7 +84,9 @@ The active station is the first of:
    handed to scripts as `BRIGADE_USER_STATION`), merged in source order
 4. `code`
 
-A station file that sets `station` does not change the pick, and `doctor` reports it.
+A station file that sets `station` does not change the pick, and `doctor` reports it. The menu
+always hands over a value, so its own default, `code`, counts as no pick: a `station` in
+`.brigade/config.md` or a base file still wins over it.
 
 A plan carries `station: <id>` in its frontmatter (`SCHEMAS.md` § plan); absent means `code`.
 Resolve the dish with `brigade-config resolve --station <id> --json` and pass the result to the
@@ -108,7 +110,8 @@ beats a station file at an earlier one: a team's `maxParallel` beats a personal 
 
 `brigade-config resolve --origins` shows the source and file behind each value,
 `brigade-config layers` lists every source found or absent, and `brigade-config stations`
-lists every station id found at any location, the files that define it, and which is active.
+lists every station id found at any location, the files that define it, and which is active;
+its `--json` also gives each file's top-level keys under `overrides`.
 
 ## The code station
 
@@ -121,10 +124,51 @@ before.
 
 ### Language stations
 
-The plugin ships two example stations that only add to code: `java` (`config/config-java.json`
-and `config/config-java.md`) and `python` (`config/config-python.json` and
-`config/config-python.md`). Each sets the verify command and evidence patterns for its
-toolchain and carries cook guidance for the language. Pick one per dish or per item.
+The plugin ships four example stations that only add to code, each a `config/config-<id>.json`
+with a `config/config-<id>.md` guidance file: `java` (Maven), `python` (uv, ruff and pytest),
+`typescript` (bun or npm by lockfile, `tsc --noEmit` and the repo's test script) and `kotlin`
+(Gradle, with the wrapper when the repo has one). Each sets the verify command and evidence
+patterns for its toolchain and carries cook guidance for the language. Pick one per dish or
+per item.
+
+### Text stations
+
+The plugin also ships two example stations whose work is text in git, with no store and no
+leases: `home` plans a smart home (kinds `plan`, `automation` and `inventory`, packet rules
+`H1` to `H4`) and `lights` plans a holiday light show (kinds `show`, `schedule` and `wiring`,
+packet rules `L1` to `L4`, and a `preview.target` setting). Each gates on a check script in the
+repo (`./scripts/check-home`, `./scripts/check-show`), ships its packet template and rules file
+beside its profile, and names one apply step for the human at handoff: `./scripts/apply-home`
+(`reversible`) and `./scripts/upload-show` (`physical`). Their guidance files describe the repo
+layout and the check each one expects; in a repo without the check script, writing it is the
+first item.
+
+### Media station
+
+The plugin ships `media` (`config/config-media.json`, guidance in `config/config-media.md`) for
+short video: identity, plate, keyframe, i2v, v2v-insert, asset3d, layout, comp, restore, audio,
+assembly and qa. Generation kinds run on the proxies with champion review; scripting kinds and
+qa run on `brigade:brigade-media-cook`, and `brigade:brigade-media-critic` is its comparative
+judge. The Planner reads the media rules V1 to V6 (`packet.rules`, `templates/media-rules.md`)
+and the seed lessons in `templates/media-notes.md` when drafting media packets, and copies the
+quality bar (`review.bar`) into the dish before approval. Two rules set the order of work:
+identity is locked before any motion item that depends on it (V4), and one shot reaches the bar
+before the next starts (V5).
+
+Its metric ids, all measured by `scripts/brigade-media-check`: `wer`, `sync_offset_ms`,
+`sync_confidence`, `identity_similarity`, `loudness_lufs`, `true_peak_dbtp`, `black_frames`,
+`frozen_frames`, `cuts`, `fps`, `frames`, `duration_s`, `width`, `height`
+(`brigade-media-check metrics` prints units and directions).
+
+It declares two settings that matter most. `privacy.hostedJudging` is `local-only` by default:
+champion review runs the local judge, reviews read metadata only, the qa rubric is off and the
+station's `toolGuard` refuses image and video reads for subagents; `people-free-only` and
+`allowed` open hosted judging step by step. `judge.localCommand` names the local vision runner.
+
+The local judge, `brigade-media-check judge --bar <bar> --a <pack> --b <pack> --lens <id> --out
+<verdict.md>`, sends the two packs, labelled only A and B, to that runner and writes a
+comparative verdict. The runner must run on this machine; Brigade ships no model. With no runner
+set it exits 3, "judge unavailable".
 
 ## Profile fields
 
@@ -149,6 +193,14 @@ field name, one per line.
 | `kinds.verify.probe` | A cheap command that proves the runner can start, tried before dispatch. |
 | `kinds.rubric` | Path to the rubric a reviewer scores this kind against. |
 | `kinds.prompt` | Path to extra instructions added to this kind's agent prompt. |
+| `kinds.agentSpec` | The kind's `agent` defined inline, registered at run time instead of shipped as a file (see Station agents). |
+| `kinds.agentSpec.description` | When to hand work to the agent: the line the model reads in its agent listing. Required. |
+| `kinds.agentSpec.prompt` | Path to a markdown file holding the agent's whole system prompt. Required, and never empty. |
+| `kinds.agentSpec.tools` | The tools the agent may call; absent means every tool the parent session has. |
+| `kinds.agentSpec.disallowedTools` | Tools the agent may never call. |
+| `kinds.agentSpec.model` | An alias like `sonnet` or `opus`, a full model id, or `inherit`. A reviewer may not be haiku-class. |
+| `kinds.agentSpec.effort` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `kinds.agentSpec.offered` | `false` keeps the agent out of the model's agent listing, so only execute dispatches it. Defaults to `true`. |
 | `kinds.metrics` | Measured checks: `name`, `command`, `threshold` and optional `required`. |
 | `kinds.metrics.name` | The metric's name in reports. |
 | `kinds.metrics.command` | The command that measures it. |
@@ -190,6 +242,10 @@ field name, one per line.
 | `storage.budgetGb` | The disk the store may use, in GB; wins over `store.budgetGb` while the station is active. |
 | `storage.minFreeGb` | Free disk to keep, in GB. |
 | `storage.patterns` | Paths that go to the store instead of git. |
+| `toolGuard` | Tool calls refused for subagents while the station is active: `reason`, `denyReads`, `denyTools`. |
+| `toolGuard.reason` | The refusal text a guarded agent sees. |
+| `toolGuard.denyReads` | Regular expressions over a file path; a matching Read is refused. |
+| `toolGuard.denyTools` | Regular expressions over a tool name; a matching tool is refused. |
 | `review` | How the station is reviewed: `lenses` (`id`, `title`, `lens`) and a quality `bar`. |
 | `review.lenses` | Extra review lenses for this station. |
 | `review.lenses.id` | The lens id. |
@@ -368,6 +424,17 @@ worktreeRoot` prints the absolute path in use.
 A station can ship its own agents. A station agent is named `brigade:<station>-<role>`, with
 role `cook`, `inspector`, `critic` or `scout` (for example `brigade:lights-cook`), and it
 gets the same end-of-run artifact check and turn budget as the shipped agents.
+
+A kind may also define its agent inline with `agentSpec` instead of shipping a file. The Claude
+Code hooks module registers it at session start as the kind's `agent`, `brigade:<name>`, hides
+it from the model's agent listing when `offered` is `false`, and gives it the same end-of-run
+artifact check as the shipped agents when its name ends in `-cook`, `-inspector`, `-critic` or
+`-scout`. `doctor` checks the name, refuses a name a shipped agent already has, and needs a
+non-empty prompt file and description. Without the hooks module (Codex, or an older Claude Code)
+the agent does not exist: `doctor` still passes, but each rung that names it fails with no result,
+so the item climbs its ladder to the kind's `heavyAgent` (the tier's heavy cook when it names
+none), and is blocked once the ladder runs out. Shipped agents stay files; the code station
+never uses `agentSpec`.
 
 ## Onboarding
 

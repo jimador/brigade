@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {},
+  "description": "`brigade-config stations --json`, read from file names without resolving each station.",
+  "properties": {
+    "active": {
+      "type": "string"
+    },
+    "stations": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "files": {
+            "description": "Each file that defines the station, with its source, like `defaults:code` or `team:java`.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "file"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "guidance": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "file"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hasGuidance": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kinds": {
+            "description": "The kind ids its files define or change.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "The top-level keys each of its files sets, sorted, keyed by source like `defaults:java`. Read from the files, not resolved. Newer than the other fields, so it is optional.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "active",
+          "files",
+          "hasGuidance",
+          "guidance",
+          "kinds"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "active",
+    "stations"
+  ],
+  "type": "object"
+}

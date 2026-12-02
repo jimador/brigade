@@ -1,0 +1,46 @@
+{
+  "gate": [
+    "if [ -x ./gradlew ]; then ./gradlew build; else gradle build; fi"
+  ],
+  "evidence": {
+    "kinds": [
+      {
+        "id": "gradle",
+        "patterns": [
+          "gradlew? .*\\b(build|assemble|compileKotlin)\\b"
+        ]
+      },
+      {
+        "id": "junit",
+        "patterns": [
+          "gradlew? .*\\b(test|check|build)\\b",
+          "junit"
+        ]
+      },
+      {
+        "id": "detekt",
+        "patterns": [
+          "detekt"
+        ]
+      },
+      {
+        "id": "ktlint",
+        "patterns": [
+          "ktlint"
+        ]
+      }
+    ]
+  },
+  "prompts": {
+    "cook": {
+      "append": [
+        "This is a Kotlin repo built with Gradle. Run the build through ./gradlew when the repo has the wrapper, and gradle otherwise. Read the JUnit results and the detekt or ktlint output in the Verify log, not only the exit code. Follow the station guidance the packet quotes."
+      ]
+    },
+    "cookHeavy": {
+      "append": [
+        "This is a Kotlin repo built with Gradle. Run the build through ./gradlew when the repo has the wrapper, and gradle otherwise. Read the JUnit results and the detekt or ktlint output in the Verify log, not only the exit code. Follow the station guidance the packet quotes."
+      ]
+    }
+  }
+}

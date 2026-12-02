@@ -35,3 +35,20 @@ export const python = {
   overrides: [{ when: { setting: 'python.version', in: ['3.12'] }, set: { packet: { rulePrefix: 'P' } } }],
   events: { sink: { file: '/path/to/events.jsonl' } },
 } satisfies BrigadeConfigFile
+
+// A station whose kind defines its agent inline, registered at run time as brigade:lab-cook.
+export const lab = {
+  kinds: [{
+    id: 'experiment',
+    agent: 'brigade:lab-cook',
+    agentSpec: {
+      description: 'Runs one lab experiment packet and reports the measurements.',
+      prompt: 'agents/lab-cook.md',
+      tools: ['Read', 'Bash', 'Write'],
+      disallowedTools: ['WebFetch'],
+      model: 'sonnet',
+      effort: 'high',
+      offered: false,
+    },
+  }],
+} satisfies BrigadeConfigFile

@@ -407,7 +407,7 @@ EOF"
 config_run() { # brigade-config against a fixture repo and a fake home
   fixture="$1"
   shift
-  CLAUDE_PROJECT_DIR="$fixture" BRIGADE_HOME="$fixture/home" BRIGADE_STATION="${CONFIG_STATION:-}" \
+  CLAUDE_PROJECT_DIR="$fixture" BRIGADE_HOME="$fixture/home" BRIGADE_STATION="${CONFIG_STATION:-}" BRIGADE_USER_STATION="${CONFIG_USER_STATION:-}" \
     "$ROOT/scripts/brigade-config" "$@"
 }
 
@@ -537,9 +537,9 @@ PY
 test_config_station_layer() {
   fixture="$TMP_ROOT/config-station"
   mkdir -p "$fixture/home" "$fixture/.brigade"
-  echo '{ "station": "media" }' >"$fixture/brigade.config.json"
-  echo '{ "maxParallel": 3, "workingMemory": false }' >"$fixture/home/config-media.json"
-  echo '{ "maxParallel": 2 }' >"$fixture/brigade.config-media.json"
+  echo '{ "station": "studio" }' >"$fixture/brigade.config.json"
+  echo '{ "maxParallel": 3, "workingMemory": false }' >"$fixture/home/config-studio.json"
+  echo '{ "maxParallel": 2 }' >"$fixture/brigade.config-studio.json"
   echo '{ "maxParallel": 5 }' >"$fixture/home/config-other.json"
   # S6: files where ".." and "../x" would land if an id ever went into a path unchecked.
   for planted in "$fixture/home/config-...json" "$fixture/home/x.json" "$fixture/x.json" "$fixture/brigade.config-...json" "$fixture/.brigade/x.json"; do
@@ -580,21 +580,21 @@ if case == "S1 default":
     want(config.get("station") == "code" and prov.get("station") == "defaults", f"station {config.get('station')!r} from {prov.get('station')!r}")
     want(keys.index("station") == keys.index("mainBranch") + 1, "station is not right after mainBranch")
     want(station.get("id") == "code" and real(station.get("files", [])) == real([paths("code")[0]]), f"station {station}")
-elif case == "S3 S5 S7 S8 team picks media":
-    want(config["station"] == "media" and prov["station"] == "team", f"station {config['station']!r} from {prov['station']!r}")
-    want(config["maxParallel"] == 2 and prov["maxParallel"] == "team:media", "the repo profile did not win over the home profile")
-    want(config["workingMemory"] is False and prov["workingMemory"] == "global:media", "a home profile key was lost")
+elif case == "S3 S5 S7 S8 team picks studio":
+    want(config["station"] == "studio" and prov["station"] == "team", f"station {config['station']!r} from {prov['station']!r}")
+    want(config["maxParallel"] == 2 and prov["maxParallel"] == "team:studio", "the repo profile did not win over the home profile")
+    want(config["workingMemory"] is False and prov["workingMemory"] == "global:studio", "a home profile key was lost")
     want("id" not in config and "id" not in prov, "an id key showed up in the config")
-    want([l["layer"] for l in doc["layers"]] == names("media"), f"layers are {[l['layer'] for l in doc['layers']]}")
+    want([l["layer"] for l in doc["layers"]] == names("studio"), f"layers are {[l['layer'] for l in doc['layers']]}")
     for l in doc["layers"]:
         want(set(l) == {"layer", "file", "present"}, f"{l['layer']} entry has keys {sorted(l)}")
-    want(real([l["file"] for l in rows(doc["layers"])]) == real(paths("media")), f"station rows {rows(doc['layers'])}")
+    want(real([l["file"] for l in rows(doc["layers"])]) == real(paths("studio")), f"station rows {rows(doc['layers'])}")
     want([l["present"] for l in rows(doc["layers"])] == [False, True, True, False], f"station rows {rows(doc['layers'])}")
-    want(station["id"] == "media" and station["from"] == "team" and real(station["files"]) == real(paths("media")[1:3]), f"station {station}")
-    want(real([doc["origins"].get("team:media")]) == real([paths("media")[2]]), f"origins {doc['origins']}")
+    want(station["id"] == "studio" and station["from"] == "team" and real(station["files"]) == real(paths("studio")[1:3]), f"station {station}")
+    want(real([doc["origins"].get("team:studio")]) == real([paths("studio")[2]]), f"origins {doc['origins']}")
 elif case == "S4 a station file beats its own location, a later location beats both":
     want(config["maxParallel"] == 8 and prov["maxParallel"] == "local", f"maxParallel {config['maxParallel']} from {prov['maxParallel']}")
-    want(config["workingMemory"] is False and prov["workingMemory"] == "global:media", f"workingMemory from {prov['workingMemory']}")
+    want(config["workingMemory"] is False and prov["workingMemory"] == "global:studio", f"workingMemory from {prov['workingMemory']}")
 elif case == "S3 env picks other":
     want(config["station"] == "other" and prov["station"] == "BRIGADE_STATION", f"station {config['station']!r} from {prov['station']!r}")
     want(config["maxParallel"] == 5 and prov["maxParallel"] == "global:other", "the env station's profile was not loaded")
@@ -602,29 +602,29 @@ elif case == "S3 env picks other":
 elif case == "S3 S10 flag beats env":
     want(config["station"] == "code" and prov["station"] == "--station", f"station {config['station']!r} from {prov['station']!r}")
     want(real(station["files"]) == real([paths("code")[0]]), f"the shipped code profile was not loaded: {station}")
-elif case == "S2 S3 config.md picks media":
-    want(config["station"] == "media" and prov["station"] == "config.md", f"station {config['station']!r} from {prov['station']!r}")
+elif case == "S2 S3 config.md picks studio":
+    want(config["station"] == "studio" and prov["station"] == "config.md", f"station {config['station']!r} from {prov['station']!r}")
 elif case == "S2 placeholder ignored":
     want(config["station"] == "code" and prov["station"] == "defaults", f"station {config['station']!r} from {prov['station']!r}")
 elif case == "S3 userConfig picks other":
     want(config["station"] == "other" and prov["station"] == "userConfig", f"station {config['station']!r} from {prov['station']!r}")
     want(config["maxParallel"] == 5 and prov["maxParallel"] == "global:other", "the userConfig station's profile was not loaded")
 elif case == "S3 team beats userConfig":
-    want(config["station"] == "media" and prov["station"] == "team", f"station {config['station']!r} from {prov['station']!r}")
+    want(config["station"] == "studio" and prov["station"] == "team", f"station {config['station']!r} from {prov['station']!r}")
 elif case.startswith("S6 "):
     for l in rows(doc["layers"]):
         want(l["file"] is None and l["present"] is False, f"entry {l}")
     want(station["files"] == [] and station["guidance"] == [], f"station {station}")
     want(config["maxParallel"] == 4 and prov["maxParallel"] == "defaults", f"a planted file was read: maxParallel {config['maxParallel']}")
 elif case == "S8 S14 layers json":
-    want([l["layer"] for l in doc["layers"]] == ["defaults", "defaults:media", "config.md", "global", "global:media", "userConfig", "team", "team:media", "local", "local:media"], f"layers {[l['layer'] for l in doc['layers']]}")
+    want([l["layer"] for l in doc["layers"]] == ["defaults", "defaults:studio", "config.md", "global", "global:studio", "userConfig", "team", "team:studio", "local", "local:studio"], f"layers {[l['layer'] for l in doc['layers']]}")
     for l in rows(doc["layers"]):
         want(l["overrideDir"] is None and l["error"] is None, f"station row {l}")
 elif case == "S13 S14 unknown station resolves":
     want([l["layer"] for l in doc["layers"]] == names("nope") and not any(l["present"] for l in rows(doc["layers"])), f"layers {doc['layers']}")
     want(station["files"] == [] and doc["valid"] is False, f"station {station}, valid {doc['valid']}")
     want(config["station"] == "nope" and config["tier"] == "two-star", "an unknown station changed the config")
-elif case == "H2 Media is not media":
+elif case == "H2 Studio is not studio":
     want(config["maxParallel"] == 4 and prov["maxParallel"] == "defaults", f"maxParallel {config['maxParallel']} from {prov['maxParallel']}")
     want(station["files"] == [] and not any(l["present"] for l in rows(doc["layers"])), f"station {station}")
 else:
@@ -633,7 +633,7 @@ PY
   }
 
   station_check "$(config_run "$empty" resolve --json)" "S1 default"
-  station_check "$(config_run "$fixture" resolve --json)" "S3 S5 S7 S8 team picks media"
+  station_check "$(config_run "$fixture" resolve --json)" "S3 S5 S7 S8 team picks studio"
   station_check "$(config_run "$fixture" layers --json)" "S8 S14 layers json"
   station_check "$(CONFIG_STATION=other config_run "$fixture" resolve --json)" "S3 env picks other"
   station_check "$(CONFIG_STATION=other config_run "$fixture" resolve --json --station code)" "S3 S10 flag beats env"
@@ -641,8 +641,8 @@ PY
   station_check "$(config_run "$fixture" --station ../x resolve --json)" "S6 slash from flag"
   station_check "$(config_run "$fixture" resolve --json --station nope)" "S13 S14 unknown station resolves"
   # H2: the id must match the file name exactly, even where the disk ignores case.
-  station_check "$(config_run "$fixture" resolve --json --station Media)" "H2 Media is not media"
-  station_check "$(BRIGADE_USER_STATION=other config_run "$fixture" resolve --json)" "S3 team beats userConfig"
+  station_check "$(config_run "$fixture" resolve --json --station Studio)" "H2 Studio is not studio"
+  station_check "$(CONFIG_USER_STATION=other config_run "$fixture" resolve --json)" "S3 team beats userConfig"
 
   # S4: at one location the station file wins over the base file; a later location wins over both.
   echo '{ "maxParallel": 8 }' >"$fixture/.brigade/config.local.json"
@@ -652,9 +652,9 @@ PY
 
   # S2: a config.md bullet picks the station when no JSON layer does; a placeholder picks nothing.
   mv "$fixture/brigade.config.json" "$fixture/brigade.config.json.off"
-  station_check "$(BRIGADE_USER_STATION=other config_run "$fixture" resolve --json)" "S3 userConfig picks other"
-  printf '# Brigade config\n\n## Repo\n\n- station: "media"   # kind of work\n' >"$fixture/.brigade/config.md"
-  station_check "$(config_run "$fixture" resolve --json)" "S2 S3 config.md picks media"
+  station_check "$(CONFIG_USER_STATION=other config_run "$fixture" resolve --json)" "S3 userConfig picks other"
+  printf '# Brigade config\n\n## Repo\n\n- station: "studio"   # kind of work\n' >"$fixture/.brigade/config.md"
+  station_check "$(config_run "$fixture" resolve --json)" "S2 S3 config.md picks studio"
   printf '# Brigade config\n\n## Repo\n\n- station: <your station>\n' >"$fixture/.brigade/config.md"
   station_check "$(config_run "$fixture" resolve --json)" "S2 placeholder ignored"
   rm -f "$fixture/.brigade/config.md"
@@ -665,10 +665,10 @@ PY
   # The script prints normalized paths; TMPDIR can end in a slash, so normalize ours too.
   here="$(python3 -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$fixture")"
   text="$(config_run "$fixture" layers)"
-  printf '%s\n' "$text" | grep -Eq "^  team:media +found +$here/brigade.config-media.json\$" ||
+  printf '%s\n' "$text" | grep -Eq "^  team:studio +found +$here/brigade.config-studio.json\$" ||
     fail "S8: layers text does not show the found team station file: $text"
   order="$(printf '%s\n' "$text" | awk '/^  [^ ]/ { printf "%s ", $1 }')"
-  [ "$order" = "defaults defaults:media config.md global global:media userConfig team team:media local local:media " ] ||
+  [ "$order" = "defaults defaults:studio config.md global global:studio userConfig team team:studio local local:studio " ] ||
     fail "S8: layers text does not put each station row right after its base file: $order"
   text="$(config_run "$fixture" layers --station nope)"
   printf '%s\n' "$text" | grep -Eq "^  global:nope +absent +$here/home/config-nope.json\$" ||
@@ -684,8 +684,8 @@ PY
     value="$(config_run "$empty" $args)" || fail "S10/S13: brigade-config $args exited non-zero"
     [ "$value" = "two-star" ] || fail "S10/S13: brigade-config $args printed '$value', expected two-star"
   done
-  value="$(config_run "$empty" --station=media get station)"
-  [ "$value" = "media" ] || fail "S10: --station before the command was ignored (got '$value')"
+  value="$(config_run "$empty" --station=studio get station)"
+  [ "$value" = "studio" ] || fail "S10: --station before the command was ignored (got '$value')"
   config_run "$empty" layers --station nope >/dev/null || fail "S13: layers failed on an unknown station"
 
   # S11: a --station with no usable value is a usage error.
@@ -724,13 +724,13 @@ searched = lambda sid: [
 ]
 unknown = lambda sid: {"layer": f"station:{sid}", "file": None, "problem": f'unknown station "{sid}": no station file at ' + ", ".join(searched(sid))}
 bad = os.path.join(fixture, "brigade.config-broken.json")
-media = os.path.join(fixture, "brigade.config-media.json")
+studio = os.path.join(fixture, "brigade.config-studio.json")
 expected = {
     "unknown": [unknown("nope")],
     "invalid": [{"layer": "station:../x", "file": None, "problem": 'invalid station id "../x": use letters, digits, - and _'}],
     "not an object": [{"layer": "team:broken", "file": bad, "problem": "top level must be a JSON object"}],
-    "a station file sets station": [{"layer": "team:media", "file": media, "problem": "a station file cannot set station; pick the station in a base file, BRIGADE_STATION or --station"}],
-    "case differs": [unknown("Media")],
+    "a station file sets station": [{"layer": "team:studio", "file": studio, "problem": "a station file cannot set station; pick the station in a base file, BRIGADE_STATION or --station"}],
+    "case differs": [unknown("Studio")],
 }
 
 # Paths in a problem match once symlinks are resolved on both sides: under a symlinked
@@ -763,13 +763,13 @@ PY
   station_doctor "not an object" --station broken
   rm -f "$fixture/brigade.config-broken.json"
   # Only base files, the environment and flags pick the station, never a station file.
-  echo '{ "station": "other" }' >"$fixture/brigade.config-media.json"
-  station_doctor "a station file sets station" --station media
+  echo '{ "station": "other" }' >"$fixture/brigade.config-studio.json"
+  station_doctor "a station file sets station" --station studio
   # The id must match the file name exactly, case included.
-  echo '{ "maxParallel": 2 }' >"$fixture/brigade.config-media.json"
-  config_run "$fixture" doctor --station media >/dev/null || fail "S9: doctor failed on a good media station"
-  station_doctor "case differs" --station Media
-  rm -f "$fixture/brigade.config-media.json"
+  echo '{ "maxParallel": 2 }' >"$fixture/brigade.config-studio.json"
+  config_run "$fixture" doctor --station studio >/dev/null || fail "S9: doctor failed on a good studio station"
+  station_doctor "case differs" --station Studio
+  rm -f "$fixture/brigade.config-studio.json"
   config_run "$fixture" doctor >/dev/null || fail "S9: doctor failed once the fixture was clean again"
 }
 
@@ -791,16 +791,16 @@ test_config_merge_hardening() {
   no_pollution "team layer" "$team"
   profile="$TMP_ROOT/config-hardening-profile"
   mkdir -p "$profile/home"
-  echo '{"station": "media"}' >"$profile/brigade.config.json"
-  echo '{"__proto__": {"polluted": true}}' >"$profile/brigade.config-media.json"
+  echo '{"station": "studio"}' >"$profile/brigade.config.json"
+  echo '{"__proto__": {"polluted": true}}' >"$profile/brigade.config-studio.json"
   no_pollution "station profile" "$profile"
 
-  # H2: a file named for `media` is not the profile for `Media`, even where the disk
-  # ignores case; `media` itself still loads, so the check does not reject everything.
+  # H2: a file named for `studio` is not the profile for `Studio`, even where the disk
+  # ignores case; `studio` itself still loads, so the check does not reject everything.
   cased="$TMP_ROOT/config-hardening-case"
   mkdir -p "$cased/home"
-  echo '{"maxParallel": 2}' >"$cased/brigade.config-media.json"
-  for id in Media media; do
+  echo '{"maxParallel": 2}' >"$cased/brigade.config-studio.json"
+  for id in Studio studio; do
     json="$(config_run "$cased" --station "$id" resolve --json)"
     python3 - "$json" "$id" <<'PY' || fail "H2: --station $id loaded the wrong profile"
 import json, sys
@@ -808,16 +808,16 @@ import json, sys
 doc, sid = json.loads(sys.argv[1]), sys.argv[2]
 layer = next(l for l in doc["layers"] if l["layer"] == f"team:{sid}")
 value = doc["config"]["maxParallel"]
-want = (False, 4) if sid == "Media" else (True, 2)
+want = (False, 4) if sid == "Studio" else (True, 2)
 if (layer["present"], value) != want:
     raise SystemExit(f"{sid}: layer {layer}, maxParallel {value}")
-if sid == "Media" and doc["station"]["files"] != []:
+if sid == "Studio" and doc["station"]["files"] != []:
     raise SystemExit(f"{sid}: files {doc['station']['files']}")
 PY
   done
   status=0
-  config_run "$cased" --station Media doctor >/dev/null 2>&1 || status=$?
-  [ "$status" -eq 1 ] || fail "H2: doctor --station Media exited $status, expected 1"
+  config_run "$cased" --station Studio doctor >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 1 ] || fail "H2: doctor --station Studio exited $status, expected 1"
 
   # H3: a station that is not a string is labelled as JSON, not "[object Object]".
   shaped="$TMP_ROOT/config-hardening-shape"

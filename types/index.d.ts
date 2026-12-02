@@ -88,6 +88,10 @@ declare module 'claude-code' {
       learnings: Learnings
       detail: Detail | null
       stage: Stage
+      // The station features: each subagent's type by its agent id, and the two packs a
+      // comparative critic was given, by its agent id, until its report has been blinded.
+      agentTypes: Record<string, string>
+      blindPacks: Record<string, { a: string; b: string }>
     }
   }
 }

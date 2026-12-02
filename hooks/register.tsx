@@ -2,12 +2,14 @@ import type { Register } from 'claude-code'
 
 import { agentRowBody } from './board/lib/agent-row.mjs'
 import { register as board } from './board/register'
+import { register as stations, startStations } from './stations/register'
 
-// The plugin's one hooks module. It loads the board, hands the person's station choice from
-// /config to the scripts, and draws the agent-panel rows for Brigade's own subagents. Rows for
-// anyone else's agents pass through untouched.
+// The plugin's one hooks module. It loads the board and the station features, hands the person's
+// station choice from /config to the scripts, and draws the agent-panel rows for Brigade's own
+// subagents. Rows for anyone else's agents pass through untouched.
 export const register: Register = (on, options) => {
   board(on, options)
+  stations(on, options)
 
   // The station picked in /config (the manifest's userConfig.station) reaches every shell and
   // script through BRIGADE_USER_STATION, which brigade-config reads as the lowest personal
@@ -42,6 +44,12 @@ export const register: Register = (on, options) => {
       } catch {
         // Same as above.
       }
+    }
+    // The station features start after the menu's variables are set, so the scripts they run see them.
+    try {
+      await startStations($)
+    } catch {
+      // The session goes on without them; every dish still runs through the scripts.
     }
     return next(e)
   })

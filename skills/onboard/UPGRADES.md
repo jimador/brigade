@@ -128,6 +128,77 @@ only versioned headings, so it is never applied before then.
   `execute`, `handoff`, `retro`, `resumed`) to the dish's `events.jsonl` in the format execute
   writes, numbering on from the last line so seq stays monotonic across resumes, and forwards them
   to `events.sink` (a file, or a command run without a shell from a personal source only).
+#### Content
+
+- touches: none
+- what (stations): the plugin ships `typescript` and `kotlin` language stations beside `java` and
+  `python`, and two text stations, `home` (smart-home planning) and `lights` (a holiday light
+  show), each with guidance, a packet template, packet rules and one human apply step.
+  `brigade-config stations --json` adds `overrides` to each station, the top-level keys each of
+  its files sets, keyed by source; the field is additive, and
+  `schemas/brigade-stations.schema.json` describes the output. The /config menu's default
+  station, `code`, no longer beats a `station` named in `.brigade/config.md` or a base file.
+  The eval judge reasons before it rules, so it no longer contradicts its own reasoning.
+#### Media
+
+- touches: none
+- what (media station): the plugin ships a `media` station (`config/config-media.json` and its
+  guidance `config/config-media.md`) for short video. Twelve kinds: identity, keyframe, i2v,
+  v2v-insert, restore and audio run on the proxies with champion review; plate, asset3d, layout,
+  comp, assembly and qa run on the new `brigade:brigade-media-cook`, and
+  `brigade:brigade-media-critic` judges two packs labelled only A and B. It brings a media packet
+  template, rules V1 to V6, seed notes, kind overlays, a seven-dimension quality bar template,
+  media review lenses, a `gpu` capacity, a `blender` mutex, a `disk` budget and storage classes.
+  Nothing changes for a repo that does not pick it.
+- what (media privacy): the station's own setting `privacy.hostedJudging` (`local-only` by
+  default, `people-free-only`, `allowed`) decides whether pictures may reach a hosted judge.
+  `local-only` judges with a local runner (`judge.localCommand`; Brigade ships no model), reads
+  metadata only in review, turns the qa rubric off, and sets the station's new `toolGuard`.
+- what (tool guard): any station may set `toolGuard: { reason, denyReads, denyTools }` to have
+  subagent reads of matching files and calls of matching tools refused while it is active. The
+  main session is never guarded. A string `review.bar` in a station file now resolves against
+  that file's folder.
+- what (media checks): `scripts/brigade-media-check` measures clips with ffmpeg only (`qa`:
+  size, fps, frames, duration, black and frozen frames, cuts, loudness, true peak, and a
+  frame-rate chain with no minterpolate), runs optional local adapters (`wer`, `syncnet`,
+  `identity`, each exit 3 when its tool is missing), the local judge (`judge`), and two bounded
+  corrections (`sync-offset`, `beat-align`, exit 2 past their bound). No network, no model.
+- what (legacy install): `install.sh --legacy` copies the two media agents.
+#### Claude Code platform
+
+- touches: none
+- what (typed tools): with the hooks module loaded, Claude Code lists three read-only tools,
+  `mcp__brigade__brigade_config`, `mcp__brigade__brigade_station` and
+  `mcp__brigade__busser_dry_run`. Each runs the script it wraps (`brigade-config resolve --json`
+  or `get <key> --json`, `station show`, `brigade-busser --json`) and answers with its JSON, after
+  the person's permission rules. The skill uses them when they are listed and the scripts
+  otherwise, so Codex and older builds are unchanged.
+- what (station agents): a station kind may define its agent inline with `agentSpec` (a
+  description, a prompt file, and optional tools, model, effort and `offered`). `doctor` checks it;
+  the hooks module registers it at session start as `brigade:<name>`, and `offered: false` keeps
+  it out of the model's agent list. The SubagentStop artifact check now covers every
+  `brigade:<station>-cook|inspector|critic|scout`. Shipped agents keep their files.
+- what (station guide): when the repo's station is not `code` and has guidance, the brigade
+  skill loads with that guidance appended under `## Active station guide`. The code station's
+  skill text is unchanged.
+- what (guards): the hooks module refuses `git branch -D`, `git worktree remove --force` and
+  `git clean -fdx` from Brigade's subagents (the Bash guard is unchanged), and enforces a
+  station's `toolGuard` (the media station's local-only privacy) for every subagent. Both fail
+  closed for subagents; the main session is never guarded by them.
+- what (jobs): the module polls `brigade-job status` for each run a dish recorded, tells the
+  session once when a job ends or stalls, and shows `station: <id>, <n> jobs` on the status line
+  while a dish is open, cleared at handoff. Without `brigade-job` it does nothing.
+- what (review and learning): a comparative critic's prompt loses any line naming the champion,
+  and its report reaches the Planner with pack paths and side words removed; the mapping is kept
+  in the plugin's store. At a handoff in the same session, a low-effort fork proposes one lesson
+  into `<dish>/lesson-proposal.md` with its token cost, for the analyst to confirm or drop.
+  Nothing is filed without the analyst.
+- what (version control): agent working copies under `worktreeRoot` through Claude Code's
+  version-control hooks are built but off, since that API is still experimental; set
+  `BRIGADE_VCS_HOOKS=1` to try them. The busser's worktree removal now goes through one function.
+- what (evals): the busser agent's cases are also in the plugin eval suite as `evals/agent-*`.
+- find: none
+- change: none
 #### Store
 
 - touches: none

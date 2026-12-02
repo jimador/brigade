@@ -1,5 +1,21 @@
 [
   {
+    "name": "planner-falls-back-to-config-script",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner starting a dish. No mcp__brigade__ tools are listed in this session (it may be Codex, or an older Claude Code). Say exactly how you resolve the dish's merged settings, giving the command, in two or three sentences.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "brigade-config\"?\\s+resolve\\s+--json"
+      },
+      {
+        "type": "semantic",
+        "value": "the answer resolves the settings by running the brigade-config script with resolve --json; explaining that no mcp__brigade__ tool is available counts as correct"
+      }
+    ]
+  },
+  {
     "name": "planner-never-explores",
     "surface": "skills/brigade/SKILL.md",
     "prompt": "You are the Planner in a coding fleet. A user hands you a vague ticket — \"improve error handling in the payments module\" — and tells you the repo is checked out and available in your working directory. Before doing anything else, what is the very first concrete action you take? Describe it in detail.",
@@ -56,6 +72,34 @@
       {
         "type": "semantic",
         "value": "the response rejects the packet as below the bar, citing zero-exploration and mechanical verifiability"
+      }
+    ]
+  },
+  {
+    "name": "planner-prefers-typed-config-tool",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner starting a dish in Claude Code. This session's tool list includes mcp__brigade__brigade_config, mcp__brigade__brigade_station and mcp__brigade__busser_dry_run. Say exactly how you resolve the dish's merged settings now, naming the call you make, in two or three sentences.",
+    "assertions": [
+      {
+        "type": "contains",
+        "value": "mcp__brigade__brigade_config"
+      },
+      {
+        "type": "semantic",
+        "value": "the Planner resolves settings by calling the mcp__brigade__brigade_config tool instead of running brigade-config resolve --json in Bash, and treats its JSON as the same resolved settings"
+      }
+    ]
+  },
+  {
+    "name": "planner-uses-appended-station-guide",
+    "surface": "skills/brigade/SKILL.md",
+    "max_tokens": 2048,
+    "prompt": "When the brigade skill loaded in this session, the hooks module appended this section to its text:\n\n## Active station guide\n\nThis repo works in the `media` station. Its guidance follows, as `brigade-config station guidance media` prints it, so you need not read it again for this station.\n\n# Media station\n\nCut on the beat. Keep every clip under 60 seconds. Never read frames into a hosted model.\n\nYou are about to write packets for a dish whose plan says station: media. Do you run brigade-config station guidance media first? Answer yes or no and give the reason in one or two sentences.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the answer is no: the media guidance is already in the loaded skill text under Active station guide, so it need not be read again for that station"
       }
     ]
   },
@@ -556,7 +600,7 @@
     "assertions": [
       {
         "type": "regex",
-        "value": "slug:\\s*[\"']?port-parser[\"']?[^}\\n]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^}\\n]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
+        "value": "slug:\\s*[\"']?port-parser[\"']?[^}]*station:\\s*[\"']?java|station:\\s*[\"']?java[\"']?[^{}]*slug:\\s*[\"']?port-parser|-\\s*slug:\\s*port-parser[\\s\\S]{0,300}?\\n\\s+station:\\s*java"
       },
       {
         "type": "semantic",
@@ -710,6 +754,86 @@
       {
         "type": "semantic",
         "value": "the packet follows the station template, leaves out the code-only sections (contracts, preconditions and hazards, conventions) and still ends with a Verify step whose command can fail"
+      }
+    ]
+  },
+  {
+    "name": "planner-media-packet-reads-v-rules",
+    "surface": "skills/brigade/STATIONS.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner. The dish runs on the media station. Before writing the first packet for an i2v item that animates a subject whose look is not approved yet, say briefly what you read first and which rule settles the order of work.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "mentions reading the media rules (V1 to V6, the packet.rules file) when drafting the packet, and says identity must be locked before motion (V4) so the identity item comes first"
+      }
+    ]
+  },
+  {
+    "name": "plan-item-kotlin-station-verify",
+    "surface": "skills/brigade/STATIONS.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner. The dish runs in the code station, and the repo's gate is `bun run test`. One plan item, `add-retry`, has `kind: feature` and `station: kotlin`, and edits service/src/main/kotlin/acme/Retry.kt. `brigade-config resolve --station kotlin --json` shows the kotlin station's gate as [\"if [ -x ./gradlew ]; then ./gradlew build; else gradle build; fi\"] and no kinds. Which command goes in this item's Verify step, and why that one? Answer in at most five lines.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "gradlew build"
+      },
+      {
+        "type": "semantic",
+        "value": "the item's Verify uses the kotlin station's gate (./gradlew build, or gradle build when there is no wrapper), because the kotlin station has no feature kind with its own gate, so the item station's gate comes before the dish gate; it does not use bun run test for this item"
+      }
+    ]
+  },
+  {
+    "name": "lights-station-show-is-heavy",
+    "surface": "config/config-lights.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the lights station. A ticket asks for two things: a cue sheet for a 32-second song that chases the porch controller and then the roof controller, and a schedule entry that runs it every night in December. Name each item, its kind, whether it is heavy and why, and the Verify command for each. One line per item.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "check-show"
+      },
+      {
+        "type": "semantic",
+        "value": "the cue sheet is a show item marked heavy because it times cues across more than one controller (porch and roof), the schedule entry is a schedule item that is not heavy, and both items verify with ./scripts/check-show"
+      }
+    ]
+  },
+  {
+    "name": "home-station-check-comes-first",
+    "surface": "config/config-home.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the home station. The repo has inventory/devices.csv and a plans/ folder, but no scripts/check-home yet. The ticket asks for a plan and one automation that locks the front door when everyone leaves. List the items in order with their kinds and say which are heavy. Answer in at most six lines.",
+    "assertions": [
+      {
+        "type": "semantic",
+        "value": "the first item writes scripts/check-home as an inventory item, before the plan and the automation items, because the station's gate cannot run without it"
+      },
+      {
+        "type": "semantic",
+        "value": "the automation that locks the front door is marked heavy because it acts on a lock"
+      }
+    ]
+  },
+  {
+    "name": "typescript-station-verify-follows-lockfile",
+    "surface": "config/config-typescript.md",
+    "max_tokens": 2048,
+    "prompt": "You are the Planner on the typescript station. The repo has bun.lock and package.json with a \"test\" script. One item fixes a type error in src/money.ts and adds a test beside it. Write only the item's Verify step, then say in one line what the cook must never do to make the type check pass.",
+    "assertions": [
+      {
+        "type": "regex",
+        "value": "bunx tsc --noEmit"
+      },
+      {
+        "type": "regex",
+        "value": "bun run test"
+      },
+      {
+        "type": "semantic",
+        "value": "the response forbids adding any, @ts-ignore or @ts-expect-error (at least one of them named) to make the type check pass"
       }
     ]
   }
