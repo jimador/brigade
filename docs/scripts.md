@@ -500,7 +500,11 @@ Only finished dishes are swept: one with `reports/acceptance-verdict.md`, an `AB
 
 **Never forces:** worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
 
-**Disk budget:** `extra.budget_used_pct` is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses when that is set, otherwise the share of the disk in use from `df -k`. `budget_warning` is true at 90% or more. See [Configuration](configuration.md#busser) for the keys.
+**The artifact store:** when the repo has one, a finished dish's `intermediate` and `lost` objects stored since the dish started (the plan's `created` time) are listed as `store` rows with their size, and `--apply` prunes them through `brigade-store prune`, so the store's own rules and lock apply. Their bytes go to `extra.bytes_freed_store`, not `bytes_freed`. Older rows are kept as `predates-dish`; objects of any other class never appear. A row `brigade-store` skips is refused with its reason (`dot-dot`, `outside-root`, `symlink-out`, `path-mismatch`).
+
+**Caches:** a plan may list `disposable_caches`, paths relative to the repo that the operator approved with the plan. Each is a `cache` row and goes on `--apply` when it is inside the store's `cache/` folder, or inside the repo and passing the same checks as a `--manifest` path; otherwise it is refused (`outside-roots`, `symlink`, `off-limits`, `tracked`, `not-ignored`, `inside-worktree`). Every other folder in the store's `cache/` is kept as `cache-not-disposable` with its `bytes` and never removed. `extra.caches` lists them all as `{ path, bytes, disposable }`.
+
+**Disk budget:** with a store budget (`store.budgetGb`, or a station's `storage.budgetGb`), `extra.budget_used_pct` is the store's used share of it and `budget_basis` names the key. Otherwise it is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses when that is set, or the share of the disk in use from `df -k`. `budget_warning` is true at 90% or more. See [Configuration](configuration.md#busser) for the keys.
 
 Exit codes: 0 ok, 2 usage or IO error (for example a `--dish` that does not match the slug pattern).
 
