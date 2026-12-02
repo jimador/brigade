@@ -75,6 +75,12 @@ export interface StationFields {
   }
   resources?: Array<{ name: string; kind: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string }>
   storage?: { classes?: unknown; budgetGb?: number; minFreeGb?: number; patterns?: unknown }
+  /**
+   * Tool calls refused for subagents while this station is active: a Read of a file whose path
+   * matches denyReads, or any tool whose name matches denyTools. Patterns are case-insensitive
+   * regular expressions. The main session is never guarded.
+   */
+  toolGuard?: { reason: string; denyReads?: string[]; denyTools?: string[] }
   review?: {
     lenses?: Array<{ id: string; title: string; lens: string }>
     bar?: unknown
