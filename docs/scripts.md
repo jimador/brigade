@@ -53,6 +53,7 @@ What they have in common:
 | [`brigade-champion`](#brigade-champion) | Does new work beat the current best for a quality dimension? |
 | [`brigade-judge-score`](#brigade-judge-score) | Is this comparison judge accurate and consistent enough to trust? |
 | [`brigade-ledger`](#brigade-ledger) | Did each experiment run change only the variables it declared? |
+| [`brigade-media-check`](#brigade-media-check) | Does this clip meet its spec, and which of two takes is better? |
 
 ## brigade-status
 
@@ -724,6 +725,29 @@ Exit codes: 0 ok, 1 refused or lint problems, 2 usage error.
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-ledger" append recipes/show.jsonl recipe.json --experiment tempo-sweep --parent r1 --vary tempo
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-ledger" lint recipes/show.jsonl
 ```
+
+## brigade-media-check
+
+Runs the media station's checks and corrections with ffmpeg and local tools on this machine. It never calls a hosted service. Each metric prints as one JSON line, `{ name, value, unit, tool, tool_version }`, with `pass` added when a threshold was given. See [Stations](stations.md#media-station).
+
+```text
+brigade-media-check metrics [--json]
+brigade-media-check qa <clip> --spec <json or file> [--cmd <recipe command>]
+brigade-media-check wer <clip> --script <text file> [--transcript <text file>]
+brigade-media-check syncnet <clip>
+brigade-media-check identity <reference image> <image or clip>
+brigade-media-check judge --bar <path> --a <pack> --b <pack> --lens <id> --out <verdict.md> [--mode separate|pairwise] [--tie-margin <n>]
+brigade-media-check sync-offset <clip> <measurements.json> --max-ms <n> --out <file>
+brigade-media-check beat-align <music> <beats.json> <marks.json> --max-stretch <percent> --out <file>
+```
+
+- `metrics`: lists the metric ids, their units, and their directions.
+- `qa`: checks format, size, fps, frame count, duration, black and frozen frames, cuts, loudness, and true peak against the spec. With `--cmd`, it also refuses a frame-rate chain that uses `minterpolate`.
+- `wer`, `syncnet`, `identity`: optional checks for word error rate, lip sync offset, and similarity to a reference image. Each needs a local tool. See [media adapters](stations.md#media-adapters).
+- `judge`: writes a comparative verdict from a local vision runner on this machine. `separate` mode, the default, scores each pack on its own. `pairwise` shows the runner both packs at once.
+- `sync-offset`, `beat-align`: apply a measured correction, and refuse one past its bound.
+
+A check whose local tool is missing prints `{ name, unavailable: "<reason>" }`. Exit codes: 0 pass. 1 a check failed. 2 a usage error, a correction past its bound, or a tool answer that could not be read. 3 a local tool or runner is unavailable.
 
 ## brigade-schema
 
