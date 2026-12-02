@@ -4239,7 +4239,7 @@ EOF
 
   # A command that names no governed verb is allowed before any parsing, so a substitution
   # or heredoc the parser can't read no longer blocks it.
-  assert_guard_allows 'P=$(yax kb search "q" --json | python3 -c "import json,sys; print(json.load(sys.stdin)[\"a\"])")'
+  assert_guard_allows 'P=$(kbtool search "q" --json | python3 -c "import json,sys; print(json.load(sys.stdin)[\"a\"])")'
   assert_guard_allows 'echo "$(echo "$(date)")"'
   assert_guard_allows "python3 - <<'E'
 print(\"(\")
@@ -4252,7 +4252,7 @@ P=\$(echo \"\$(date)\")"
   # SECURITY: once git appears anywhere, today's fail-closed inspection still runs.
   assert_guard_blocks 'P=$(echo "$(git add .)")'
   assert_guard_blocks_with_exact_message 'X=$(git add -A)' "no indiscriminate staging"
-  assert_guard_blocks 'P=$(yax kb search "q" | python3 -c "print(\"a\")"); git add .'
+  assert_guard_blocks 'P=$(kbtool search "q" | python3 -c "print(\"a\")"); git add .'
   assert_guard_blocks "python3 - <<'E'
 print(1)
 E
