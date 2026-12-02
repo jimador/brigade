@@ -309,8 +309,10 @@ is flagged heavy; one that spans behaviors is split. Run the
 adversarial plan check when the tier calls for one. Write `PLAN.md` to the `plan` schema, one
 packet per item per `templates/work-packet.md`.
 
-**Complete when:** see `DECOMPOSE.md` § Complete when — Phase 2 completes per level: the
-operator has confirmed the plan at the current level's checkpoint. For a dish with contract items
+**Complete when:** `PLAN.md` validates (`brigade-validate`), the plan check is folded in when
+the tier runs one, and the operator has confirmed the plan once at the current level's checkpoint.
+That one confirmation is the only stop: never ask again for a level already confirmed. Detail is
+in `DECOMPOSE.md` § Complete when. Phase 2 completes per level. For a dish with contract items
 the contracts-level checkpoint completes Phase 2 for that pass; after the contract wave you re-enter
 Phase 2 for the implementation level. Release the lease before yielding for a confirmation.
 
