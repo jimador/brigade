@@ -32,6 +32,7 @@ What they have in common:
 | Script | What it answers |
 | --- | --- |
 | [`brigade-status`](#brigade-status) | What state are the dishes, worktrees and retros in? |
+| [`brigade-store`](#brigade-store) | Where are the large outputs kept outside git, and how much room do they take? |
 | [`brigade-config`](#brigade-config) | What settings win, from which layer, and are they valid? |
 | [`brigade-validate`](#brigade-validate) | Do these artifacts match their schemas? |
 | [`brigade-coord`](#brigade-coord) | Who holds this dish, and which paths are leased? |
@@ -50,7 +51,9 @@ What they have in common:
 
 ## brigade-status
 
-A snapshot of dish state for context injection: config pairs, the service tier, each dish's items and their status with totals, report files, the Planner's live ledger, efficiency numbers from analyst retros, worktrees, stale worktrees with a cleanup command, and the latest learnings headers. `/brigade:status` is built on it.
+A snapshot of dish state for context injection: config pairs, the service tier, each dish's items and their status with totals, report files, the Planner's live ledger, efficiency numbers from analyst retros, worktrees, stale worktrees with a cleanup command, the artifact store and resource leases when there are any, and the latest learnings headers. `/brigade:status` is built on it.
+
+Two sections appear only when there is something to show. `## store` prints `brigade-store du`: the store's size by retention class against its disk budget. `## resources` prints `brigade-coord res-status`, and adds `(stale)` to a hold whose run has not written a heartbeat for longer than `leases.staleAfterMinutes` (default 60). That mark is a hint for you and the busser; a lease never expires on its own. Text mode needs only Node and the usual shell tools, never `jq` or Python.
 
 ```text
 brigade-status [--json]
@@ -64,9 +67,46 @@ Exit codes: 0 normally, including when the repo has no `.brigade/` (it prints no
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-status" --json
 ```
 
+## brigade-store
+
+Keeps large outputs out of git. A file goes in by its sha256, with a row in an append-only manifest that records its retention class, the dish and item that stored it, and the name the item gave it. Labels are free text in a file beside the manifest; the store gives none of them a meaning. Everything is plain files under `store.root` (default `.brigade/store` in the main checkout), so a command run inside a worktree uses the same store as the repo it belongs to.
+
+```text
+brigade-store classes [--json]
+brigade-store put <file> --class <c> --dish <d> --by <item> [--name <n>] [--label <l>]... [--json]
+brigade-store get <id> [--out <file> | --path]
+brigade-store label <id> <label>
+brigade-store labels <id>
+brigade-store list [--class <c>] [--dish <d>] [--json]
+brigade-store du [--json] [--if-any]
+brigade-store prune (--dish <d> | --all) --class <c> --before <YYYY-MM-DD> [--since <time>] [--id <id>]... [--apply] [--json]
+brigade-store root
+brigade-store recover-lock [--force]
+```
+
+- `classes`: the retention classes, one per line: `source`, `final`, `champion`, `superseded`, `evidence`, `lost`, `intermediate`.
+- `put`: hashes the file while copying it to `tmp/`, renames it to `objects/<aa>/<sha256>`, and appends `{ id, sha256, bytes, class, dish, by, name, path, created }` to `manifest.jsonl`. `--name` defaults to the file's name; use the path the item declared in its `outputs`. Storing the same file with the same class, dish, item and name again finds the first row and adds nothing. Each `--label` adds a row to `labels.jsonl`. Prints the id, or the row with `--json`.
+- `get`: checks the object's size and sha256 against its row, then writes it to stdout, to `--out <file>`, or prints its path with `--path`. A mismatch exits 1 and prints nothing.
+- `label` and `labels`: add a label to a stored object (a label it already has is not added twice), or print its labels one per line.
+- `list`: live rows, filtered by class and dish: id, class, dish, item, bytes, created and name, tab separated.
+- `du`: objects and bytes per class and in total, against the disk budget: a station's `storage.budgetGb` when set, else `store.budgetGb`. Content stored twice counts once. `--if-any` prints nothing when there is no store yet; `brigade-status` uses it.
+- `prune`: removes objects of one class stored before a UTC date. Only `intermediate` and `lost` can be pruned; `source`, `final`, `champion`, `evidence` and `superseded` are refused in any spelling, before anything is read. Without `--dish` it needs `--all`, and it is always a dry run unless `--apply`. `--since` leaves out rows stored before that time and `--id` narrows it to the rows a dry run listed. Pruning appends a `{ id, pruned }` mark, never rewrites a row, and an object another live row still uses stays on disk. A row whose path climbs out with `..`, is absolute outside the store, or is a symlink that leads out is skipped and reported, and nothing outside the store is touched.
+- `root`: the absolute store folder.
+- `recover-lock`: writers take a `.lock` folder while they append. This clears one whose holder is gone (or that is more than ten minutes old and names no holder), moving it aside rather than deleting it. `--force` clears it even when its holder looks alive.
+- `--station <id>` on any command passes the station to `brigade-config`, so its `storage.budgetGb` applies.
+
+`put` refuses a store root that is the repo root, inside `.git`, or holds files git tracks; a root outside the repo is fine.
+
+Exit codes: 0 ok, 1 refused or a failed check (a tracked root, a hash mismatch, a protected class, an unknown id), 2 usage or I/O error, 5 the store stayed locked for 15 seconds.
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-store" put out/teaser.mp4 --class final --dish acme-42 --by render-teaser --name out/teaser.mp4 --label "warm grade"
+"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-store" prune --dish acme-42 --class intermediate --before 2026-08-01
+```
+
 ## brigade-config
 
-Resolves the layered configuration: the built-in defaults (`config/config.json` in the plugin), then `.brigade/config.md` (only `tier`, `verification_gate`, `main_branch` and `station` from its `## Repo` section), then `~/.brigade/config.json`, then the plugin menu's station (`BRIGADE_USER_STATION`, shown as `userConfig`), then `brigade.config.json`, then `.brigade/config.local.json`. Later layers win key by key. A station is a profile of the same config: each location can hold a station file beside its base file (`config-<id>.json` in the plugin and `~/.brigade`, `brigade.config-<id>.json` at the repo root, `.brigade/config.local-<id>.json`), which merges right after that location's base file. A `.md` file with the same name is guidance for the planner, not config. The station is picked by `--station`, then `BRIGADE_STATION`, then the `station` key in the base files, then `code`. Prompt and agent overrides stack instead: every layer's text is appended in order. See [Configuration](configuration.md) and [Overrides](overrides.md).
+Resolves the layered configuration: the built-in defaults (`config/config.json` in the plugin), then `.brigade/config.md` (only `tier`, `verification_gate`, `main_branch` and `station` from its `## Repo` section), then `~/.brigade/config.json`, then the plugin menu's settings (`BRIGADE_USER_STATION`, `BRIGADE_USER_STORE_ROOT` and `BRIGADE_USER_DISK_BUDGET_GB`, shown as `userConfig`), then `brigade.config.json`, then `.brigade/config.local.json`. Later layers win key by key. A station is a profile of the same config: each location can hold a station file beside its base file (`config-<id>.json` in the plugin and `~/.brigade`, `brigade.config-<id>.json` at the repo root, `.brigade/config.local-<id>.json`), which merges right after that location's base file. A `.md` file with the same name is guidance for the planner, not config. The station is picked by `--station`, then `BRIGADE_STATION`, then the `station` key in the base files, then `code`. Prompt and agent overrides stack instead: every layer's text is appended in order. See [Configuration](configuration.md) and [Overrides](overrides.md).
 
 ```text
 brigade-config resolve [--json]
@@ -82,12 +122,12 @@ brigade-config station show [<id>]
 brigade-config station guidance [<id>]
 ```
 
-Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick, and `--set <dotted.key>=<value>` (repeatable; the value is JSON when it parses, else a string), which wins over everything. After the files come `BRIGADE_<PATH>` environment variables, bound by the schema: `BRIGADE_MAXPARALLEL=2` sets `maxParallel`, `BRIGADE_MODELS_COOKHEAVY=opus` sets `models.cookHeavy`. Lists and maps do not bind (use `--set`), names the tools use for their own work (such as `BRIGADE_STATION`, `BRIGADE_USER_STATION`, `BRIGADE_HOME`, `BRIGADE_EVAL_*`) never bind, and a name that matches no key is ignored; doctor notes one that nearly matches. Provenance and `origins` name these sources `env BRIGADE_...` and `--set <key>`.
+Every command also takes `--station <id>` (or `--station=<id>`) to resolve a station other than the one the layers pick, and `--set <dotted.key>=<value>` (repeatable; the value is JSON when it parses, else a string), which wins over everything. After the files come `BRIGADE_<PATH>` environment variables, bound by the schema: `BRIGADE_MAXPARALLEL=2` sets `maxParallel`, `BRIGADE_MODELS_COOKHEAVY=opus` sets `models.cookHeavy`. Lists and maps do not bind (use `--set`), names the tools use for their own work (such as `BRIGADE_STATION`, the `BRIGADE_USER_` menu variables, `BRIGADE_HOME`, `BRIGADE_EVAL_*`) never bind, and a name that matches no key is ignored; doctor notes one that nearly matches. Provenance and `origins` name these sources `env BRIGADE_...` and `--set <key>`.
 
 Every file and the resolved config are checked against `schemas/brigade-config.schema.json`, generated from `types/config.d.ts`, so a wrong type, an unknown key or a missing required key fails doctor with the source, the key path and the file. Station asset paths (`packet.template`, `packet.rules`, a kind's `prompt` and `rubric` path) resolve against the folder of the file that set them. `events.sink` is `{ "file": "<path>" }` or `{ "command": ["program", "arg"] }` (no shell); it never blocks the fleet, a failure gives one warning, and doctor refuses a command sink from the committed team files or a shipped station file.
 
 - `resolve`: the merged settings and where each key came from. This is the default when no subcommand is given. `--origins` adds the file behind each source. `--json` prints `config`, `provenance`, `layers`, `origins` (source name to file), `station` (id, how it was picked, its files and guidance files), `valid` and `problems`; that shape is kept stable (see `types/config.d.ts`).
-- `get <dotted.key>`: one value and the layer that set it.
+- `get <dotted.key>`: one value and the layer that set it. `get worktreeRoot` and `get store.root` print absolute paths; a relative `store.root` is read from the main checkout, so every worktree of a repo shares one store.
 - `layers`: which layer files exist, in precedence order.
 - `prompts`: the override stacks, by name.
 - `prompt <name>`: the resolved override text for one name.
@@ -155,25 +195,35 @@ brigade-coord path-acquire <dish> <owner> <path>...
 brigade-coord path-release <dish> <owner>
 brigade-coord path-list
 brigade-coord hot-files [--days <n>] [--min <n>] [--json]
+brigade-coord res-acquire <name> <dish> --kind mutex|capacity|budget [--amount <n>] [--limit <n>] [--unit <u>] --run-dir <dir>
+brigade-coord res-release <name> <dish> [--run-dir <dir>]
+brigade-coord res-status [<name>] [--json]
+brigade-coord res-break --dead <name> <run-dir>
 ```
+
+Every command also takes `--repo <folder>`. Without it the repo is the one `CLAUDE_PROJECT_DIR` names, else the git repo around the working directory; a linked worktree or a subfolder resolves to its main checkout, where the leases live.
 
 - `key`: the dish slug for a ticket. Reuses an existing dish whose `PLAN.md` names the same source and ticket, else derives one.
 - `review-key`: the slug and lease name for a review ref. `feature/Foo_Bar` becomes `feature-foo-bar`.
 - `acquire`: takes the lease and returns an `owner` token. Keep it: `heartbeat`, `release` and the path commands need it.
 - `status`: whether a dish is held, and by whom.
 - `heartbeat`: refreshes the lease timestamp.
-- `release`: drops the lease and the dish's path leases.
-- `break --force`: archives a lease someone else holds, for operator-approved recovery. The evidence is kept, not deleted.
-- `recover-lock --force`: archives a stuck operation lock. Pass `.path-leases` to clear the shared path-lease lock.
-- `list`: every lease.
+- `release`: drops the lease, the dish's path leases and its resource holds.
+- `break --force`: archives a lease someone else holds, for operator-approved recovery. The evidence is kept, not deleted. The dish's resource holds are dropped.
+- `recover-lock --force`: archives a stuck operation lock. Pass `.path-leases` to clear the shared path-lease lock, or `.res-<name>` for a resource's lock.
+- `list`: every lease, and every resource with its holds under `resources`.
 - `watch`: a change feed of what the other runtime does: leases taken, released or changing hands, and reports landing in dishes this session doesn't hold. The plugin's monitor runs it. `--runtime` names your own runtime (default `claude`), `--interval` sets the poll in seconds (default 5, minimum 2), and `--once --state <file>` runs a single diff against a saved state file.
 - `preflight`: before cutting a delivery branch, checks for local and remote branch collisions, an open PR on the branch, files another active dish still has in flight, and two dishes racing for the same branch. A check that can't run (no remote, no `gh`) is reported as unchecked with a reason.
 - `path-acquire`: leases repo paths for a dish so no other live dish edits them. Needs the dish lease first. Absolute paths and `..` are refused.
 - `path-release`: drops a dish's path leases.
 - `path-list`: every dish's leased paths and whether its lease is live.
 - `hot-files`: files several dishes changed on the main branch lately. `--days` sets the window (default 30) and `--min` the dish count (default 3).
+- `res-acquire`: takes a hold on a shared resource for a dish. A `mutex` has one holder, a `capacity` resource shares its `--limit` between holders, and a `budget` draws its amount down for good. The first acquire records the kind, limit and unit; a later one that disagrees exits 2. The run folder is where the holder shows it is alive: the mtime of `heartbeat`, a `pid` file, and an `exit` file when it is done.
+- `res-release`: ends a dish's hold (one run folder, or all of them). Capacity comes back; a budget stays drawn.
+- `res-status`: each resource's use and what remains, and each hold's heartbeat age and run state (`exited`, `dead`, `alive` or `unknown`).
+- `res-break --dead`: releases the holds of a run folder only when its `exit` file exists or the process in its `pid` file is gone.
 
-Dish names must match `[a-z0-9][a-z0-9._-]*`.
+Dish and resource names must match `[a-z0-9][a-z0-9._-]*`.
 
 Exit codes:
 
@@ -181,10 +231,11 @@ Exit codes:
 | --- | --- |
 | 0 | Done |
 | 1 | Usage error, bad input, or `preflight` found conflicts |
-| 2 | Owner token mismatch, `path-acquire` without a held dish lease, or a `preflight` usage error |
-| 3 | `acquire` found the lease held, or `path-acquire` found a path another dish holds |
-| 4 | No lease to act on, an invalid lease, or an ambiguous existing dish for `key` |
+| 2 | Owner token mismatch, `path-acquire` without a held dish lease, a `preflight` usage error, or a `res-acquire` that disagrees with the resource's recorded kind, limit or unit |
+| 3 | `acquire` found the lease held, `path-acquire` found a path another dish holds, `res-acquire` would go past the resource's limit, or `res-break --dead` found the run not proven over |
+| 4 | No lease or hold to act on, an invalid lease, or an ambiguous existing dish for `key` |
 | 5 | Another coordination operation is running on the same lock |
+| 6 | No repository found from the working directory, the project variables or `--repo` |
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord" acquire acme-42 claude
@@ -236,13 +287,15 @@ Checks the files an item changed against its packet's `files` list in `PLAN.md`.
 
 ```text
 brigade-scope [--json] [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>
+brigade-scope [--json] --report <report.md> --item <item-slug> [<PLAN.md>]
 ```
 
 - `--base`: the ref to diff from. Defaults to the plan's `delivery_branch`.
 - `--head`: the ref to diff to. Defaults to `HEAD`.
 - `--json`: the item, refs, changed files, out-of-scope and contract-owned paths, and `ok`.
+- `--report <report.md>` with `--item <slug>`: checks the artifacts a cook report says it stored instead of the git diff. Each artifact's `name` must fall inside the item's `outputs`, read the same way as `files` (an entry ending in `/` covers that folder). The plan defaults to the `PLAN.md` beside the report's `reports/` folder. Text output is `artifacts OK: ...` or one `artifact outside outputs: <name> (<id>)` line per stray artifact; `--json` prints the item, report, plan, outputs, artifacts, the ones outside, and `ok`.
 
-Exit codes: 0 scope holds, 1 violations found, 2 usage or I/O error (including no base and an unknown item).
+Exit codes: 0 scope holds, 1 violations found, 2 usage or I/O error (including no base and an unknown item, and with `--report` a missing report or plan, or a report whose `item` is not `--item`).
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-scope" .brigade/dishes/acme-42/PLAN.md retry-backoff
@@ -458,7 +511,11 @@ Only finished dishes are swept: one with `reports/acceptance-verdict.md`, an `AB
 
 **Never forces:** worktrees go through `git worktree remove` without `--force`, branches through `git branch -d` (never `-D`), and every file removal through one guarded helper that refuses `.`, `/`, the home folder, the repo root, paths outside the allowed roots and symlinks.
 
-**Disk budget:** `extra.budget_used_pct` is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses when that is set, otherwise the share of the disk in use from `df -k`. `budget_warning` is true at 90% or more. See [Configuration](configuration.md#busser) for the keys.
+**The artifact store:** when the repo has one, a finished dish's `intermediate` and `lost` objects stored since the dish started (the plan's `created` time) are listed as `store` rows with their size, and `--apply` prunes them through `brigade-store prune`, so the store's own rules and lock apply. Their bytes go to `extra.bytes_freed_store`, not `bytes_freed`. Older rows are kept as `predates-dish`; objects of any other class never appear. A row `brigade-store` skips is refused with its reason (`dot-dot`, `outside-root`, `symlink-out`, `path-mismatch`).
+
+**Caches:** a plan may list `disposable_caches`, paths relative to the repo that the operator approved with the plan. Each is a `cache` row and goes on `--apply` when it is inside the store's `cache/` folder, or inside the repo and passing the same checks as a `--manifest` path; otherwise it is refused (`outside-roots`, `symlink`, `off-limits`, `tracked`, `not-ignored`, `inside-worktree`). Every other folder in the store's `cache/` is kept as `cache-not-disposable` with its `bytes` and never removed. `extra.caches` lists them all as `{ path, bytes, disposable }`.
+
+**Disk budget:** with a store budget (`store.budgetGb`, or a station's `storage.budgetGb`), `extra.budget_used_pct` is the store's used share of it and `budget_basis` names the key. Otherwise it is the share of `busser.diskBudgetGb` that `.brigade/` plus the worktree root uses when that is set, or the share of the disk in use from `df -k`. `budget_warning` is true at 90% or more. See [Configuration](configuration.md#busser) for the keys.
 
 Exit codes: 0 ok, 2 usage or IO error (for example a `--dish` that does not match the slug pattern).
 

@@ -5,6 +5,10 @@
 // The lease is intentionally not time-expired: a paused human checkpoint is not proof
 // that an owner died. `break --force` archives the old lease for operator-approved
 // recovery instead of deleting its evidence.
+//
+// Beside dish leases it keeps path leases (files a dish is editing) and resource leases
+// (named mutex, capacity and budget holds on things dishes share), all as plain files under
+// the main checkout's .brigade/coordination, with no daemon.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,29 +16,93 @@ import { execFileSync } from 'node:child_process'
 
 const PREFLIGHT_TIMEOUT_MS = 10000
 
-function repoRoot() {
-  const explicit = process.env.BRIGADE_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR ||
+// Takes `--repo <dir>` (or `--repo=<dir>`) out of the arguments, wherever it sits, so the
+// commands below read their positional arguments exactly as before.
+function takeRepoFlag(argv) {
+  for (let i = 2; i < argv.length; i += 1) {
+    if (argv[i] === '--repo') {
+      const value = argv[i + 1]
+      if (!value) fail('--repo needs a folder')
+      argv.splice(i, 2)
+      return value
+    }
+    if (argv[i].startsWith('--repo=')) {
+      const value = argv[i].slice('--repo='.length)
+      if (!value) fail('--repo needs a folder')
+      argv.splice(i, 1)
+      return value
+    }
+  }
+  return null
+}
+
+function git(args, cwd) {
+  try {
+    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return null
+  }
+}
+
+function realpath(dir) {
+  try {
+    return fs.realpathSync(dir)
+  } catch {
+    return path.resolve(dir)
+  }
+}
+
+// The main checkout of the git repo around `dir`, or null when `dir` is not in one. A linked
+// worktree maps back to the checkout that owns it, because every dish's leases live in that
+// checkout's .brigade/coordination folder, never in a worktree's.
+function mainCheckout(dir) {
+  const top = git(['rev-parse', '--show-toplevel'], dir)
+  if (!top) return null
+  const common = git(['rev-parse', '--git-common-dir'], dir)
+  if (common) {
+    const commonDir = path.resolve(dir, common)
+    if (path.basename(commonDir) === '.git') return path.dirname(commonDir)
+  }
+  return top
+}
+
+// A folder someone named on purpose (--repo or a project variable) is used as given, unless it
+// is the top of a linked worktree, which maps to its main checkout.
+function namedRoot(dir) {
+  const resolved = path.resolve(dir)
+  const top = git(['rev-parse', '--show-toplevel'], resolved)
+  if (top && realpath(top) === realpath(resolved)) return mainCheckout(resolved) || resolved
+  return resolved
+}
+
+// Where the repo is, in this order: an explicit --repo, the project folder the session names
+// (BRIGADE_PROJECT_DIR, CLAUDE_PROJECT_DIR, CODEX_PROJECT_DIR), the git repo around the working
+// directory, and last the nearest folder above it holding .brigade. Returns null when none of
+// them names a repo, so a caller can say so instead of reporting a missing lease.
+function repoRoot(explicit) {
+  if (explicit) return namedRoot(explicit)
+  const named = process.env.BRIGADE_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR ||
     process.env.CODEX_PROJECT_DIR
-  if (explicit) return path.resolve(explicit)
+  if (named) return namedRoot(named)
+  const fromGit = mainCheckout(process.cwd())
+  if (fromGit) return fromGit
   let cursor = process.cwd()
   while (true) {
     if (fs.existsSync(path.join(cursor, '.brigade'))) return cursor
     const parent = path.dirname(cursor)
-    if (parent === cursor) break
+    if (parent === cursor) return null
     cursor = parent
-  }
-  try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-  } catch {
-    return process.cwd()
   }
 }
 
-const root = repoRoot()
+const explicitRepo = takeRepoFlag(process.argv)
+const foundRoot = repoRoot(explicitRepo)
+// review-key only normalizes its argument, so it is the one command that runs without a repo.
+if (foundRoot === null && process.argv[2] !== 'review-key') {
+  fail(`no repository found from ${process.cwd()}: run brigade-coord inside the repo, set ` +
+    'CLAUDE_PROJECT_DIR, or pass --repo <folder>. No lease was looked up.', 6)
+}
+const root = foundRoot || process.cwd()
 const coordinationRoot = path.join(root, '.brigade', 'coordination')
 const command = process.argv[2]
 const dish = process.argv[3]
@@ -79,7 +147,10 @@ function mutexLabel(value) {
 // there would skip the outer mutex's cleanup and leave it stuck.
 const BUSY = Symbol('busy')
 function tryWithMutex(value, operation) {
-  const dir = mutexDir(value)
+  return tryWithMutexDir(mutexDir(value), operation)
+}
+
+function tryWithMutexDir(dir, operation) {
   fs.mkdirSync(coordinationRoot, { recursive: true })
   try {
     fs.mkdirSync(dir)
@@ -125,7 +196,8 @@ function writeMetadata(value, metadata) {
 }
 
 const USAGE = 'usage: brigade-coord key|review-key|acquire|status|heartbeat|release|break|' +
-  'recover-lock|list|watch|preflight|path-acquire|path-release|path-list|hot-files [...]'
+  'recover-lock|list|watch|preflight|path-acquire|path-release|path-list|hot-files|' +
+  'res-acquire|res-release|res-status|res-break [...] [--repo <folder>]'
 
 // A dish's path leases live next to its dish lease as <dish>.paths. They only count while
 // the dish's .lease exists and is held by the owner the file names, so a dish that released
@@ -181,6 +253,204 @@ function pathsDishes() {
     .map((name) => name.slice(0, -'.paths'.length))
     .filter(validDish)
     .sort()
+}
+
+// ---- Resource leases ----
+//
+// A resource lease shares something scarce between dishes: a GPU, a render slot, a spending
+// budget. Each resource is one file, <name>.res, guarded by its own mkdir mutex
+// (.res-<name>.mutex; the leading dot keeps it apart from every dish's mutex). There are three
+// kinds:
+//   mutex     one holder at a time
+//   capacity  holders share a limit (slots, GB); releasing gives the amount back
+//   budget    every acquire draws the amount down for good; releasing ends the hold but the
+//             drawn amount stays spent
+// The first acquire records the kind, limit and unit, and a later acquire that disagrees is
+// refused, so two dishes can never count one resource two ways. A hold names its owner (the
+// dish slug) and a run folder. The run folder is how a holder shows it is alive: the mtime of
+// <run-dir>/heartbeat is its heartbeat, <run-dir>/pid names its process and <run-dir>/exit
+// appears when it has finished. Like dish leases, holds never expire on their own: res-break
+// --dead removes one only when its run folder proves the run is over.
+const RES_KINDS = ['mutex', 'capacity', 'budget']
+const RES_WAIT_STEP_MS = 20
+const RES_WAIT_STEPS = 150
+
+function resFile(name) {
+  if (!validDish(name)) fail('resource name must match [a-z0-9][a-z0-9._-]*')
+  return path.join(coordinationRoot, `${name}.res`)
+}
+
+function resMutexDir(name) {
+  return path.join(coordinationRoot, `.res-${name}.mutex`)
+}
+
+function resNames() {
+  if (!fs.existsSync(coordinationRoot)) return []
+  return fs.readdirSync(coordinationRoot)
+    .filter((entry) => entry.endsWith('.res'))
+    .map((entry) => entry.slice(0, -'.res'.length))
+    .filter(validDish)
+    .sort()
+}
+
+function readRes(name) {
+  const file = resFile(name)
+  if (!fs.existsSync(file)) return null
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (!parsed || !Array.isArray(parsed.holds) || !RES_KINDS.includes(parsed.kind)) {
+      throw new Error('not a resource record')
+    }
+    return parsed
+  } catch (error) {
+    return { name, invalid: true, error: error.message }
+  }
+}
+
+function writeRes(name, record) {
+  const file = resFile(name)
+  const temporary = `${file}.tmp-${crypto.randomUUID()}`
+  fs.writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' })
+  fs.renameSync(temporary, file)
+}
+
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// Runs the operation under a resource's mutex. Resource operations are short, so a busy mutex
+// is waited on for about three seconds before giving up with BUSY; that is what lets two
+// acquires racing for a mutex resource end with one winner and one plain refusal.
+function withResMutex(name, operation) {
+  for (let step = 0; step < RES_WAIT_STEPS; step += 1) {
+    const result = tryWithMutexDir(resMutexDir(name), operation)
+    if (result !== BUSY) return result
+    pause(RES_WAIT_STEP_MS)
+  }
+  return BUSY
+}
+
+// How much of a resource is taken: the sum of the holds for a mutex or capacity, and everything
+// ever drawn for a budget.
+function resUsed(record) {
+  if (record.kind === 'budget') return Number(record.drawn) || 0
+  return record.holds.reduce((sum, hold) => sum + (Number(hold.amount) || 0), 0)
+}
+
+function resLimit(record) {
+  return record.kind === 'mutex' ? 1 : record.limit
+}
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return Boolean(error && error.code === 'EPERM')
+  }
+}
+
+// What a hold's run folder says: exited when <run-dir>/exit exists, dead when <run-dir>/pid
+// names a process that is gone, alive when it names one that is running, and unknown when the
+// folder proves nothing either way.
+function runState(runDir) {
+  if (typeof runDir !== 'string' || !runDir) return 'unknown'
+  if (fs.existsSync(path.join(runDir, 'exit'))) return 'exited'
+  let pidText
+  try {
+    pidText = fs.readFileSync(path.join(runDir, 'pid'), 'utf8').trim()
+  } catch {
+    return 'unknown'
+  }
+  const pid = Number(pidText)
+  if (!Number.isInteger(pid) || pid <= 0) return 'unknown'
+  return processAlive(pid) ? 'alive' : 'dead'
+}
+
+function heartbeatAgeSeconds(runDir) {
+  if (typeof runDir !== 'string' || !runDir) return null
+  try {
+    const mtime = fs.statSync(path.join(runDir, 'heartbeat')).mtimeMs
+    return Math.max(0, Math.round((Date.now() - mtime) / 1000))
+  } catch {
+    return null
+  }
+}
+
+// One resource as res-status, list and execute see it: the totals, and each hold with its
+// heartbeat age and run state.
+function resSummary(name) {
+  const record = readRes(name)
+  if (!record) return null
+  if (record.invalid) return { name, invalid: true, error: record.error }
+  const limit = resLimit(record)
+  const used = resUsed(record)
+  return {
+    name,
+    kind: record.kind,
+    limit,
+    unit: record.unit ?? null,
+    used,
+    remaining: Math.max(0, limit - used),
+    drawn: record.kind === 'budget' ? used : undefined,
+    holds: record.holds.map((hold) => ({
+      owner: hold.owner,
+      amount: hold.amount,
+      run_dir: hold.run_dir,
+      acquired_at: hold.acquired_at,
+      heartbeat_age_seconds: heartbeatAgeSeconds(hold.run_dir),
+      run: runState(hold.run_dir),
+    })),
+  }
+}
+
+// Reads a command's --flag value pairs; any other word is an error, so a typo never passes.
+function resFlags(words, allowed) {
+  const flags = {}
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]
+    if (!word.startsWith('--')) fail(`unexpected argument: ${word}`)
+    const eq = word.indexOf('=')
+    const key = eq > 0 ? word.slice(2, eq) : word.slice(2)
+    if (!allowed.includes(key)) fail(`unknown option --${key} (allowed: ${allowed.map((a) => `--${a}`).join(' ')})`)
+    if (key === 'json') {
+      flags.json = true
+      continue
+    }
+    const value = eq > 0 ? word.slice(eq + 1) : words[i + 1]
+    if (value === undefined || value === '') fail(`--${key} needs a value`)
+    if (eq < 0) i += 1
+    flags[key] = value
+  }
+  return flags
+}
+
+function positiveNumber(value, label) {
+  const number = Number(value)
+  if (value === undefined || !Number.isFinite(number) || number <= 0) fail(`${label} must be a positive number`)
+  return number
+}
+
+// Drops every hold one owner has on every resource; used when that owner's dish lease is
+// released or broken. Budgets keep what was drawn. A resource whose mutex stays busy is left
+// alone and named in `busy`, because a dish release must never fail halfway over a hold.
+function releaseOwnerHolds(owner) {
+  const released = []
+  const busy = []
+  for (const name of resNames()) {
+    const result = withResMutex(name, () => {
+      const record = readRes(name)
+      if (!record || record.invalid) return []
+      const mine = record.holds.filter((hold) => hold.owner === owner)
+      if (mine.length === 0) return []
+      record.holds = record.holds.filter((hold) => hold.owner !== owner)
+      writeRes(name, record)
+      return mine.map((hold) => ({ name, amount: hold.amount, run_dir: hold.run_dir }))
+    })
+    if (result === BUSY) busy.push(name)
+    else released.push(...result)
+  }
+  return { released, busy }
 }
 
 function emit(value) {
@@ -335,7 +605,7 @@ if (command === 'review-key') {
 
 if (command === 'list') {
   if (!fs.existsSync(coordinationRoot)) {
-    emit({ leases: [] })
+    emit({ leases: [], resources: [] })
     process.exit(0)
   }
   const leases = fs.readdirSync(coordinationRoot)
@@ -348,7 +618,8 @@ if (command === 'list') {
         operation_busy: fs.existsSync(mutexPath(key)),
       }
     })
-  emit({ leases })
+  // Resource holds sit in their own section, so a reader of `leases` sees exactly what it did.
+  emit({ leases, resources: resNames().map(resSummary).filter(Boolean) })
   process.exit(0)
 }
 
@@ -444,8 +715,37 @@ if (command === 'watch') {
     }
   }
 
+  // Every resource hold, keyed by resource, owner and run folder.
+  function resourceSnapshot() {
+    const holds = {}
+    for (const name of resNames()) {
+      const record = readRes(name)
+      if (!record || record.invalid) continue
+      for (const hold of record.holds) {
+        holds[`${name}|${hold.owner}|${hold.run_dir}`] = { name, owner: hold.owner, amount: hold.amount }
+      }
+    }
+    return holds
+  }
+
+  // Resource holds get their own lines. A hold belongs to a dish, so it is ours when our runtime
+  // holds that dish's lease now or held it last tick. A state file from before resources were
+  // watched has no resources key; that first tick only records them.
+  function resourceDiff(previous, current) {
+    if (!previous.resources) return []
+    const lines = []
+    const ours = (owner) => [current.leases[owner], previous.leases[owner]].some((l) => l && l.runtime === myRuntime)
+    for (const [key, hold] of Object.entries(current.resources)) {
+      if (!previous.resources[key] && !ours(hold.owner)) lines.push(`resource held: ${hold.name} by ${hold.owner} (${hold.amount})`)
+    }
+    for (const [key, hold] of Object.entries(previous.resources)) {
+      if (!current.resources[key] && !ours(hold.owner)) lines.push(`resource released: ${hold.name} by ${hold.owner}`)
+    }
+    return lines
+  }
+
   function snapshot() {
-    return { leases: leaseSnapshot(), artifacts: artifactSnapshot() }
+    return { leases: leaseSnapshot(), artifacts: artifactSnapshot(), resources: resourceSnapshot() }
   }
 
   if (once) {
@@ -458,7 +758,7 @@ if (command === 'watch') {
       previous = null
     }
     const current = snapshot()
-    if (previous) emitLines(diff(previous, current))
+    if (previous) emitLines([...diff(previous, current), ...resourceDiff(previous, current)])
     fs.writeFileSync(stateFile, `${JSON.stringify(current)}\n`)
     process.exit(0)
   }
@@ -468,16 +768,16 @@ if (command === 'watch') {
     try {
       if (!fs.existsSync(path.join(root, '.brigade'))) return
       const current = snapshot()
-      emitLines(diff(previous, current))
+      emitLines([...diff(previous, current), ...resourceDiff(previous, current)])
       previous = current
     } catch {
       // A watch tick is never worth crashing the monitor over.
     }
   }, intervalSeconds * 1000)
-} else if (!dish && !['preflight', 'path-list', 'hot-files'].includes(command)) {
+} else if (!dish && !['preflight', 'path-list', 'hot-files', 'res-status'].includes(command)) {
   // preflight's own usage guard (below) maps a missing dish-slug to exit code 2 per its
   // contract, so it needs to run instead of this generic exit-1 gate. path-list and
-  // hot-files take no dish at all.
+  // hot-files take no dish at all, and res-status takes an optional resource name.
   fail(USAGE)
 }
 
@@ -577,10 +877,16 @@ if (command === 'release') {
     } catch (error) {
       if (!error || error.code !== 'ENOENT') throw error
     }
-    return { ...current, pathsReleased }
+    // The dish's resource holds go too. Each resource has its own mutex, taken one at a time
+    // inside this dish's, and a busy one is named rather than failing the release.
+    const resources = releaseOwnerHolds(dish)
+    return { ...current, pathsReleased, resources }
   })
   if (metadata.error) fail(metadata.error, metadata.code)
-  emit({ released: true, dish, runtime: metadata.runtime, owner, paths_released: metadata.pathsReleased })
+  const releaseOutput = { released: true, dish, runtime: metadata.runtime, owner, paths_released: metadata.pathsReleased }
+  if (metadata.resources.released.length) releaseOutput.resources_released = metadata.resources.released
+  if (metadata.resources.busy.length) releaseOutput.resources_busy = metadata.resources.busy
+  emit(releaseOutput)
   process.exit(0)
 }
 
@@ -605,24 +911,31 @@ if (command === 'break') {
       return pathsArchive
     })
     if (moved === BUSY) return { busy: true }
-    return { metadata, archive, pathsArchive: moved }
+    return { metadata, archive, pathsArchive: moved, resources: releaseOwnerHolds(dish) }
   })
   if (!result) fail(`no lease for ${dish}`, 4)
   if (result.busy) fail(`coordination operation already active for ${mutexLabel(PATHS_MUTEX)}`, 5)
-  emit({
+  const breakOutput = {
     broken: true,
     dish,
     previous: result.metadata,
     archived_at: result.archive,
     paths_archived_at: result.pathsArchive,
-  })
+  }
+  // A broken dish's resource holds are dropped with it; a budget keeps what was drawn.
+  if (result.resources.released.length) breakOutput.resources_released = result.resources.released
+  if (result.resources.busy.length) breakOutput.resources_busy = result.resources.busy
+  emit(breakOutput)
   process.exit(0)
 }
 
 if (command === 'recover-lock') {
   if (process.argv[4] !== '--force') fail('recover-lock requires explicit --force')
   // The shared path-lease mutex is not a dish, so it is named outright to recover it.
-  const mutex = dish === PATHS_MUTEX_NAME ? PATHS_MUTEX_DIR : mutexPath(dish)
+  // So is a resource's own mutex, named .res-<resource>.
+  const resMutex = dish.startsWith('.res-') ? dish.slice('.res-'.length) : null
+  if (resMutex !== null && !validDish(resMutex)) fail('resource name must match [a-z0-9][a-z0-9._-]*')
+  const mutex = dish === PATHS_MUTEX_NAME ? PATHS_MUTEX_DIR : resMutex !== null ? resMutexDir(resMutex) : mutexPath(dish)
   if (!fs.existsSync(mutex)) fail(`no operation lock for ${dish}`, 4)
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const archive = path.join(coordinationRoot, `${dish}.mutex-broken-${stamp}-${crypto.randomUUID()}`)
@@ -850,6 +1163,176 @@ if (command === 'path-list') {
     return { dish: key, owner: held.owner, paths: held.paths, acquired_at: held.acquired_at, live }
   })
   emit({ paths })
+  process.exit(0)
+}
+
+if (command === 'res-acquire') {
+  // Takes a hold on a named resource for one owner and run folder. The first acquire records
+  // the resource's kind, limit and unit; a later one that disagrees exits 2. A hold that would
+  // go past the limit (or a mutex that is held) is refused with exit 3 and changes nothing.
+  // Acquiring again for the same owner and run folder returns the hold it already has.
+  const name = dish
+  const owner = process.argv[4]
+  if (!owner || owner.startsWith('--')) {
+    fail('usage: brigade-coord res-acquire <name> <owner> --kind mutex|capacity|budget [--amount N] ' +
+      '[--limit N] [--unit u] --run-dir <dir>')
+  }
+  if (!validDish(owner)) fail('owner must be a dish slug matching [a-z0-9][a-z0-9._-]*')
+  resFile(name)
+  const flags = resFlags(process.argv.slice(5), ['kind', 'amount', 'limit', 'unit', 'run-dir'])
+  if (!RES_KINDS.includes(flags.kind)) fail(`--kind must be one of ${RES_KINDS.join('|')}`)
+  if (!flags['run-dir']) fail('--run-dir is required: the folder whose heartbeat, pid and exit files show the run is alive')
+  const amount = flags.amount === undefined ? 1 : positiveNumber(flags.amount, '--amount')
+  let limit
+  if (flags.kind === 'mutex') {
+    if (amount !== 1) fail('a mutex is held whole: --amount must be 1')
+    if (flags.limit !== undefined && positiveNumber(flags.limit, '--limit') !== 1) fail('a mutex has --limit 1')
+    limit = 1
+  } else {
+    if (flags.limit === undefined) fail(`a ${flags.kind} resource needs --limit`)
+    limit = positiveNumber(flags.limit, '--limit')
+  }
+  const runDir = path.resolve(flags['run-dir'])
+  const result = withResMutex(name, () => {
+    const now = new Date().toISOString()
+    let record = readRes(name)
+    if (record && record.invalid) return { code: 2, error: `invalid resource record for ${name}: ${record.error}` }
+    if (!record) {
+      record = { schema: 1, name, kind: flags.kind, limit, created_at: now, drawn: 0, holds: [] }
+      if (flags.unit !== undefined) record.unit = flags.unit
+    } else {
+      const mismatch = []
+      if (record.kind !== flags.kind) mismatch.push(`kind ${record.kind}, not ${flags.kind}`)
+      if (resLimit(record) !== limit) mismatch.push(`limit ${resLimit(record)}, not ${limit}`)
+      if (flags.unit !== undefined && (record.unit ?? null) !== flags.unit) {
+        mismatch.push(`unit ${record.unit ?? '(none)'}, not ${flags.unit}`)
+      }
+      if (mismatch.length) {
+        return { code: 2, error: `resource ${name} was recorded with ${mismatch.join(', ')}; every acquire must agree` }
+      }
+    }
+    const existing = record.holds.find((hold) => hold.owner === owner && hold.run_dir === runDir)
+    if (existing) {
+      return { code: 0, output: { acquired: true, already_held: true, ...resSummary(name), hold: existing } }
+    }
+    const used = resUsed(record)
+    const taken = record.kind === 'mutex' ? record.holds.length > 0 : used + amount > limit
+    if (taken) {
+      return {
+        code: 3,
+        output: {
+          acquired: false,
+          name,
+          kind: record.kind,
+          limit,
+          unit: record.unit ?? null,
+          used,
+          remaining: Math.max(0, limit - used),
+          requested: amount,
+          holders: record.holds.map((hold) => ({ owner: hold.owner, amount: hold.amount, run_dir: hold.run_dir })),
+        },
+      }
+    }
+    const hold = { owner, amount, run_dir: runDir, acquired_at: now }
+    record.holds.push(hold)
+    if (record.kind === 'budget') record.drawn = used + amount
+    fs.mkdirSync(runDir, { recursive: true })
+    const heartbeat = path.join(runDir, 'heartbeat')
+    if (!fs.existsSync(heartbeat)) fs.writeFileSync(heartbeat, '')
+    writeRes(name, record)
+    return { code: 0, output: { acquired: true, ...resSummary(name), hold } }
+  })
+  if (result === BUSY) fail(`coordination operation already active for resource ${name}`, 5)
+  if (result.error) fail(result.error, result.code)
+  emit(result.output)
+  process.exit(result.code)
+}
+
+if (command === 'res-release') {
+  // Ends one owner's hold on a resource: the hold for that run folder, or every hold the owner
+  // has there when no --run-dir is given. Capacity comes back; a budget stays drawn.
+  const name = dish
+  const owner = process.argv[4]
+  if (!owner || owner.startsWith('--')) fail('usage: brigade-coord res-release <name> <owner> [--run-dir <dir>]')
+  resFile(name)
+  const flags = resFlags(process.argv.slice(5), ['run-dir'])
+  const runDir = flags['run-dir'] ? path.resolve(flags['run-dir']) : null
+  const result = withResMutex(name, () => {
+    const record = readRes(name)
+    if (!record) return { code: 4, error: `no resource ${name}` }
+    if (record.invalid) return { code: 2, error: `invalid resource record for ${name}: ${record.error}` }
+    const matches = (hold) => hold.owner === owner && (runDir === null || hold.run_dir === runDir)
+    const gone = record.holds.filter(matches)
+    if (gone.length === 0) return { code: 4, error: `no hold on ${name} for ${owner}${runDir ? ` in ${runDir}` : ''}` }
+    record.holds = record.holds.filter((hold) => !matches(hold))
+    writeRes(name, record)
+    return { code: 0, output: { released: true, owner, released_holds: gone, ...resSummary(name) } }
+  })
+  if (result === BUSY) fail(`coordination operation already active for resource ${name}`, 5)
+  if (result.error) fail(result.error, result.code)
+  emit(result.output)
+  process.exit(0)
+}
+
+if (command === 'res-status') {
+  // Every resource, or the one named: its kind, limit, what is used and what remains, and each
+  // hold with its heartbeat age and run state. Prints text, or JSON with --json.
+  const words = process.argv.slice(3)
+  const name = words[0] && !words[0].startsWith('--') ? words.shift() : null
+  const flags = resFlags(words, ['json'])
+  if (name !== null) resFile(name)
+  const names = name !== null ? [name] : resNames()
+  const resources = names.map(resSummary).filter(Boolean)
+  if (name !== null && resources.length === 0) fail(`no resource ${name}`, 4)
+  if (flags.json) {
+    emit({ resources })
+    process.exit(0)
+  }
+  if (resources.length === 0) process.stdout.write('no resources\n')
+  for (const r of resources) {
+    if (r.invalid) {
+      process.stdout.write(`${r.name}: invalid record (${r.error})\n`)
+      continue
+    }
+    const unit = r.unit ? ` ${r.unit}` : ''
+    const verb = r.kind === 'budget' ? 'drawn' : 'in use'
+    process.stdout.write(`${r.name} (${r.kind}): ${r.used} of ${r.limit}${unit} ${verb}, ${r.remaining} left\n`)
+    for (const hold of r.holds) {
+      const age = hold.heartbeat_age_seconds === null ? 'no heartbeat' : `heartbeat ${hold.heartbeat_age_seconds}s ago`
+      process.stdout.write(`  ${hold.owner} holds ${hold.amount}: ${age}, run ${hold.run}, ${hold.run_dir}\n`)
+    }
+  }
+  process.exit(0)
+}
+
+if (command === 'res-break') {
+  // Removes the holds a finished or dead run left behind, and only those: the run folder must
+  // hold an exit file, or a pid file naming a process that is gone. Anything else is refused
+  // with exit 3, because a quiet run is not proof that it died.
+  if (process.argv[3] !== '--dead') fail('usage: brigade-coord res-break --dead <name> <run-dir>')
+  const name = process.argv[4]
+  const rawRunDir = process.argv[5]
+  if (!name || !rawRunDir) fail('usage: brigade-coord res-break --dead <name> <run-dir>')
+  resFile(name)
+  const runDir = path.resolve(rawRunDir)
+  const state = runState(runDir)
+  if (state !== 'exited' && state !== 'dead') {
+    fail(`run in ${runDir} is not proven over (state: ${state}); res-break needs ${runDir}/exit, or a pid in ` +
+      `${runDir}/pid whose process is gone`, 3)
+  }
+  const result = withResMutex(name, () => {
+    const record = readRes(name)
+    if (!record) return { code: 4, error: `no resource ${name}` }
+    if (record.invalid) return { code: 2, error: `invalid resource record for ${name}: ${record.error}` }
+    const gone = record.holds.filter((hold) => hold.run_dir === runDir)
+    if (gone.length === 0) return { code: 4, error: `no hold on ${name} for ${runDir}` }
+    record.holds = record.holds.filter((hold) => hold.run_dir !== runDir)
+    writeRes(name, record)
+    return { code: 0, output: { broken: true, run: state, released_holds: gone, ...resSummary(name) } }
+  })
+  if (result === BUSY) fail(`coordination operation already active for resource ${name}`, 5)
+  if (result.error) fail(result.error, result.code)
+  emit(result.output)
   process.exit(0)
 }
 

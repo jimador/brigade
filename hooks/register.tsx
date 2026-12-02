@@ -27,7 +27,25 @@ export const register: Register = (on, options) => {
         // A refused variable leaves the scripts on their own layers; the session goes on.
       }
     }
-    // The station features start after the station variable is set, so the scripts they run see it.
+    // The artifact store's folder and disk budget from /config, read as store.root and
+    // store.budgetGb. Each is set only when the manifest declares it and the person filled it in.
+    const storeRoot = (options as Record<string, unknown> | undefined)?.storeRoot
+    if (typeof storeRoot === 'string' && storeRoot !== '') {
+      try {
+        await $.env.set('BRIGADE_USER_STORE_ROOT', storeRoot)
+      } catch {
+        // Same as above: the scripts keep their file layers.
+      }
+    }
+    const diskBudgetGb = (options as Record<string, unknown> | undefined)?.diskBudgetGb
+    if (typeof diskBudgetGb === 'number' && diskBudgetGb > 0) {
+      try {
+        await $.env.set('BRIGADE_USER_DISK_BUDGET_GB', String(diskBudgetGb))
+      } catch {
+        // Same as above.
+      }
+    }
+    // The station features start after the menu's variables are set, so the scripts they run see them.
     try {
       await startStations($)
     } catch {
