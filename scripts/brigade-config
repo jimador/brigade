@@ -600,6 +600,14 @@ function layerFiles() {
 // plugin's hooks module hands each one through. A new menu field is one row here.
 const USER_OPTION_ENV = { station: 'BRIGADE_USER_STATION' }
 
+// The /config menu hands over its value even when nobody picked one, so a menu station of
+// `code`, the menu's own default, cannot be told apart from no pick at all. It is left out,
+// so a station the repo config names (`- station:` in .brigade/config.md, say) still wins, as
+// the menu's description promises. Any other menu station is a real pick and counts.
+function menuDefaultStation(key, value) {
+  return key === 'station' && value === 'code'
+}
+
 // The schema generated from types/config.d.ts. Every file and the resolved config are checked
 // against it; brigade-config never reads a file's own $schema line.
 const SCHEMA_FILE = path.join(PLUGIN_ROOT, 'schemas', 'brigade-config.schema.json')
@@ -791,7 +799,7 @@ function readLayer(layer) {
   if (layer.userConfig) {
     const data = {}
     for (const [key, name] of Object.entries(USER_OPTION_ENV)) {
-      if (process.env[name]) data[key] = process.env[name]
+      if (process.env[name] && !menuDefaultStation(key, process.env[name])) data[key] = process.env[name]
     }
     return { ...layer, present: Object.keys(data).length > 0, data, error: null }
   }
