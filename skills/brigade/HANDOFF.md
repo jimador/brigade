@@ -284,14 +284,19 @@ touches the dish folder, its scratch or stored outputs: handoff is the human's c
 compaction and anything else that can lose data wait for a full busser run after the PR lands.
 A busser that fails or is missing is logged, and the dish carries on.
 
-What the busser runs, with a made-up dish:
+What the busser runs, with a made-up dish. The receipt is a private file from `mktemp`, and all
+three steps share one shell session:
 
 ```
-brigade-busser --dish rate-limit --items-only
-brigade-busser --dish rate-limit --items-only --apply --record
+RECEIPT=$(mktemp "${TMPDIR:-/tmp}/brigade-busser-preview.XXXXXX") || exit 1
+brigade-busser --dish rate-limit --items-only > "$RECEIPT"
+brigade-busser --dish rate-limit --items-only --apply --from "$RECEIPT" --record
 ```
 
-The second line runs only when the first lists something under `would_remove`.
+The apply runs only when the dry run exited zero, printed JSON with `would_remove`, `kept` and
+`refused`, and listed something under `would_remove`. `--from` narrows the apply to the rows the
+dry run showed, so anything that became removable afterwards stays put; an empty or invalid
+receipt is rejected and removes nothing. The apply never runs without `--from`.
 
 ## Champion review at handoff
 

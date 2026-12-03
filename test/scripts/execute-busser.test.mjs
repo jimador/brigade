@@ -89,8 +89,9 @@ test('B3: no busser when nothing landed', async () => {
 test('B5: HANDOFF.md names the busser step and its limited mode', () => {
   const handoff = fs.readFileSync(path.join(ROOT, 'skills', 'brigade', 'HANDOFF.md'), 'utf8')
   assert.match(handoff, /^## Busser at handoff$/m)
-  assert.ok(handoff.includes('brigade-busser --dish rate-limit --items-only\n'))
-  assert.ok(handoff.includes('brigade-busser --dish rate-limit --items-only --apply --record'))
+  assert.ok(handoff.includes('brigade-busser --dish rate-limit --items-only > "$RECEIPT"\n'))
+  assert.ok(handoff.includes('brigade-busser --dish rate-limit --items-only --apply --from "$RECEIPT" --record'))
+  assert.ok(!handoff.includes('--apply --record'))
   assert.match(handoff, /never\s+touches the dish folder/)
 })
 
@@ -239,4 +240,17 @@ if (bad) { console.error('unknown argument: ' + bad); process.exit(2) }
   assert.equal(d.code, 2)
   assert.match(d.err, /unknown argument: --items-only/)
   assert.ok(git(fx.repo, 'branch', '--list', 'wip/d/a'))
+})
+
+test('B6: the rendered apply with an unset, empty or missing receipt mutates nothing', async () => {
+  const fx = fixture()
+  const { apply } = await promptCommands(script)
+  const refs = () => git(fx.repo, 'for-each-ref') + '\n' + git(fx.repo, 'worktree', 'list')
+  const before = refs()
+  for (const setup of ['unset RECEIPT', 'RECEIPT=""', `RECEIPT=${JSON.stringify(path.join(fx.base, 'missing.json'))}`]) {
+    const a = sh(fx, `${setup}; ${apply}`)
+    assert.notEqual(a.code, 0, setup + a.out)
+    assert.ok(fs.existsSync(fx.wt), setup)
+    assert.equal(refs(), before, setup)
+  }
 })
