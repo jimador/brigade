@@ -866,3 +866,47 @@ test('items-only: preview rows carry no internal proof oids', () => {
   assert.equal(dry.json.would_remove.length, 2)
   assert.ok(!/[0-9a-f]{40}/.test(dry.out), dry.out)
 })
+
+// --- items-only: a branch held by a paused git operation ---
+function itemWithOperation(op) {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null, items: [{ slug: 'a', status: 'todo' }] })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  if (op === 'rebase') {
+    fs.writeFileSync(path.join(fx.repo, 'a.txt'), 'main side\n')
+    git(fx.repo, 'add', 'a.txt')
+    git(fx.repo, 'commit', '-q', '-m', 'main a')
+    assert.throws(() => git(a.wt, 'rebase', 'main'))
+  } else if (op === 'bisect') {
+    git(a.wt, 'bisect', 'start', 'HEAD', 'main')
+  } else {
+    git(a.wt, 'checkout', '-q', '--detach')
+  }
+  return { fx, a }
+}
+
+for (const op of ['rebase', 'bisect']) {
+  test('items-only R' + (op === 'rebase' ? 1 : 2) + ': a paused ' + op + ' keeps the item ref and its checkout', () => {
+    const { fx, a } = itemWithOperation(op)
+    assert.throws(() => git(a.wt, 'symbolic-ref', '-q', 'HEAD'), 'HEAD is detached')
+    const dry = run(fx, ['--dish', 'acme', '--items-only'])
+    assert.equal(dry.code, 0, dry.err)
+    assert.deepEqual(dry.json.would_remove, [])
+    const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+    assert.equal(ap.code, 0, ap.err)
+    assert.equal(ap.json.removed.length, 0)
+    assert.ok(fs.existsSync(a.wt))
+    assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  })
+}
+
+test('items-only: an ordinary detached checkout with no operation does not hold the branch', () => {
+  const { fx, a } = itemWithOperation('plain')
+  assert.throws(() => git(a.wt, 'symbolic-ref', '-q', 'HEAD'))
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind), ['branch'])
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.json.removed.length, 1)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+})

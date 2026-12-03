@@ -243,7 +243,35 @@ function worktrees(root) {
       cur.branch = line.slice('branch refs/heads/'.length)
     }
   }
+  // A paused rebase or bisect reports a detached HEAD, but the branch it stores is still
+  // reserved for that live operation, so it counts as checked out there. Read-only: git's own
+  // per-worktree path resolution, then the operation's state files.
+  for (const wt of list) {
+    if (wt.branch) continue
+    const held = operationBranch(wt.path)
+    if (held) {
+      wt.branch = held
+      wt.paused = true
+    }
+  }
   return list
+}
+
+function operationBranch(wtPath) {
+  const read = (rel) => {
+    try {
+      const p = path.resolve(wtPath, git(wtPath, ['rev-parse', '--git-path', rel]))
+      return fs.readFileSync(p, 'utf8').trim()
+    } catch {
+      return ''
+    }
+  }
+  for (const rel of ['rebase-merge/head-name', 'rebase-apply/head-name']) {
+    const v = read(rel)
+    if (v.startsWith('refs/heads/')) return v.slice('refs/heads/'.length)
+  }
+  const start = read('BISECT_START').split('\n')[0].trim()
+  return start || null
 }
 
 // Removes one worktree, never with --force, so git itself refuses one that holds changes. It is
@@ -408,7 +436,7 @@ function survey(ctx, slug) {
   for (const wt of ctx.worktrees) {
     if (!wt.branch) continue
     const real = realOrNull(wt.path)
-    const own = recorded.has(wt.branch) && ctx.wtRootReal && real && inside(real, ctx.wtRootReal) &&
+    const own = !wt.paused && recorded.has(wt.branch) && ctx.wtRootReal && real && inside(real, ctx.wtRootReal) &&
       !protectedNames.has(wt.branch) && worktreeCreatedAt(wt.path) <= state.finishedAt
     if (own) ownWorktrees.set(wt.branch, wt.path)
     else liveCheckout.set(wt.branch, wt.path)
@@ -1018,6 +1046,7 @@ function recheck(ctx, slug, row, state) {
     } else if (!recordedBranches(state.dir).has(row.branch)) return 'not-created-by-dish'
     const wt = worktrees(ctx.root).find((w) => realOrNull(w.path) === real)
     if (!wt || wt.branch !== row.branch) return 'changed'
+    if (wt.paused) return 'checked-out'
     if (worktreeCreatedAt(row.path) > state.finishedAt) return 'checked-out'
     // A delivery branch counts as merged only once main holds it; an item branch may sit in
     // main or in the delivery branch.
@@ -1308,6 +1337,12 @@ function evalItem(ctx, slug, state, branch) {
     return res
   }
   const holders = fresh.worktrees.filter((w) => w.branch === branch)
+  // A paused rebase or bisect owns the branch: keep the ref and the checkout both.
+  if (holders.some((h) => h.paused)) {
+    res.kept.push({ path: ref, reason: 'checked-out' })
+    for (const h of holders) if (h.paused) res.kept.push({ path: h.path, reason: 'checked-out' })
+    return res
+  }
   // The one place the native workflow puts this item's checkout.
   const ownWt = fresh.wtRootReal ? path.join(fresh.wtRootReal, deliverySlug + '--' + item) : null
   for (const h of holders) {
