@@ -232,7 +232,8 @@ percent allowed.
 `brigade-media-check judge --bar <bar> --a <pack> --b <pack> --lens <id> --out <verdict.md>`
 compares two packs through one lens with a vision runner on your machine and writes a
 comparative verdict. Brigade ships no model: set `stationSettings.media.judge.localCommand` to
-your runner. With no runner it exits 3, "judge unavailable", and champion review is skipped.
+your runner. The `BRIGADE_JUDGE_LOCAL_CMD` environment variable, when set, takes precedence
+over that setting. With no runner it exits 3, "judge unavailable", and champion review is skipped.
 
 By default the judge scores each pack on its own (`judge.mode: separate`). It calls the runner
 once per pack with `JUDGE_MODE=single`, the pack's image in `JUDGE_IMAGE` and a prompt in
