@@ -117,17 +117,10 @@ test('a session starts without waiting for the board scan', { plugins: [watch] }
   )
   const started = $.session.start({ cwd: ROOT }).then(() => 'started')
   // The disk stays held until after the check, so a start that waited on the scan could never
-  // finish. The ten-second timer is only a backstop that turns such a hang into a failure; a
-  // healthy start beats it by a wide margin even on a busy machine.
-  let giveUp = () => {}
-  const late = new Promise(resolve => {
-    giveUp = () => resolve('waited on the scan')
-  })
-  const backstop = setTimeout(giveUp, 10_000)
+  // finish, and the kit's time limit fails the test.
   try {
-    expect(await Promise.race([started, late])).toBe('started')
+    expect(await started).toBe('started')
   } finally {
-    clearTimeout(backstop)
     release()
   }
 })

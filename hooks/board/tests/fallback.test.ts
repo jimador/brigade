@@ -540,6 +540,11 @@ test('a close that lands while the open is writing the stage leaves no clock', a
   // and answered with the stage as it stands when it is let go.
   const swap = (target: object, name: string, value: unknown) => Object.defineProperty(target, name, { value, configurable: true })
   const held: (() => void)[] = []
+  // Resolves once two stage reads are held.
+  let bothHeld = () => {}
+  const twoHeld = new Promise<void>(resolve => {
+    bothHeld = resolve
+  })
   let holding = false
   let reading = false
   let closing: Promise<unknown> | null = null
@@ -551,7 +556,10 @@ test('a close that lands while the open is writing the stage leaves no clock', a
     const read = reading
     reading = false
     if (!read || !holding || key !== 'stage') return Map.prototype.get.call(b.kept, key)
-    return new Promise(resolve => held.push(() => resolve(Map.prototype.get.call(b.kept, key))))
+    return new Promise(resolve => {
+      held.push(() => resolve(Map.prototype.get.call(b.kept, key)))
+      if (held.length === 2) bothHeld()
+    })
   })
   swap(b.kept, 'set', (key: string, value: { value?: { open?: unknown } }) => {
     Map.prototype.set.call(b.kept, key, value)
@@ -564,13 +572,10 @@ test('a close that lands while the open is writing the stage leaves no clock', a
   })
   // Drawn once as a picture, so a step that does run reads the stage and walks.
   await b.render('desktop')
-  let opened = false
-  const opening = b.open().then(() => {
-    opened = true
-  })
+  const opening = b.open()
   // The close came in first, so the first held read is the close's; a second one is the open
   // looking at the stage again after its write.
-  for (let i = 0; i < 50 && !opened && held.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 1))
+  await Promise.race([opening, twoHeld])
   holding = false
   held.shift()?.()
   await closing
@@ -590,6 +595,11 @@ test('a close that reads the stage before the open writes it still leaves no clo
   // starts from, is held, so the whole close runs before the open writes anything.
   const swap = (target: object, name: string, value: unknown) => Object.defineProperty(target, name, { value, configurable: true })
   const held: (() => void)[] = []
+  // Resolves once the open's look at the stage is held.
+  let oneHeld = () => {}
+  const firstHeld = new Promise<void>(resolve => {
+    oneHeld = resolve
+  })
   let holding = false
   let reading = false
   swap(b.reads, 'push', (...keys: string[]) => {
@@ -602,16 +612,16 @@ test('a close that reads the stage before the open writes it still leaves no clo
     if (!read || !holding || key !== 'stage') return Map.prototype.get.call(b.kept, key)
     holding = false
     // Answered as the bench answers a key it doesn't hold yet.
-    return new Promise(resolve => held.push(() => resolve(Map.prototype.get.call(b.kept, key) ?? { value: undefined, version: 0 })))
+    return new Promise(resolve => {
+      held.push(() => resolve(Map.prototype.get.call(b.kept, key) ?? { value: undefined, version: 0 }))
+      oneHeld()
+    })
   })
   // Drawn once as a picture, so a step that does run reads the stage and walks.
   await b.render('desktop')
   holding = true
-  let opened = false
-  const opening = b.open().then(() => {
-    opened = true
-  })
-  for (let i = 0; i < 50 && !opened && held.length < 1; i++) await new Promise(resolve => setTimeout(resolve, 1))
+  const opening = b.open()
+  await Promise.race([opening, firstHeld])
   expect(held).toHaveLength(1)
   // The pane closes while the open is about to write. The close finds the stage not open yet, so
   // it has nothing to cancel and nothing to write.

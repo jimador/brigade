@@ -354,22 +354,6 @@ test('a ticket whose file name could leave the folder opens without reading anyt
 
 const LEARNINGS = '/repo/.brigade/LEARNINGS.md'
 
-// Fails the test, rather than hanging it, when the board never gets as far as a held read.
-const within = <V>(promise: Promise<V>, what: string) =>
-  Promise.race([promise, new Promise<never>((resolve, reject) => setTimeout(() => reject(new Error(`never got to ${what}`)), 2000))])
-
-// Waits until `check` holds, looking every few milliseconds, and fails after two seconds.
-async function until(check: () => Promise<boolean>, what: string) {
-  for (let waited = 0; waited < 2000; waited += 5) {
-    if (await check()) return
-    await new Promise(resolve => setTimeout(resolve, 5))
-  }
-  throw new Error(`never saw ${what}`)
-}
-
-// Gives a write from a tick nobody awaits the time to land and redraw before the board is read.
-const settle = () => new Promise(resolve => setTimeout(resolve, 50))
-
 test('a tick that started before a click never writes the older card over the newer box', async ($, on) => {
   const clock = mock.clock(on)
   const at = await clock.now()
@@ -389,33 +373,33 @@ test('a tick that started before a click never writes the older card over the ne
   // box, and the tick's read comes back last.
   const second = hold(`${queue}/reports/dequeue-verdict.md`)
   const clicking = ui.post({ open: { kind: 'card', id: 'dequeue' } }, { in: 'stage' })
-  await within(second.seen, 'the click on dequeue')
+  await second.seen
   const first = hold(`${queue}/reports/enqueue-verdict.md`)
   const ticking = clock.advance(2000)
-  await within(first.seen, "the tick's rebuild of enqueue")
+  await first.seen
   second.release()
   await clicking
-  await until(async () => (await inBox(ui, 'dequeue · Rework')) !== undefined, "dequeue's box")
+  expect(await inBox(ui, 'dequeue · Rework')).toBeDefined()
   // The tick goes on to the learnings once it is done with the box; a fresh refresh here would
   // rebuild the box from the newer click and hide what the tick wrote.
   const tickDone = when(LEARNINGS)
   first.release()
   await ticking
-  await within(tickDone, 'the end of the tick')
-  await settle()
+  await tickDone
+  await clock.settle()
   expect(await inBox(ui, 'dequeue · Rework')).toBeDefined()
   expect(await inBox(ui, 'enqueue · Rework')).toBeUndefined()
 
   // A close while a tick is rebuilding the box leaves it closed.
   const third = hold(`${queue}/reports/dequeue-verdict.md`)
   const again = clock.advance(2000)
-  await within(third.seen, "the tick's rebuild of dequeue")
+  await third.seen
   await ui.post({ close: true }, { in: 'stage' })
   const againDone = when(LEARNINGS)
   third.release()
   await again
-  await within(againDone, 'the end of the second tick')
-  await settle()
+  await againDone
+  await clock.settle()
   expect(await boxUp(ui)).toBe(false)
   await ui.unmount()
 })
