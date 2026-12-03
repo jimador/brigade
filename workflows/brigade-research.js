@@ -38,12 +38,11 @@ const DEFAULT_AGENTS = {
   cookHeavy: 'brigade:brigade-cook-heavy',
   inspector: 'brigade:brigade-inspector',
   analyst: 'brigade:brigade-analyst',
-  busser: 'brigade:brigade-busser',
-  design: 'brigade:brigade-design',
-  steward: STEWARD.agentType,
   // The cleanup agent execute sends once at handoff. It runs on haiku (set in its own
   // agent file) and only drives the brigade-busser script, so it needs no strong model.
   busser: 'brigade:brigade-busser',
+  design: 'brigade:brigade-design',
+  steward: STEWARD.agentType,
   // The proxy rungs, for a station kind that runs a local job from a recipe instead of
   // cooking code: the plain proxy (haiku) launches and resumes the job, and the heavy proxy
   // (sonnet) is the heavy rung for recipes that need judgement about which allowed
