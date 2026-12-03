@@ -239,39 +239,75 @@ function worktrees(root) {
     if (line.startsWith('worktree ')) {
       cur = { path: line.slice('worktree '.length), branch: null }
       list.push(cur)
+    } else if (cur && line === 'bare') {
+      cur.bare = true
     } else if (cur && line.startsWith('branch refs/heads/')) {
       cur.branch = line.slice('branch refs/heads/'.length)
     }
   }
   // A paused rebase or bisect reports a detached HEAD, but the branch it stores is still
-  // reserved for that live operation, so it counts as checked out there. Read-only: git's own
-  // per-worktree path resolution, then the operation's state files.
-  for (const wt of list) {
-    if (wt.branch) continue
-    const held = operationBranch(wt.path)
-    if (held) {
+  // reserved for that live operation, so it counts as checked out there. Read-only: the state
+  // files live in the worktree's admin directory under the common git dir, so they are read
+  // there and stay readable when the checkout path itself is gone or on an unavailable
+  // filesystem. When that state cannot be determined the worktree is marked unknown.
+  let common = null
+  try {
+    common = path.resolve(root, git(root, ['rev-parse', '--git-common-dir']))
+  } catch { /* unknown below */ }
+  list.forEach((wt, idx) => {
+    if (wt.branch || wt.bare) return
+    const admin = idx === 0 ? common : adminDirFor(common, wt.path)
+    const held = admin ? operationBranch(admin) : undefined
+    if (held === undefined) wt.unknown = true
+    else if (held) {
       wt.branch = held
       wt.paused = true
     }
-  }
+  })
   return list
 }
 
-function operationBranch(wtPath) {
+// The admin directory of a registered linked worktree: the one under <common>/worktrees whose
+// gitdir file points at <wtPath>/.git. Null when none matches.
+function adminDirFor(common, wtPath) {
+  if (!common) return null
+  const target = path.resolve(wtPath)
+  let names
+  try {
+    names = fs.readdirSync(path.join(common, 'worktrees'))
+  } catch {
+    return null
+  }
+  for (const n of names) {
+    try {
+      const dir = path.join(common, 'worktrees', n)
+      const gd = fs.readFileSync(path.join(dir, 'gitdir'), 'utf8').trim()
+      if (path.resolve(path.dirname(gd)) === target) return dir
+    } catch { /* not this one */ }
+  }
+  return null
+}
+
+// The branch a paused rebase or bisect holds, read from the admin directory: a branch name,
+// '' when no operation is recorded, undefined when a state file exists but cannot be read.
+function operationBranch(admin) {
   const read = (rel) => {
     try {
-      const p = path.resolve(wtPath, git(wtPath, ['rev-parse', '--git-path', rel]))
-      return fs.readFileSync(p, 'utf8').trim()
-    } catch {
-      return ''
+      return fs.readFileSync(path.join(admin, rel), 'utf8').trim()
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return ''
+      throw err
     }
   }
-  for (const rel of ['rebase-merge/head-name', 'rebase-apply/head-name']) {
-    const v = read(rel)
-    if (v.startsWith('refs/heads/')) return v.slice('refs/heads/'.length)
+  try {
+    for (const rel of ['rebase-merge/head-name', 'rebase-apply/head-name']) {
+      const v = read(rel)
+      if (v.startsWith('refs/heads/')) return v.slice('refs/heads/'.length)
+    }
+    return read('BISECT_START').split('\n')[0].trim()
+  } catch {
+    return undefined
   }
-  const start = read('BISECT_START').split('\n')[0].trim()
-  return start || null
 }
 
 // Removes one worktree, never with --force, so git itself refuses one that holds changes. It is
@@ -1336,6 +1372,11 @@ function evalItem(ctx, slug, state, branch) {
     res.refused.push({ path: ref, reason: 'symbolic-ref' })
     return res
   }
+  // A registered detached worktree whose operation state cannot be read might hold any branch.
+  if (fresh.worktrees.some((w) => w.unknown)) {
+    res.kept.push({ path: ref, reason: 'checked-out' })
+    return res
+  }
   const holders = fresh.worktrees.filter((w) => w.branch === branch)
   // A paused rebase or bisect owns the branch: keep the ref and the checkout both.
   if (holders.some((h) => h.paused)) {
@@ -1442,7 +1483,7 @@ function applyItems(ctx, slug, fromRows) {
         // Never delete a branch any worktree still has checked out (a removal that failed, or a
         // saved preview that held only this row). update-ref does not check this itself, and git
         // offers no lock against a checkout that starts after this read, so that window stays.
-        if (worktrees(ctx.root).some((w) => w.branch === row.branch)) {
+        if (worktrees(ctx.root).some((w) => w.branch === row.branch || w.unknown)) {
           report.kept.push({ path: row.path, reason: 'checked-out' })
           continue
         }
@@ -1455,7 +1496,19 @@ function applyItems(ctx, slug, fromRows) {
           input: ['start', 'verify ' + delivery + ' ' + fresh.proof.doid, 'delete ' + row.path + ' ' + fresh.proof.oid, 'prepare', 'commit', ''].join('\n'),
           stdio: ['pipe', 'pipe', 'pipe'],
         })
-      } else act(ctx, slug, row, state)
+      } else {
+        // The registered worktree must still own this item branch and be undisturbed right
+        // before git is asked to remove it (git's non-force remove still refuses a dirty one).
+        // A "git switch" run by someone else between this read and the removal cannot be
+        // excluded from Bash; that window is bounded to one process spawn and git's own
+        // dirty-tree refusal, and the existing coordination stays the guard against it.
+        const now = worktrees(ctx.root).find((w) => w.path === row.path)
+        if (!now || now.branch !== row.branch || now.paused || worktrees(ctx.root).some((w) => w.unknown)) {
+          report.kept.push({ path: row.path, reason: 'changed-since-dry-run: not-eligible' })
+          continue
+        }
+        act(ctx, slug, row, state)
+      }
       report.removed.push({ kind: row.kind, path: row.path, bytes })
       report.bytes_freed += bytes
     } catch (err) {
@@ -1541,6 +1594,7 @@ function main(argv) {
   let doApply = false
   let doRecord = false
   let from = null
+  let fromGiven = false
   let envelope = false
   let manifestFile = null
   let itemsOnly = false
@@ -1551,7 +1605,10 @@ function main(argv) {
     else if (a === '--all') all = true
     else if (a === '--apply') doApply = true
     else if (a === '--record') doRecord = true
-    else if (a === '--from') from = argv[++i]
+    else if (a === '--from') {
+      fromGiven = true
+      from = argv[++i]
+    }
     else if (a === '--json') envelope = true
     else if (a === '--items-only') itemsOnly = true
     else if (a === '--manifest') manifestFile = argv[++i]
@@ -1563,10 +1620,11 @@ function main(argv) {
   if (manifestFile === undefined) die('--manifest needs a file')
   if (dish !== null && (typeof dish !== 'string' || !SLUG.test(dish))) die('--dish must match ' + SLUG + ' (got ' + JSON.stringify(dish) + ')')
   if (itemsOnly && manifestFile) die('--items-only does not go with --manifest')
-  if (from && !doApply) die('--from only goes with --apply')
+  if (fromGiven && (typeof from !== 'string' || from === '' || from.startsWith('-'))) die('--from needs a dry-run file (got ' + JSON.stringify(from === undefined ? null : from) + ')')
+  if (fromGiven && !doApply) die('--from only goes with --apply')
 
   let fromRows = null
-  if (from) {
+  if (fromGiven) {
     let saved
     try {
       saved = JSON.parse(fs.readFileSync(from, 'utf8'))

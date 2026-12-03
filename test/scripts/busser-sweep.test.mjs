@@ -910,3 +910,87 @@ test('items-only: an ordinary detached checkout with no operation does not hold 
   assert.equal(ap.json.removed.length, 1)
   assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
 })
+
+// --- items-only: uncertain state keeps the ref; a malformed --from never reaches apply ---
+function refAndHolderPersist(fx, a) {
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch), 'item ref persists')
+  assert.ok(fs.existsSync(a.wt), 'holder checkout persists')
+}
+
+test('items-only R1: a paused rebase whose checkout path is unavailable keeps the item ref', () => {
+  const { fx, a } = itemWithOperation('rebase')
+  const away = a.wt + '-away'
+  fs.renameSync(a.wt, away)
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.equal(dry.code, 0, dry.err)
+  assert.deepEqual(dry.json.would_remove, [])
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(fs.existsSync(away))
+})
+
+test('items-only R1: a paused bisect on a locked, unavailable worktree keeps the item ref', () => {
+  const { fx, a } = itemWithOperation('bisect')
+  git(fx.repo, 'worktree', 'lock', a.wt)
+  fs.renameSync(a.wt, a.wt + '-away')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+})
+
+test('items-only R1: operation state that cannot be read keeps the item ref', () => {
+  const { fx, a } = itemWithOperation('plain')
+  const admin = path.join(fx.repo, '.git', 'worktrees', fs.readdirSync(path.join(fx.repo, '.git', 'worktrees'))[0])
+  fs.mkdirSync(path.join(admin, 'rebase-merge', 'head-name'), { recursive: true })
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  refAndHolderPersist(fx, a)
+})
+
+test('items-only E1: a different branch observed at the registered path is kept at removal', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  const saved = path.join(fx.base, 'saved.json')
+  fs.writeFileSync(saved, JSON.stringify({ dish: 'acme', would_remove: dry.json.would_remove }))
+  git(a.wt, 'switch', '-q', '-c', 'other-branch')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed.filter((r) => r.kind === 'worktree'), [])
+  assert.ok(fs.existsSync(a.wt))
+  assert.equal(git(a.wt, 'branch', '--show-current'), 'other-branch')
+})
+
+for (const [label, args] of [
+  ['missing value', ['--apply', '--from']],
+  ['empty value', ['--apply', '--from', '']],
+  ['option string', ['--from', '--apply']],
+  ['empty without apply', ['--from', '']],
+]) {
+  test('items-only R2: --from with ' + label + ' exits nonzero and removes nothing', () => {
+    const fx = makeRepo()
+    makeDish(fx, 'acme', { finished: null })
+    makeDelivery(fx, 'acme', { ahead: true })
+    const a = makeItemInDelivery(fx, 'acme', 'a')
+    const r = run(fx, ['--dish', 'acme', '--items-only', ...args])
+    assert.notEqual(r.code, 0)
+    refAndHolderPersist(fx, a)
+  })
+}
+
+test('items-only R2: omitting --from keeps the manual apply behavior on an eligible item', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+})
