@@ -176,8 +176,8 @@ async function loadContext($: EngineInterface): Promise<Context | null> {
   // the same brigade-config resolve as the repo's own, so its settings (such as the media
   // station's privacy choice) come from the same layers.
   const wanted = [...new Set(dishes.filter(d => d.phase === 'open' && d.station).map(d => d.station as string))].filter(id => !answers.has(id))
-  const read = await Promise.all(wanted.map(id => reuse(id) ?? resolveStation($, root, id, now)))
-  wanted.forEach((id, i) => answers.set(id, read[i]))
+  const read = await Promise.all(wanted.map(async id => [id, reuse(id) ?? (await resolveStation($, root, id, now))] as const))
+  for (const [id, answer] of read) answers.set(id, answer)
   context = { at: now, root, active, dishes, answers }
   return context
 }

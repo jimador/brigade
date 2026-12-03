@@ -10,6 +10,7 @@ import { safeText } from './lib/canvas.mjs'
 import { agentDetail, cardDetail, messageDetail, projectOf, ticketDetail } from './lib/detail.mjs'
 import { envelope, findingsOf, ledgerTail, learningsFrom, messagesFrom, noteFrom } from './lib/dish.mjs'
 import { activityOf, applyEvent, prune } from './lib/fleet.mjs'
+import type { FleetEvent } from './lib/fleet.mjs'
 import { colorOf, ROLES, sizeOf } from './lib/sprites.mjs'
 import { advance } from './lib/stage.mjs'
 import { forecast } from './lib/weather.mjs'
@@ -64,7 +65,7 @@ const withPlanner = (roster: Fleet, at: number | undefined, model?: string) =>
 // Applies one roster event to the fleet. This runs on the session's hot path, so a failure
 // here is swallowed: the board missing an event is far better than a tool call failing.
 // With `planner`, the Planner is put on the roster first if it isn't there yet.
-const record = async ($: EngineInterface, event: object, planner = false) => {
+const record = async ($: EngineInterface, event: FleetEvent, planner = false) => {
   try {
     const at = await $.clock.now()
     await update($, fleet, roster => {
@@ -962,17 +963,17 @@ function isPlace(position: unknown): position is { x: number; y: number } {
 //
 // Nothing placed and nothing moving means nothing written, so a settled board never redraws.
 async function walk($: EngineInterface, now: Stage, picture: boolean, columns: number) {
-  const plan = arrange(await snapshotOf($), columns) as { homes: Record<string, { x: number; y: number }>; obstacles: unknown[] }
+  const plan = arrange(await snapshotOf($), columns)
   let from = now.positions
   if (picture) {
-    const unplaced = Object.keys(plan.homes).filter(id => !(Object.hasOwn(from, id) && isPlace(from[id])))
-    if (unplaced.length > 0) from = { ...from, ...Object.fromEntries(unplaced.map(id => [id, { x: plan.homes[id].x, y: plan.homes[id].y }])) }
+    const unplaced = Object.entries(plan.homes).filter(([id]) => !(Object.hasOwn(from, id) && isPlace(from[id])))
+    if (unplaced.length > 0) from = { ...from, ...Object.fromEntries(unplaced.map(([id, home]) => [id, { x: home.x, y: home.y }])) }
   }
   let next = advance(from, plan.homes, plan.obstacles) as Stage['positions']
   if (picture) next = advance(next, plan.homes, plan.obstacles) as Stage['positions']
   if (same(now.positions, next)) return
   const moved = Object.entries(next).some(([id, to]) => from[id]?.x !== to.x || from[id]?.y !== to.y)
-  await update($, stage, current => {
+  await update($, stage, (current): Stage => {
     const frame = current.frame === 1 ? 1 : 0
     return { ...current, positions: next, frame: picture && moved ? (frame === 1 ? 0 : 1) : frame }
   })
@@ -1137,7 +1138,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
-    const { Box, Client, Svg, Text } = elements
+    const { Box, Text } = elements
     // An empty board, drawn as plain lines when the board itself can't be read.
     let snapshot: Snapshot = {
       project: projectOf({ mode: 'tickets', repo: '', count: 0 }) as Project,
@@ -1153,6 +1154,7 @@ export const register: Register = on => {
       snapshot = await snapshotOf($)
       const shown = await read($, stage)
       if (e.surface === 'terminal' && !shown.plain) {
+        const { Client } = $.ui.resolve(e)
         drawnAs = 'region'
         return <Client key="stage" module="./screen.tsx" width="100%" props={snapshot} />
       }
@@ -1183,6 +1185,7 @@ export const register: Register = on => {
         // every change.
         const columns = pictureColumns(e.viewport?.columns)
         const picture = pictureFor(snapshot, shown, columns)
+        const { Svg } = $.ui.resolve(e)
         const drawn = (
           <Box flexDirection="column">
             <Svg source={picture.source} alt="Brigade board" />

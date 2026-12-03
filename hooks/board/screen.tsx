@@ -2,12 +2,12 @@ import type { ClientSurface } from 'claude-code'
 
 import type { Snapshot } from '../../types'
 import { arrange } from './lib/board-layout.mjs'
+import type { Region } from './lib/board-layout.mjs'
 import { draw } from './lib/board-paint.mjs'
+import type { Run } from './lib/canvas.mjs'
 import { advance } from './lib/stage.mjs'
 
 type Cell = { x: number; y: number }
-type Region = { kind: string; id: string; x: number; y: number; w: number; h: number }
-type Run = { text: string; color: string; backgroundColor: string; bold: boolean }
 // Where each sprite stands, which walking frame shows, the agent under the pointer, and the card
 // or message under the pointer.
 type View = { positions: Record<string, Cell>; frame: 0 | 1; hovered: string | null; over: string | null }
@@ -36,7 +36,7 @@ function widthOf(surface: ClientSurface<View>) {
 function regionAt(regions: Region[], x: number, y: number) {
   for (let i = regions.length - 1; i >= 0; i--) {
     const r = regions[i]
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r
+    if (r !== undefined && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return r
   }
   return null
 }
