@@ -967,6 +967,60 @@ test('items-only E1: a different branch observed at the registered path is kept 
   assert.equal(git(a.wt, 'branch', '--show-current'), 'other-branch')
 })
 
+// A git wrapper on PATH that logs every call and, when asked, switches a worktree to another
+// branch right after the Nth "worktree list" has answered, so the switch lands inside the
+// busser's own apply, after its fresh evaluation read and before the removal.
+function gitWrapper(fx, name) {
+  const bin = path.join(fx.base, name)
+  fs.mkdirSync(bin)
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const log = path.join(bin, 'log')
+  const cnt = path.join(bin, 'count')
+  fs.writeFileSync(path.join(bin, 'git'), [
+    '#!/bin/sh',
+    'echo "$*" >> "' + log + '"',
+    'if [ "$1 $2" = "worktree list" ]; then',
+    '  n=$(cat "' + cnt + '" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "' + cnt + '"',
+    '  if [ -n "$SWITCH_WT" ] && [ "$n" = "$SWITCH_AT" ]; then',
+    '    out=$("' + real + '" "$@"); rc=$?; "' + real + '" -C "$SWITCH_WT" switch -q -c other-branch; printf "%s\\n" "$out"; exit $rc',
+    '  fi',
+    'fi',
+    'exec "' + real + '" "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 })
+  return { bin, log, env: { PATH: bin + path.delimiter + process.env.PATH } }
+}
+
+test('items-only E1: a branch switch landing after the apply-time evaluation keeps the worktree at removal', () => {
+  const setup = () => {
+    const fx = makeRepo()
+    makeDish(fx, 'acme', { finished: null })
+    makeDelivery(fx, 'acme', { ahead: true })
+    return { fx, a: makeItemInDelivery(fx, 'acme', 'a') }
+  }
+  // Probe: with no switch, read the order of git calls from a logging wrapper.
+  const p = setup()
+  const probe = gitWrapper(p.fx, 'probe')
+  const pr = run(p.fx, ['--dish', 'acme', '--items-only', '--apply'], probe.env)
+  assert.equal(pr.code, 0, pr.err)
+  assert.equal(pr.json.removed.filter((r) => r.kind === 'worktree').length, 1)
+  const calls = fs.readFileSync(probe.log, 'utf8').split('\n').filter(Boolean)
+  const removeAt = calls.findIndex((c) => c.startsWith('worktree remove'))
+  assert.ok(removeAt > 0)
+  // The apply-time evaluation is the last one before the removal; it ends with its dirtiness
+  // check, so the switch goes right after the "worktree list" read that evaluation made.
+  const evalStatus = calls.slice(0, removeAt).map((c, i) => [c, i]).filter(([c]) => c.startsWith('status --porcelain')).pop()[1]
+  const switchAt = calls.slice(0, evalStatus).filter((c) => c.startsWith('worktree list')).length
+
+  const { fx, a } = setup()
+  const w = gitWrapper(fx, 'switcher')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'], { ...w.env, SWITCH_WT: a.wt, SWITCH_AT: String(switchAt) })
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(git(a.wt, 'branch', '--show-current'), 'other-branch', 'the switch happened inside the apply')
+  assert.deepEqual(ap.json.removed.filter((r) => r.kind === 'worktree'), [])
+  assert.ok(fs.existsSync(a.wt))
+})
+
 for (const [label, args] of [
   ['missing value', ['--apply', '--from']],
   ['empty value', ['--apply', '--from', '']],
