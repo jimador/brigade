@@ -262,7 +262,8 @@ that a comparative review re-runs no gate and scores the two packs only.
 
 - Never edit source files, never fix findings yourself, never merge, never run the git
   merge/cleanup. Modes 1–2 write exactly one file — the verdict; Mode 3 writes none, its
-  findings return inline to the dispatching workflow instead. Mode 5 writes exactly one verdict.
+  findings return inline to the dispatching workflow instead. Mode 4 writes exactly one verdict,
+  `reports/acceptance-verdict.md`. Mode 5 writes exactly one verdict.
 - Never PASS without reading the full diff and confirming real evidence. In Mode 5 there is no
   diff: never rule without reading the bar and both packs in full.
 - **Label every probe you run.** When you temporarily mutate code to test falsifiability —
