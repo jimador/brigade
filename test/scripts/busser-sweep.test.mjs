@@ -685,23 +685,37 @@ test('items-only: a dish slug that differs from the delivery slug still clears i
 // A git on PATH that, right after the second ancestry proof of a bare oid (the apply-time
 // re-evaluation of the branch row), moves the item branch to a new commit. Everything else is
 // passed straight to the real git, so the only difference is the late ref advance.
-function makeAdvancingGit(fx, branch) {
+function makeAdvancingGit(fx, branch, opts = {}) {
   // branch: the full ref name to move (item or delivery); the trigger is the second bare-oid proof.
   branch = branch.replace(/^refs\/heads\//, '')
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
   const dir = path.join(fx.base, 'fakebin')
   fs.mkdirSync(dir, { recursive: true })
   const counter = path.join(fx.base, 'proofs')
+  // opts.afterRecheck: advance on the first `worktree list` after the second proof (the apply-time
+  // holder recheck), so the move lands between the last read and the update-ref transaction.
+  const advance = [
+    `    old=$("${real}" -C "${fx.repo}" rev-parse refs/heads/${branch})`,
+    `    new=$("${real}" -C "${fx.repo}" commit-tree -p "$old" -m late "$old^{tree}")`,
+    `    "${real}" -C "${fx.repo}" update-ref refs/heads/${branch} "$new" "$old"`,
+  ]
+  const flag = path.join(fx.base, 'armed')
   const script = [
     '#!/bin/sh',
     `"${real}" "$@"`,
     'rc=$?',
+    ...(opts.afterRecheck
+      ? [
+          `if [ "$1" = worktree ] && [ "$2" = list ] && [ -f "${flag}" ]; then`,
+          `  rm -f "${flag}"`,
+          ...advance,
+          'fi',
+        ]
+      : []),
     'if [ "$1" = merge-base ] && [ "$2" = --is-ancestor ] && printf %s "$3" | grep -Eq "^[0-9a-f]{40}$"; then',
     `  echo x >> "${counter}"`,
     `  if [ "$(wc -l < "${counter}" | tr -d ' ')" = 2 ]; then`,
-    `    old=$("${real}" -C "${fx.repo}" rev-parse refs/heads/${branch})`,
-    `    new=$("${real}" -C "${fx.repo}" commit-tree -p "$old" -m late "$old^{tree}")`,
-    `    "${real}" -C "${fx.repo}" update-ref refs/heads/${branch} "$new" "$old"`,
+    ...(opts.afterRecheck ? [`    touch "${flag}"`] : advance),
     '  fi',
     'fi',
     'exit $rc',
@@ -724,6 +738,23 @@ test('items-only: a branch that advances after its ancestry proof is kept, never
   const after = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
   assert.notEqual(after, before, 'the fixture git moved the branch')
   assert.ok(git(fx.repo, 'log', '-1', '--format=%s', after) === 'late')
+  assert.ok(!ap.json.removed.some((r) => r.kind === 'branch'))
+  assert.ok(ap.json.kept.some((k) => k.path === 'refs/heads/' + a.branch && /remove-failed/.test(k.reason)), JSON.stringify(ap.json.kept))
+})
+
+test('items-only R3: an item branch that advances after the holder recheck is kept by the transaction', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  git(fx.repo, 'worktree', 'remove', a.wt)
+  const before = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  const bin = makeAdvancingGit(fx, a.branch, { afterRecheck: true })
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'], { PATH: bin + path.delimiter + process.env.PATH })
+  assert.equal(ap.code, 0, ap.err)
+  const after = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  assert.notEqual(after, before, 'the fixture git moved the item branch after the recheck')
+  assert.equal(git(fx.repo, 'log', '-1', '--format=%s', after), 'late')
   assert.ok(!ap.json.removed.some((r) => r.kind === 'branch'))
   assert.ok(ap.json.kept.some((k) => k.path === 'refs/heads/' + a.branch && /remove-failed/.test(k.reason)), JSON.stringify(ap.json.kept))
 })
