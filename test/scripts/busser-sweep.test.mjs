@@ -560,3 +560,599 @@ test('brigade-status hints at the busser only above busser.warnScratchMb', () =>
   fs.writeFileSync(path.join(dir, 'tmp', 'b.bin'), Buffer.alloc(1))
   assert.match(status(), /## busser\n.*\/brigade:busser/)
 })
+
+// --- --items-only: the automatic handoff mode ---
+// Items merge into the delivery branch (not main), and no acceptance verdict exists yet.
+function makeItemInDelivery(fx, slug, item, { record = true, merge = true } = {}) {
+  const branch = 'wip/' + slug + '/' + item
+  const wt = path.join(fx.repo, '.brigade', 'worktrees', slug + '--' + item)
+  git(fx.repo, 'worktree', 'add', '-q', '-b', branch, wt, 'feat/' + slug)
+  fs.writeFileSync(path.join(wt, item + '.txt'), item + '\n')
+  git(wt, 'add', '.')
+  git(wt, 'commit', '-q', '-m', 'item ' + item)
+  if (merge) {
+    const tmp = path.join(fx.base, 'deliv-' + item)
+    git(fx.repo, 'worktree', 'add', '-q', tmp, 'feat/' + slug)
+    git(tmp, 'merge', '-q', '--no-ff', '-m', 'land ' + item, branch)
+    git(fx.repo, 'worktree', 'remove', tmp)
+  }
+  if (record) recordBranch(fx, slug, item, branch)
+  return { branch, wt }
+}
+
+test('items-only: a clean item merged into an unmerged delivery branch is cleared before any verdict', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null, items: [{ slug: 'a', status: 'todo' }] })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'runs', 'r1'), { recursive: true })
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'scratch'), { recursive: true })
+  // Without the flag an unfinished dish lists nothing.
+  assert.deepEqual(run(fx, ['--dish', 'acme']).json.would_remove, [])
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.equal(dry.code, 0, dry.err)
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind + ':' + (r.branch || '')), ['worktree:' + a.branch, 'branch:' + a.branch])
+  assert.ok(fs.existsSync(a.wt))
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--record'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!fs.existsSync(a.wt))
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/acme'))
+  assert.ok(fs.existsSync(path.join(dishDir(fx, 'acme'), 'runs', 'r1')))
+  assert.ok(fs.existsSync(path.join(dishDir(fx, 'acme'), 'scratch')))
+})
+
+test('items-only: dirty, unmerged, unrecorded and non-item rows survive; no non-item row is listed', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: 'verdict' })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const dirty = makeItemInDelivery(fx, 'acme', 'dirty')
+  fs.writeFileSync(path.join(dirty.wt, 'wip.txt'), 'unsaved\n')
+  const open = makeItemInDelivery(fx, 'acme', 'open', { merge: false })
+  const stray = makeItemInDelivery(fx, 'acme', 'stray', { record: false })
+  // An item merged only into main, not the delivery branch, is not proven.
+  const mainOnly = makeItem(fx, 'acme', 'mainonly', 'merge')
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'runs', 'r1'), { recursive: true })
+  const before = snapshot(fx)
+  const r = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(r.json.would_remove.filter((w) => !['worktree', 'branch'].includes(w.kind)), [])
+  assert.deepEqual(r.json.would_remove, [])
+  assert.equal(reasonOf(r.json.refused, 'acme--dirty'), 'dirty')
+  assert.equal(reasonOf(r.json.kept, 'refs/heads/' + open.branch), 'not-contained')
+  assert.ok(!JSON.stringify(r.json).includes(stray.branch))
+  assert.equal(reasonOf(r.json.kept, 'refs/heads/' + mainOnly.branch), 'not-contained')
+  const a = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.deepEqual(a.json.removed, [])
+  assert.equal(snapshot(fx), before)
+})
+
+test('items-only: a saved preview narrows but never widens, and a row that went dirty is kept', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const b = makeItemInDelivery(fx, 'acme', 'b')
+  const saved = path.join(fx.base, 'saved.json')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  // Widen with a forged scratch row and the delivery branch; narrow by dropping b.
+  const forged = [
+    ...dry.json.would_remove.filter((w) => w.branch === a.branch),
+    { kind: 'scratch', path: path.join(dishDir(fx, 'acme'), 'runs'), bytes: 0 },
+    { kind: 'branch', path: 'refs/heads/feat/acme', branch: 'feat/acme', bytes: 0 },
+  ]
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'runs'), { recursive: true })
+  fs.writeFileSync(saved, JSON.stringify({ dish: 'acme', would_remove: forged }))
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.deepEqual(ap.json.removed.map((r) => r.kind), ['worktree', 'branch'])
+  assert.ok(git(fx.repo, 'branch', '--list', b.branch))
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/acme'))
+  assert.ok(fs.existsSync(path.join(dishDir(fx, 'acme'), 'runs')))
+  // Dirty after the preview: kept.
+  fs.writeFileSync(saved, JSON.stringify(dry.json))
+  fs.writeFileSync(path.join(b.wt, 'late.txt'), 'x\n')
+  const ap2 = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.deepEqual(ap2.json.removed, [])
+  assert.ok(fs.existsSync(b.wt))
+})
+
+test('items-only: refuses --manifest, and the full dry run keeps its wider scope without the flag', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { items: [{ slug: 'a', status: 'done' }] })
+  makeDelivery(fx, 'acme')
+  makeItem(fx, 'acme', 'a')
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'scratch'), { recursive: true })
+  const m = spawnSync(process.execPath, [BUSSER, '--dish', 'acme', '--items-only', '--manifest', 'x.json'], { cwd: fx.repo, encoding: 'utf8', env: env(fx) })
+  assert.equal(m.status, 2)
+  const full = run(fx, ['--dish', 'acme'])
+  const kinds = new Set(full.json.would_remove.map((w) => w.kind))
+  assert.ok(kinds.has('scratch') && kinds.has('branch') && kinds.has('worktree'))
+})
+
+test('items-only: a dish slug that differs from the delivery slug still clears its item branch', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'local-acme', { finished: null, delivery: 'feat/acme' })
+  git(fx.repo, 'branch', 'feat/acme', 'main')
+  const a = makeItemInDelivery(fx, 'acme', 'a', { record: false })
+  recordBranch(fx, 'local-acme', 'a', a.branch)
+  const ap = run(fx, ['--dish', 'local-acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/acme'))
+})
+
+// A git on PATH that, right after the second ancestry proof of a bare oid (the apply-time
+// re-evaluation of the branch row), moves the item branch to a new commit. Everything else is
+// passed straight to the real git, so the only difference is the late ref advance.
+function makeAdvancingGit(fx, branch, opts = {}) {
+  // branch: the full ref name to move (item or delivery); the trigger is the second bare-oid proof.
+  branch = branch.replace(/^refs\/heads\//, '')
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  const dir = path.join(fx.base, 'fakebin')
+  fs.mkdirSync(dir, { recursive: true })
+  const counter = path.join(fx.base, 'proofs')
+  // opts.afterRecheck: advance on the first `worktree list` after the second proof (the apply-time
+  // holder recheck), so the move lands between the last read and the update-ref transaction.
+  const advance = [
+    `    old=$("${real}" -C "${fx.repo}" rev-parse refs/heads/${branch})`,
+    `    new=$("${real}" -C "${fx.repo}" commit-tree -p "$old" -m late "$old^{tree}")`,
+    `    "${real}" -C "${fx.repo}" update-ref refs/heads/${branch} "$new" "$old"`,
+  ]
+  const flag = path.join(fx.base, 'armed')
+  const script = [
+    '#!/bin/sh',
+    `"${real}" "$@"`,
+    'rc=$?',
+    ...(opts.afterRecheck
+      ? [
+          `if [ "$1" = worktree ] && [ "$2" = list ] && [ -f "${flag}" ]; then`,
+          `  rm -f "${flag}"`,
+          ...advance,
+          'fi',
+        ]
+      : []),
+    'if [ "$1" = merge-base ] && [ "$2" = --is-ancestor ] && printf %s "$3" | grep -Eq "^[0-9a-f]{40}$"; then',
+    `  echo x >> "${counter}"`,
+    `  if [ "$(wc -l < "${counter}" | tr -d ' ')" = 2 ]; then`,
+    ...(opts.afterRecheck ? [`    touch "${flag}"`] : advance),
+    '  fi',
+    'fi',
+    'exit $rc',
+    '',
+  ].join('\n')
+  fs.writeFileSync(path.join(dir, 'git'), script, { mode: 0o755 })
+  return dir
+}
+
+test('items-only: a branch that advances after its ancestry proof is kept, never deleted', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  git(fx.repo, 'worktree', 'remove', a.wt)
+  const before = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  const bin = makeAdvancingGit(fx, a.branch)
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'], { PATH: bin + path.delimiter + process.env.PATH })
+  assert.equal(ap.code, 0, ap.err)
+  const after = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  assert.notEqual(after, before, 'the fixture git moved the branch')
+  assert.ok(git(fx.repo, 'log', '-1', '--format=%s', after) === 'late')
+  assert.ok(!ap.json.removed.some((r) => r.kind === 'branch'))
+  assert.ok(ap.json.kept.some((k) => k.path === 'refs/heads/' + a.branch && /remove-failed/.test(k.reason)), JSON.stringify(ap.json.kept))
+})
+
+test('items-only R3: an item branch that advances after the holder recheck is kept by the transaction', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  git(fx.repo, 'worktree', 'remove', a.wt)
+  const before = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  const bin = makeAdvancingGit(fx, a.branch, { afterRecheck: true })
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'], { PATH: bin + path.delimiter + process.env.PATH })
+  assert.equal(ap.code, 0, ap.err)
+  const after = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  assert.notEqual(after, before, 'the fixture git moved the item branch after the recheck')
+  assert.equal(git(fx.repo, 'log', '-1', '--format=%s', after), 'late')
+  assert.ok(!ap.json.removed.some((r) => r.kind === 'branch'))
+  assert.ok(ap.json.kept.some((k) => k.path === 'refs/heads/' + a.branch && /remove-failed/.test(k.reason)), JSON.stringify(ap.json.kept))
+})
+
+test('items-only R3: a delivery branch that advances after the proof keeps the item branch', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  git(fx.repo, 'worktree', 'remove', a.wt)
+  const itemBefore = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  const bin = makeAdvancingGit(fx, 'feat/acme')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'], { PATH: bin + path.delimiter + process.env.PATH })
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(git(fx.repo, 'log', '-1', '--format=%s', 'feat/acme'), 'late', 'the fixture git moved the delivery branch')
+  assert.equal(git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch), itemBefore)
+  assert.ok(!ap.json.removed.some((r) => r.kind === 'branch'))
+  assert.ok(ap.json.kept.some((k) => k.path === 'refs/heads/' + a.branch && /remove-failed/.test(k.reason)), JSON.stringify(ap.json.kept))
+})
+
+test('items-only R1: a branch-only saved preview keeps a branch whose clean worktree survives', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  const saved = path.join(fx.base, 'saved.json')
+  fs.writeFileSync(saved, JSON.stringify({ dish: 'acme', would_remove: dry.json.would_remove.filter((r) => r.kind === 'branch') }))
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(fs.existsSync(a.wt))
+  assert.equal(reasonOf(ap.json.kept, 'refs/heads/' + a.branch), 'checked-out')
+})
+
+test('items-only R1: a worktree whose removal fails (locked) keeps its branch', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  git(fx.repo, 'worktree', 'lock', a.wt)
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(fs.existsSync(a.wt))
+  assert.match(reasonOf(ap.json.kept, a.wt), /remove-failed/)
+  assert.equal(reasonOf(ap.json.kept, 'refs/heads/' + a.branch), 'checked-out')
+})
+
+test('items-only R2: a symbolic ref named by a valid report is refused and its target survives', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  git(fx.repo, 'symbolic-ref', 'refs/heads/wip/acme/s', 'refs/heads/feat/acme')
+  recordBranch(fx, 'acme', 's', 'wip/acme/s')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove, [])
+  assert.equal(reasonOf(dry.json.refused, 'refs/heads/wip/acme/s'), 'symbolic-ref')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/acme'))
+  assert.equal(git(fx.repo, 'symbolic-ref', 'refs/heads/wip/acme/s'), 'refs/heads/feat/acme')
+})
+
+test('items-only R2: copied, linked, foreign and misnamed reports never authorize a deletion', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const reports = path.join(dishDir(fx, 'acme'), 'reports')
+  const mk = (item) => makeItemInDelivery(fx, 'acme', item, { record: false })
+  const copied = mk('copied')
+  const linked = mk('linked')
+  const foreign = mk('foreign')
+  const other = mk('other')
+  const ns = mk('ns')
+  const body = (o) => ['---', 'doc: report', 'schema: 1', 'dish: ' + o.dish, 'item: ' + o.item, 'status: done', 'attempt: 1', 'branch: ' + o.branch, 'files_changed: []', 'commands: []', '---', ''].join('\n')
+  // copied: a valid report for item "copied" filed under another item's name
+  fs.writeFileSync(path.join(reports, 'x-cook.md'), body({ dish: 'acme', item: 'copied', branch: copied.branch }))
+  // linked: a report symlink to a valid file outside the dish
+  const ext = path.join(fx.base, 'ext.md')
+  fs.writeFileSync(ext, body({ dish: 'acme', item: 'linked', branch: linked.branch }))
+  fs.symlinkSync(ext, path.join(reports, 'linked-cook.md'))
+  // foreign: another dish's report
+  fs.writeFileSync(path.join(reports, 'foreign-cook.md'), body({ dish: 'elsewhere', item: 'foreign', branch: foreign.branch }))
+  // misnamed: branch outside wip/<deliverySlug>/<item>
+  fs.writeFileSync(path.join(reports, 'other-cook.md'), body({ dish: 'acme', item: 'other', branch: 'wip/elsewhere/acme' }))
+  git(fx.repo, 'branch', 'wip/elsewhere/acme', other.branch)
+  // out-of-namespace worktree: valid report, clean holder at a path the workflow never uses
+  fs.writeFileSync(path.join(reports, 'ns-cook.md'), body({ dish: 'acme', item: 'ns', branch: ns.branch }))
+  const moved = path.join(fx.repo, '.brigade', 'worktrees', 'zzz-' + 'ns')
+  git(fx.repo, 'worktree', 'move', ns.wt, moved)
+  const before = snapshot(fx)
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove, [])
+  assert.equal(reasonOf(dry.json.refused, 'refs/heads/' + ns.branch), 'checked-out')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.deepEqual(ap.json.removed, [])
+  assert.equal(snapshot(fx), before)
+})
+
+test('items-only: preview rows carry no internal proof oids', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  makeItemInDelivery(fx, 'acme', 'a')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.equal(dry.json.would_remove.length, 2)
+  assert.ok(!/[0-9a-f]{40}/.test(dry.out), dry.out)
+})
+
+// --- items-only: a branch held by a paused git operation ---
+function itemWithOperation(op) {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null, items: [{ slug: 'a', status: 'todo' }] })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  if (op === 'rebase') {
+    fs.writeFileSync(path.join(fx.repo, 'a.txt'), 'main side\n')
+    git(fx.repo, 'add', 'a.txt')
+    git(fx.repo, 'commit', '-q', '-m', 'main a')
+    assert.throws(() => git(a.wt, 'rebase', 'main'))
+  } else if (op === 'bisect') {
+    git(a.wt, 'bisect', 'start', 'HEAD', 'main')
+  } else {
+    git(a.wt, 'checkout', '-q', '--detach')
+  }
+  return { fx, a }
+}
+
+for (const op of ['rebase', 'bisect']) {
+  test('items-only R' + (op === 'rebase' ? 1 : 2) + ': a paused ' + op + ' keeps the item ref and its checkout', () => {
+    const { fx, a } = itemWithOperation(op)
+    assert.throws(() => git(a.wt, 'symbolic-ref', '-q', 'HEAD'), 'HEAD is detached')
+    const dry = run(fx, ['--dish', 'acme', '--items-only'])
+    assert.equal(dry.code, 0, dry.err)
+    assert.deepEqual(dry.json.would_remove, [])
+    const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+    assert.equal(ap.code, 0, ap.err)
+    assert.equal(ap.json.removed.length, 0)
+    assert.ok(fs.existsSync(a.wt))
+    assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  })
+}
+
+test('items-only: an ordinary detached checkout with no operation does not hold the branch', () => {
+  const { fx, a } = itemWithOperation('plain')
+  assert.throws(() => git(a.wt, 'symbolic-ref', '-q', 'HEAD'))
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind), ['branch'])
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.json.removed.length, 1)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+})
+
+// --- items-only: uncertain state keeps the ref; a malformed --from never reaches apply ---
+function refAndHolderPersist(fx, a) {
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch), 'item ref persists')
+  assert.ok(fs.existsSync(a.wt), 'holder checkout persists')
+}
+
+test('items-only R1: a paused rebase whose checkout path is unavailable keeps the item ref', () => {
+  const { fx, a } = itemWithOperation('rebase')
+  const away = a.wt + '-away'
+  fs.renameSync(a.wt, away)
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.equal(dry.code, 0, dry.err)
+  assert.deepEqual(dry.json.would_remove, [])
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(fs.existsSync(away))
+})
+
+test('items-only R1: a paused bisect on a locked, unavailable worktree keeps the item ref', () => {
+  const { fx, a } = itemWithOperation('bisect')
+  git(fx.repo, 'worktree', 'lock', a.wt)
+  fs.renameSync(a.wt, a.wt + '-away')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+})
+
+test('items-only R1: operation state that cannot be read keeps the item ref', () => {
+  const { fx, a } = itemWithOperation('plain')
+  const admin = path.join(fx.repo, '.git', 'worktrees', fs.readdirSync(path.join(fx.repo, '.git', 'worktrees'))[0])
+  fs.mkdirSync(path.join(admin, 'rebase-merge', 'head-name'), { recursive: true })
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  refAndHolderPersist(fx, a)
+})
+
+test('items-only E1: a different branch observed at the registered path is kept at removal', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  const saved = path.join(fx.base, 'saved.json')
+  fs.writeFileSync(saved, JSON.stringify({ dish: 'acme', would_remove: dry.json.would_remove }))
+  git(a.wt, 'switch', '-q', '-c', 'other-branch')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed.filter((r) => r.kind === 'worktree'), [])
+  assert.ok(fs.existsSync(a.wt))
+  assert.equal(git(a.wt, 'branch', '--show-current'), 'other-branch')
+})
+
+// A git wrapper on PATH that logs every call and, when asked, switches a worktree to another
+// branch right after the Nth "worktree list" has answered, so the switch lands inside the
+// busser's own apply, after its fresh evaluation read and before the removal.
+function gitWrapper(fx, name) {
+  const bin = path.join(fx.base, name)
+  fs.mkdirSync(bin)
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const log = path.join(bin, 'log')
+  const cnt = path.join(bin, 'count')
+  fs.writeFileSync(path.join(bin, 'git'), [
+    '#!/bin/sh',
+    'echo "$*" >> "' + log + '"',
+    'if [ "$1 $2" = "worktree list" ]; then',
+    '  n=$(cat "' + cnt + '" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "' + cnt + '"',
+    '  if [ -n "$SWITCH_WT" ] && [ "$n" = "$SWITCH_AT" ]; then',
+    '    out=$("' + real + '" "$@"); rc=$?; "' + real + '" -C "$SWITCH_WT" switch -q -c other-branch; printf "%s\\n" "$out"; exit $rc',
+    '  fi',
+    'fi',
+    'exec "' + real + '" "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 })
+  return { bin, log, env: { PATH: bin + path.delimiter + process.env.PATH } }
+}
+
+test('items-only E1: a branch switch landing after the apply-time evaluation keeps the worktree at removal', () => {
+  const setup = () => {
+    const fx = makeRepo()
+    makeDish(fx, 'acme', { finished: null })
+    makeDelivery(fx, 'acme', { ahead: true })
+    return { fx, a: makeItemInDelivery(fx, 'acme', 'a') }
+  }
+  // Probe: with no switch, read the order of git calls from a logging wrapper.
+  const p = setup()
+  const probe = gitWrapper(p.fx, 'probe')
+  const pr = run(p.fx, ['--dish', 'acme', '--items-only', '--apply'], probe.env)
+  assert.equal(pr.code, 0, pr.err)
+  assert.equal(pr.json.removed.filter((r) => r.kind === 'worktree').length, 1)
+  const calls = fs.readFileSync(probe.log, 'utf8').split('\n').filter(Boolean)
+  const removeAt = calls.findIndex((c) => c.startsWith('worktree remove'))
+  assert.ok(removeAt > 0)
+  // The apply-time evaluation is the last one before the removal; it ends with its dirtiness
+  // check, so the switch goes right after the "worktree list" read that evaluation made.
+  const evalStatus = calls.slice(0, removeAt).map((c, i) => [c, i]).filter(([c]) => c.startsWith('status --porcelain')).pop()[1]
+  const switchAt = calls.slice(0, evalStatus).filter((c) => c.startsWith('worktree list')).length
+
+  const { fx, a } = setup()
+  const w = gitWrapper(fx, 'switcher')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'], { ...w.env, SWITCH_WT: a.wt, SWITCH_AT: String(switchAt) })
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(git(a.wt, 'branch', '--show-current'), 'other-branch', 'the switch happened inside the apply')
+  assert.deepEqual(ap.json.removed.filter((r) => r.kind === 'worktree'), [])
+  assert.ok(fs.existsSync(a.wt))
+})
+
+for (const [label, args] of [
+  ['missing value', ['--apply', '--from']],
+  ['empty value', ['--apply', '--from', '']],
+  ['option string', ['--from', '--apply']],
+  ['empty without apply', ['--from', '']],
+]) {
+  test('items-only R2: --from with ' + label + ' exits nonzero and removes nothing', () => {
+    const fx = makeRepo()
+    makeDish(fx, 'acme', { finished: null })
+    makeDelivery(fx, 'acme', { ahead: true })
+    const a = makeItemInDelivery(fx, 'acme', 'a')
+    const r = run(fx, ['--dish', 'acme', '--items-only', ...args])
+    assert.notEqual(r.code, 0)
+    refAndHolderPersist(fx, a)
+  })
+}
+
+test('items-only R2: omitting --from keeps the manual apply behavior on an eligible item', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+})
+
+// --- items-only: refs reserved by a paused rebase --update-refs, and relative detached worktrees ---
+// A delivery worktree whose branch carries the item commit and one more commit. Main then gains a
+// conflicting commit, so "rebase --update-refs main" in the delivery worktree pauses on the second
+// commit with the item ref scheduled for update, while the item's own checkout is gone.
+function itemUnderUpdateRefs() {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null, items: [{ slug: 'a', status: 'todo' }] })
+  makeDelivery(fx, 'acme')
+  const a = makeItemInDelivery(fx, 'acme', 'a', { merge: false })
+  git(fx.repo, 'worktree', 'remove', a.wt)
+  const dw = path.join(fx.repo, '.brigade', 'worktrees', 'acme-delivery')
+  git(fx.repo, 'worktree', 'add', '-q', dw, 'feat/acme')
+  git(dw, 'merge', '-q', '--ff-only', a.branch)
+  fs.writeFileSync(path.join(dw, 'd.txt'), 'delivery\n')
+  git(dw, 'add', 'd.txt')
+  git(dw, 'commit', '-q', '-m', 'delivery d')
+  fs.writeFileSync(path.join(fx.repo, 'd.txt'), 'main\n')
+  git(fx.repo, 'add', 'd.txt')
+  git(fx.repo, 'commit', '-q', '-m', 'main d')
+  const pause = () => {
+    assert.throws(() => git(dw, 'rebase', '--update-refs', 'main'))
+    assert.ok(fs.existsSync(path.join(fx.repo, '.git', 'worktrees', 'acme-delivery', 'rebase-merge', 'update-refs')))
+  }
+  return { fx, a, dw, pause }
+}
+
+test('items-only R1: a ref scheduled by a paused rebase --update-refs on another branch is kept in preview', () => {
+  const { fx, a, pause } = itemUnderUpdateRefs()
+  pause()
+  assert.equal(git(fx.repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.equal(dry.code, 0, dry.err)
+  assert.deepEqual(dry.json.would_remove, [])
+  assert.equal(reasonOf(dry.json.kept, 'refs/heads/' + a.branch), 'checked-out')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+})
+
+test('items-only R1: a rebase --update-refs started after a valid preview keeps the ref at apply, and it continues', () => {
+  const { fx, a, dw, pause } = itemUnderUpdateRefs()
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind), ['branch'])
+  const saved = path.join(fx.base, 'saved.json')
+  fs.writeFileSync(saved, dry.out)
+  pause()
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  // The rebase finishes and the item ref is the rewritten commit, now inside the delivery branch.
+  fs.writeFileSync(path.join(dw, 'd.txt'), 'resolved\n')
+  git(dw, 'add', 'd.txt')
+  execFileSync('git', ['rebase', '--continue'], { cwd: dw, env: { ...process.env, GIT_EDITOR: 'true' }, stdio: 'ignore' })
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  git(fx.repo, 'merge-base', '--is-ancestor', a.branch, 'feat/acme')
+  assert.notEqual(git(fx.repo, 'rev-parse', a.branch), git(fx.repo, 'rev-parse', 'main'))
+})
+
+test('items-only R1: a malformed update-refs file keeps the ref (ambiguous active state)', () => {
+  const { fx, a, pause } = itemUnderUpdateRefs()
+  pause()
+  fs.appendFileSync(path.join(fx.repo, '.git', 'worktrees', 'acme-delivery', 'rebase-merge', 'update-refs'), 'stray\n')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove, [])
+  assert.equal(reasonOf(dry.json.kept, 'refs/heads/' + a.branch), 'checked-out')
+})
+
+function relativeDetached(fx) {
+  const rel = path.join(fx.base, 'rel')
+  try {
+    git(fx.repo, 'worktree', 'add', '-q', '--relative-paths', '--detach', rel)
+  } catch {
+    return null // this git cannot make a relative worktree
+  }
+  return rel
+}
+
+test('items-only R1: a healthy detached relative worktree does not block ordinary cleanup', (t) => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const rel = relativeDetached(fx)
+  if (!rel) return t.skip('git worktree add --relative-paths unsupported')
+  assert.ok(!path.isAbsolute(fs.readFileSync(path.join(fx.repo, '.git', 'worktrees', 'rel', 'gitdir'), 'utf8').trim()))
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind), ['worktree', 'branch'])
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(fs.existsSync(rel))
+})
+
+test('items-only R1: a relative worktree whose operation state is unreadable still keeps the ref', (t) => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const rel = relativeDetached(fx)
+  if (!rel) return t.skip('git worktree add --relative-paths unsupported')
+  fs.mkdirSync(path.join(fx.repo, '.git', 'worktrees', 'rel', 'rebase-merge', 'head-name'), { recursive: true })
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  refAndHolderPersist(fx, a)
+})

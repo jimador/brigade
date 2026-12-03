@@ -574,7 +574,7 @@ scripts/brigade-bundle --check
 Clears a finished dish's leftovers: merged item worktrees and branches, the delivery branch and its worktree once main holds them, scratch folders and its own stale lease. Dry run by default; it writes nothing. Output is always JSON: one object for `--dish`, an array for `--all`. With `--json`, both print the same envelope, `{ "schema": 1, "tool": "brigade-busser", "mode": ..., "dishes": [...] }`, which is the shape to build tools on.
 
 ```text
-brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record] [--json]
+brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record] [--items-only] [--json]
 brigade-busser [--dish <slug>] --manifest <paths.json> [--apply [--from <dry-run.json>]] [--json]
 brigade-busser scratch-size
 ```
@@ -585,6 +585,8 @@ brigade-busser scratch-size
 - `--from <dry-run.json>`: with `--apply`, act only on the `would_remove` rows saved from an earlier dry run.
 - `--record`: write `.brigade/dishes/<slug>/reports/cleanup-<timestamp>.md` (doc `cleanup_report`), which `brigade-validate` checks.
 - `--manifest <paths.json>`: also consider paths an outside tool lists, as a JSON array of `{ "path": "out/frames", "reason": "render frames" }` entries (reason optional). The same contract applies: a dry run lists them first and `--apply` acts only on listed rows. A path may go only when it is inside the repo, ignored by git and untracked. It is refused when it is a symlink (`symlink`), outside the repo (`outside-roots`), tracked (`tracked`), untracked but not ignored (`not-ignored`), a worktree or inside one (`inside-worktree`), or `.git`, coordination files or a dish's durable record (`off-limits`). Alone, the report's `dish` is null and `--record` is refused.
+- `--items-only`: the limited mode `brigade-execute` runs at handoff (dry run, then `--apply --record`). It needs no acceptance verdict. It lists only item worktrees and item branches whose cook report (`status: done`) names them, that sit in the dish's namespace, are ancestors of the plan's delivery branch, and whose worktree is clean, under the worktree root and still on that branch. Each row is re-evaluated right before it is removed. The delivery branch, scratch, runs, jobs, resources, leases, caches and the store are never listed, and a `--from` preview can only narrow this set. A branch held by a paused rebase or bisect counts as checked out in that worktree even though its HEAD is detached, so the branch and the checkout are both kept. Without the flag the full scope above applies. It does not go with `--manifest`.
+- At handoff `brigade-execute` binds its two phases with `--from`: the dry run's JSON is saved to a fresh `mktemp` receipt, and the apply runs `--items-only --apply --from <receipt> --record`. Anything that becomes removable after the preview stays put, and a failed dry run or an empty `would_remove` ends the step without an apply. Running the Busser by hand is unchanged.
 - `--json`: print the stable envelope above instead of the bare report or array. `--from` reads either form.
 - `scratch-size`: print `{"bytes":N,"warnScratchMb":500}`; `brigade-status` uses it for its hint.
 
