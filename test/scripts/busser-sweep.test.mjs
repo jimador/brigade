@@ -668,3 +668,60 @@ test('items-only: refuses --manifest, and the full dry run keeps its wider scope
   const kinds = new Set(full.json.would_remove.map((w) => w.kind))
   assert.ok(kinds.has('scratch') && kinds.has('branch') && kinds.has('worktree'))
 })
+
+test('items-only: a dish slug that differs from the delivery slug still clears its item branch', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'local-acme', { finished: null, delivery: 'feat/acme' })
+  git(fx.repo, 'branch', 'feat/acme', 'main')
+  const a = makeItemInDelivery(fx, 'acme', 'a', { record: false })
+  recordBranch(fx, 'local-acme', 'a', a.branch)
+  const ap = run(fx, ['--dish', 'local-acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/acme'))
+})
+
+// A git on PATH that, right after the second ancestry proof of a bare oid (the apply-time
+// re-evaluation of the branch row), moves the item branch to a new commit. Everything else is
+// passed straight to the real git, so the only difference is the late ref advance.
+function makeAdvancingGit(fx, branch) {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  const dir = path.join(fx.base, 'fakebin')
+  fs.mkdirSync(dir, { recursive: true })
+  const counter = path.join(fx.base, 'proofs')
+  const script = [
+    '#!/bin/sh',
+    `"${real}" "$@"`,
+    'rc=$?',
+    'if [ "$1" = merge-base ] && [ "$2" = --is-ancestor ] && printf %s "$3" | grep -Eq "^[0-9a-f]{40}$"; then',
+    `  echo x >> "${counter}"`,
+    `  if [ "$(wc -l < "${counter}" | tr -d ' ')" = 2 ]; then`,
+    `    old=$("${real}" -C "${fx.repo}" rev-parse refs/heads/${branch})`,
+    `    new=$("${real}" -C "${fx.repo}" commit-tree -p "$old" -m late "$old^{tree}")`,
+    `    "${real}" -C "${fx.repo}" update-ref refs/heads/${branch} "$new" "$old"`,
+    '  fi',
+    'fi',
+    'exit $rc',
+    '',
+  ].join('\n')
+  fs.writeFileSync(path.join(dir, 'git'), script, { mode: 0o755 })
+  return dir
+}
+
+test('items-only: a branch that advances after its ancestry proof is kept, never deleted', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  git(fx.repo, 'worktree', 'remove', a.wt)
+  const before = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  const bin = makeAdvancingGit(fx, a.branch)
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'], { PATH: bin + path.delimiter + process.env.PATH })
+  assert.equal(ap.code, 0, ap.err)
+  const after = git(fx.repo, 'rev-parse', 'refs/heads/' + a.branch)
+  assert.notEqual(after, before, 'the fixture git moved the branch')
+  assert.ok(git(fx.repo, 'log', '-1', '--format=%s', after) === 'late')
+  assert.ok(!ap.json.removed.some((r) => r.kind === 'branch'))
+  assert.ok(ap.json.kept.some((k) => k.path === 'refs/heads/' + a.branch && /remove-failed/.test(k.reason)), JSON.stringify(ap.json.kept))
+})

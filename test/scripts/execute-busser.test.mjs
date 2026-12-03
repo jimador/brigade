@@ -5,11 +5,14 @@
 //   B3  nothing landed, or a caller that did not pass busser: true, means no busser run
 //   B4  the busser agent comes from the resolved config
 //   B5  HANDOFF.md names the busser step, its limited mode and an example
+//   B6  the dry-run and apply commands in the rendered prompt run for real against a disposable dish, and fail on the pre-feature script
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -96,4 +99,84 @@ test('B4: the busser agent and script path follow config and args', async () => 
   const busser = calls.find((c) => c.label === 'busser:handoff')
   assert.equal(busser.opts.agentType, 'acme:sweeper')
   assert.ok(busser.prompt.includes("'/opt/plugin/scripts/brigade-busser' --dish dish --items-only"))
+})
+
+// --- B6: the prompt's own commands, run for real ---
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+// A disposable repo with dish `local-dish` whose delivery branch feat/d (slug d) holds one landed
+// item wip/d/a, recorded by a done cook report, and no acceptance verdict.
+function fixture() {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'exec-busser-')))
+  const repo = path.join(base, 'repo')
+  fs.mkdirSync(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'config', 'user.email', 'a@example.com')
+  git(repo, 'config', 'user.name', 'a')
+  git(repo, 'config', 'commit.gpgsign', 'false')
+  fs.writeFileSync(path.join(repo, 'README.md'), 'x\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'init')
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.brigade/\n')
+  git(repo, 'branch', 'feat/d', 'main')
+  const dir = path.join(repo, '.brigade', 'dishes', 'local-dish')
+  fs.mkdirSync(path.join(dir, 'reports'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'PLAN.md'), ['---', 'doc: plan', 'schema: 1', 'dish: local-dish', 'ticket: t', 'source: local', 'delivery_branch: feat/d', 'items:', '  - { slug: a, status: done }', '---', '', '# Plan', ''].join('\n'))
+  const wt = path.join(repo, '.brigade', 'worktrees', 'd--a')
+  git(repo, 'worktree', 'add', '-q', '-b', 'wip/d/a', wt, 'feat/d')
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'a\n')
+  git(wt, 'add', '.')
+  git(wt, 'commit', '-q', '-m', 'item a')
+  const tmp = path.join(base, 'deliv')
+  git(repo, 'worktree', 'add', '-q', tmp, 'feat/d')
+  git(tmp, 'merge', '-q', '--no-ff', '-m', 'land a', 'wip/d/a')
+  git(repo, 'worktree', 'remove', tmp)
+  fs.writeFileSync(path.join(dir, 'reports', 'a-cook.md'), ['---', 'doc: report', 'schema: 1', 'item: a', 'status: done', 'attempt: 1', 'branch: wip/d/a', 'files_changed: []', 'commands: []', '---', ''].join('\n'))
+  return { base, repo, wt }
+}
+
+// The two busser command lines of the rendered prompt, exactly as the agent would run them.
+async function promptCommands(script) {
+  const { calls } = await run({ busser: true, validator: path.join(path.dirname(script), 'brigade-validate'), dishDir: '/x/.brigade/dishes/local-dish' })
+  const prompt = calls.find((c) => c.label === 'busser:handoff').prompt
+  const cmds = prompt.split('\n').filter((l) => /^\s+\S/.test(l) && l.includes(`'${script}'`)).map((l) => l.trim())
+  assert.equal(cmds.length, 2, prompt)
+  return cmds
+}
+
+function sh(fx, cmd) {
+  const env = { ...process.env, HOME: fx.base, BRIGADE_PROJECT_DIR: fx.repo }
+  delete env.BRIGADE_STATION
+  const r = spawnSync('sh', ['-c', cmd], { cwd: fx.repo, encoding: 'utf8', env })
+  return { code: r.status, out: r.stdout, err: r.stderr }
+}
+
+test('B6: the prompt dry-run and apply commands clear the landed item and keep the delivery branch', async () => {
+  const fx = fixture()
+  const script = path.join(ROOT, 'scripts', 'brigade-busser')
+  const [dry, apply] = await promptCommands(script)
+  const d = sh(fx, dry)
+  assert.equal(d.code, 0, d.err)
+  assert.deepEqual(JSON.parse(d.out).would_remove.map((r) => r.kind + ':' + r.branch), ['worktree:wip/d/a', 'branch:wip/d/a'])
+  assert.ok(fs.existsSync(fx.wt), 'a dry run removes nothing')
+  const a = sh(fx, apply)
+  assert.equal(a.code, 0, a.err)
+  assert.equal(JSON.parse(a.out).removed.length, 2)
+  assert.ok(!fs.existsSync(fx.wt))
+  assert.equal(git(fx.repo, 'branch', '--list', 'wip/d/a'), '')
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/d'))
+})
+
+test('B6: the same commands fail against the script before items-only existed', async () => {
+  const fx = fixture()
+  // The old script imports ./lib, so it runs from a copy of the tree's scripts/lib beside it.
+  const old = path.join(fx.base, 'old', 'scripts', 'brigade-busser')
+  fs.mkdirSync(path.dirname(old), { recursive: true })
+  fs.cpSync(path.join(ROOT, 'scripts', 'lib'), path.join(fx.base, 'old', 'scripts', 'lib'), { recursive: true })
+  fs.writeFileSync(old, execFileSync('git', ['show', '994e294:scripts/brigade-busser'], { cwd: ROOT, encoding: 'utf8' }), { mode: 0o755 })
+  const [dry] = await promptCommands(old)
+  const d = sh(fx, dry)
+  assert.equal(d.code, 2)
+  assert.match(d.err, /unknown argument: --items-only/)
+  assert.ok(git(fx.repo, 'branch', '--list', 'wip/d/a'))
 })

@@ -1307,8 +1307,21 @@ function evalItem(ctx, slug, state, branch) {
     if (wt) res.kept.push({ path: ref, reason: 'checked-out' })
     return res
   }
+  // Read the tip once and prove that same oid is inside the delivery branch. The delete below
+  // compares against this oid, so a branch that moves after the proof is kept, not deleted.
+  let oid = ''
+  try {
+    oid = git(fresh.root, ['rev-parse', '--verify', '--quiet', ref + '^{commit}'])
+  } catch {
+    return res
+  }
+  if (!gitOk(fresh.root, ['merge-base', '--is-ancestor', oid, 'refs/heads/' + state.delivery])) {
+    res.kept.push({ path: ref, reason: 'not-contained' })
+    if (wt) res.kept.push({ path: wt, reason: 'not-contained' })
+    return res
+  }
   if (wt) res.rows.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
-  res.rows.push({ kind: 'branch', path: ref, branch, bytes: 0 })
+  res.rows.push({ kind: 'branch', path: ref, branch, bytes: 0, oid })
   return res
 }
 
@@ -1344,15 +1357,15 @@ function applyItems(ctx, slug, fromRows) {
   if (fromRows) {
     rows = []
     for (const r of fromRows) {
-      if (!r || !['worktree', 'branch'].includes(r.kind)) continue
+      if (!r || (r.kind !== 'worktree' && r.kind !== 'branch')) continue
       if (allowed.has(key(r))) rows.push(r)
       else report.kept.push({ path: String(r.path), reason: 'changed-since-dry-run: not-a-candidate' })
     }
   }
   const order = { worktree: 0, branch: 1 }
   for (const row of [...rows].sort((a, b) => order[a.kind] - order[b.kind])) {
-    const still = evalItem(ctx, slug, state, row.branch).rows.some((r) => key(r) === key(row))
-    if (!still) {
+    const proven = evalItem(ctx, slug, state, row.branch).rows.find((r) => key(r) === key(row))
+    if (!proven) {
       report.kept.push({ path: row.path, reason: 'changed-since-dry-run: not-eligible' })
       continue
     }
@@ -1360,9 +1373,8 @@ function applyItems(ctx, slug, fromRows) {
     try {
       if (row.kind === 'branch') {
         // The branch is proven inside the delivery branch, which is not what HEAD points at, so
-        // "git branch -d" would refuse it. Delete the ref only if it still holds the tip just checked.
-        const tip = git(ctx.root, ['rev-parse', '--verify', '--quiet', row.path])
-        git(ctx.root, ['update-ref', '-d', row.path, tip])
+        // "git branch -d" would refuse it. Delete the ref only if it still holds the oid proven above.
+        git(ctx.root, ['update-ref', '-d', row.path, proven.oid])
       } else act(ctx, slug, row, state)
       report.removed.push({ kind: row.kind, path: row.path, bytes })
       report.bytes_freed += bytes
