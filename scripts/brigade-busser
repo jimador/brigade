@@ -259,8 +259,9 @@ function worktrees(root) {
     const admin = idx === 0 ? common : adminDirFor(common, wt.path)
     const held = admin ? operationBranch(admin) : undefined
     if (held === undefined) wt.unknown = true
-    else if (held) {
-      wt.branch = held
+    else if (held.branch || held.refs.length) {
+      wt.branch = held.branch || null
+      wt.reserved = held.refs
       wt.paused = true
     }
   })
@@ -282,32 +283,61 @@ function adminDirFor(common, wtPath) {
     try {
       const dir = path.join(common, 'worktrees', n)
       const gd = fs.readFileSync(path.join(dir, 'gitdir'), 'utf8').trim()
-      if (path.resolve(path.dirname(gd)) === target) return dir
+      // The gitdir file holds an absolute path, or one relative to this admin directory when the
+      // worktree was made with --relative-paths.
+      const pointed = path.resolve(dir, gd)
+      if (path.dirname(pointed) === target) return dir
+      const a = realOrNull(path.dirname(pointed))
+      const b = realOrNull(target)
+      if (a && b && a === b) return dir
     } catch { /* not this one */ }
   }
   return null
 }
 
-// The branch a paused rebase or bisect holds, read from the admin directory: a branch name,
-// '' when no operation is recorded, undefined when a state file exists but cannot be read.
+// What a paused rebase or bisect reserves, read from the admin directory: { branch, refs } where
+// branch is the one it will restore ('' when none) and refs lists every other branch it will
+// move (rebase --update-refs); undefined when a state file exists but cannot be read or does not
+// parse, so the caller treats the worktree as unknown.
 function operationBranch(admin) {
   const read = (rel) => {
     try {
-      return fs.readFileSync(path.join(admin, rel), 'utf8').trim()
+      return fs.readFileSync(path.join(admin, rel), 'utf8')
     } catch (err) {
       if (err && err.code === 'ENOENT') return ''
       throw err
     }
   }
   try {
+    let branch = ''
+    const refs = []
     for (const rel of ['rebase-merge/head-name', 'rebase-apply/head-name']) {
-      const v = read(rel)
-      if (v.startsWith('refs/heads/')) return v.slice('refs/heads/'.length)
+      const v = read(rel).trim()
+      if (v.startsWith('refs/heads/')) {
+        branch = v.slice('refs/heads/'.length)
+        break
+      }
     }
-    return read('BISECT_START').split('\n')[0].trim()
+    if (!branch) branch = read('BISECT_START').split('\n')[0].trim()
+    if (branch) refs.push(branch)
+    // update-refs holds groups of three lines: ref name, SHA before, SHA after.
+    const lines = read('rebase-merge/update-refs').split('\n')
+    while (lines.length && lines[lines.length - 1] === '') lines.pop()
+    if (lines.length % 3 !== 0) return undefined
+    for (let i = 0; i < lines.length; i += 3) {
+      const name = lines[i].trim()
+      if (!name.startsWith('refs/')) return undefined
+      if (name.startsWith('refs/heads/')) refs.push(name.slice('refs/heads/'.length))
+    }
+    return { branch, refs: [...new Set(refs)] }
   } catch {
     return undefined
   }
+}
+
+// Whether a worktree has the branch checked out or reserves it for a paused operation.
+function holdsBranch(w, branch) {
+  return w.branch === branch || Boolean(w.reserved && w.reserved.includes(branch))
 }
 
 // Removes one worktree, never with --force, so git itself refuses one that holds changes. It is
@@ -1377,7 +1407,7 @@ function evalItem(ctx, slug, state, branch) {
     res.kept.push({ path: ref, reason: 'checked-out' })
     return res
   }
-  const holders = fresh.worktrees.filter((w) => w.branch === branch)
+  const holders = fresh.worktrees.filter((w) => holdsBranch(w, branch))
   // A paused rebase or bisect owns the branch: keep the ref and the checkout both.
   if (holders.some((h) => h.paused)) {
     res.kept.push({ path: ref, reason: 'checked-out' })
@@ -1483,7 +1513,7 @@ function applyItems(ctx, slug, fromRows) {
         // Never delete a branch any worktree still has checked out (a removal that failed, or a
         // saved preview that held only this row). update-ref does not check this itself, and git
         // offers no lock against a checkout that starts after this read, so that window stays.
-        if (worktrees(ctx.root).some((w) => w.branch === row.branch || w.unknown)) {
+        if (worktrees(ctx.root).some((w) => holdsBranch(w, row.branch) || w.unknown)) {
           report.kept.push({ path: row.path, reason: 'checked-out' })
           continue
         }

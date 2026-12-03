@@ -1048,3 +1048,111 @@ test('items-only R2: omitting --from keeps the manual apply behavior on an eligi
   assert.equal(ap.json.removed.length, 2)
   assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
 })
+
+// --- items-only: refs reserved by a paused rebase --update-refs, and relative detached worktrees ---
+// A delivery worktree whose branch carries the item commit and one more commit. Main then gains a
+// conflicting commit, so "rebase --update-refs main" in the delivery worktree pauses on the second
+// commit with the item ref scheduled for update, while the item's own checkout is gone.
+function itemUnderUpdateRefs() {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null, items: [{ slug: 'a', status: 'todo' }] })
+  makeDelivery(fx, 'acme')
+  const a = makeItemInDelivery(fx, 'acme', 'a', { merge: false })
+  git(fx.repo, 'worktree', 'remove', a.wt)
+  const dw = path.join(fx.repo, '.brigade', 'worktrees', 'acme-delivery')
+  git(fx.repo, 'worktree', 'add', '-q', dw, 'feat/acme')
+  git(dw, 'merge', '-q', '--ff-only', a.branch)
+  fs.writeFileSync(path.join(dw, 'd.txt'), 'delivery\n')
+  git(dw, 'add', 'd.txt')
+  git(dw, 'commit', '-q', '-m', 'delivery d')
+  fs.writeFileSync(path.join(fx.repo, 'd.txt'), 'main\n')
+  git(fx.repo, 'add', 'd.txt')
+  git(fx.repo, 'commit', '-q', '-m', 'main d')
+  const pause = () => {
+    assert.throws(() => git(dw, 'rebase', '--update-refs', 'main'))
+    assert.ok(fs.existsSync(path.join(fx.repo, '.git', 'worktrees', 'acme-delivery', 'rebase-merge', 'update-refs')))
+  }
+  return { fx, a, dw, pause }
+}
+
+test('items-only R1: a ref scheduled by a paused rebase --update-refs on another branch is kept in preview', () => {
+  const { fx, a, pause } = itemUnderUpdateRefs()
+  pause()
+  assert.equal(git(fx.repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.equal(dry.code, 0, dry.err)
+  assert.deepEqual(dry.json.would_remove, [])
+  assert.equal(reasonOf(dry.json.kept, 'refs/heads/' + a.branch), 'checked-out')
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+})
+
+test('items-only R1: a rebase --update-refs started after a valid preview keeps the ref at apply, and it continues', () => {
+  const { fx, a, dw, pause } = itemUnderUpdateRefs()
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind), ['branch'])
+  const saved = path.join(fx.base, 'saved.json')
+  fs.writeFileSync(saved, dry.out)
+  pause()
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  // The rebase finishes and the item ref is the rewritten commit, now inside the delivery branch.
+  fs.writeFileSync(path.join(dw, 'd.txt'), 'resolved\n')
+  git(dw, 'add', 'd.txt')
+  execFileSync('git', ['rebase', '--continue'], { cwd: dw, env: { ...process.env, GIT_EDITOR: 'true' }, stdio: 'ignore' })
+  assert.ok(git(fx.repo, 'branch', '--list', a.branch))
+  git(fx.repo, 'merge-base', '--is-ancestor', a.branch, 'feat/acme')
+  assert.notEqual(git(fx.repo, 'rev-parse', a.branch), git(fx.repo, 'rev-parse', 'main'))
+})
+
+test('items-only R1: a malformed update-refs file keeps the ref (ambiguous active state)', () => {
+  const { fx, a, pause } = itemUnderUpdateRefs()
+  pause()
+  fs.appendFileSync(path.join(fx.repo, '.git', 'worktrees', 'acme-delivery', 'rebase-merge', 'update-refs'), 'stray\n')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove, [])
+  assert.equal(reasonOf(dry.json.kept, 'refs/heads/' + a.branch), 'checked-out')
+})
+
+function relativeDetached(fx) {
+  const rel = path.join(fx.base, 'rel')
+  try {
+    git(fx.repo, 'worktree', 'add', '-q', '--relative-paths', '--detach', rel)
+  } catch {
+    return null // this git cannot make a relative worktree
+  }
+  return rel
+}
+
+test('items-only R1: a healthy detached relative worktree does not block ordinary cleanup', (t) => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const rel = relativeDetached(fx)
+  if (!rel) return t.skip('git worktree add --relative-paths unsupported')
+  assert.ok(!path.isAbsolute(fs.readFileSync(path.join(fx.repo, '.git', 'worktrees', 'rel', 'gitdir'), 'utf8').trim()))
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind), ['worktree', 'branch'])
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(fs.existsSync(rel))
+})
+
+test('items-only R1: a relative worktree whose operation state is unreadable still keeps the ref', (t) => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const rel = relativeDetached(fx)
+  if (!rel) return t.skip('git worktree add --relative-paths unsupported')
+  fs.mkdirSync(path.join(fx.repo, '.git', 'worktrees', 'rel', 'rebase-merge', 'head-name'), { recursive: true })
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.deepEqual(ap.json.removed, [])
+  refAndHolderPersist(fx, a)
+})
