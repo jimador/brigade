@@ -1234,26 +1234,44 @@ function apply(ctx, slug, fromRows, manifest) {
 
 // --- items-only mode ---------------------------------------------------------------------
 // The automatic cleanup at handoff. It does not wait for an acceptance verdict: each item branch
-// stands on its own proof. The branch is named by a cook report with status done, sits in this
-// dish's namespace (a path segment equal to the dish or delivery slug), exists now, and is an
-// ancestor of the plan's delivery branch. A worktree holding it must sit under the worktree root,
-// not be a symlink, and be clean. The delivery branch, main and everything else are never rows.
+// stands on its own proof. The branch is named by this dish's canonical cook report (status done,
+// wip/<deliverySlug>/<item>), exists now, is not a symbolic ref, and its tip is an ancestor of the
+// delivery branch's captured tip. A worktree holding it must be the item's own checkout under the
+// worktree root, not a symlink, and be clean; the branch goes only when no worktree holds it.
+// The delivery branch, main and everything else are never rows.
 
-// Branches named by this dish's cook reports whose status is done.
-function landedBranches(dir) {
-  const out = new Set()
+// The item branches this dish's own cook reports vouch for, as a Map of branch to item slug. A
+// report counts only when it is a regular file named <item>-cook.md (no link, one name) inside a
+// real reports folder of this dish, says doc: report, status: done, this dish and this item, and
+// names exactly the branch the native execute workflow makes: wip/<deliverySlug>/<item>. A copied,
+// linked, renamed or foreign report never vouches for a branch.
+function landedBranches(dir, slug, deliverySlug) {
+  const out = new Map()
+  if (!deliverySlug || !SLUG.test(deliverySlug)) return out
+  const realDir = realOrNull(dir)
+  const reports = path.join(dir, 'reports')
+  if (!realDir || isSymlink(dir) || isSymlink(reports) || realOrNull(reports) !== path.join(realDir, 'reports')) return out
   let names = []
   try {
-    names = fs.readdirSync(path.join(dir, 'reports'))
+    names = fs.readdirSync(reports)
   } catch {
     return out
   }
   for (const name of names) {
-    if (!name.endsWith('.md')) continue
-    const file = path.join(dir, 'reports', name)
+    const m = /^(.+)-cook\.md$/.exec(name)
+    if (!m || !SLUG.test(m[1])) continue
+    const file = path.join(reports, name)
+    try {
+      const st = fs.lstatSync(file)
+      if (!st.isFile() || st.nlink !== 1) continue
+    } catch {
+      continue
+    }
+    if (realOrNull(file) !== path.join(realDir, 'reports', name)) continue
     if (frontmatterValue(file, 'doc') !== 'report' || frontmatterValue(file, 'status') !== 'done') continue
+    if (frontmatterValue(file, 'dish') !== slug || frontmatterValue(file, 'item') !== m[1]) continue
     const b = frontmatterValue(file, 'branch')
-    if (b) out.add(b)
+    if (b === 'wip/' + deliverySlug + '/' + m[1]) out.set(b, m[1])
   }
   return out
 }
@@ -1266,7 +1284,8 @@ function evalItem(ctx, slug, state, branch) {
   const ref = 'refs/heads/' + branch
   const deliverySlug = state.delivery ? state.delivery.split('/').pop() : null
   const protectedNames = [fresh.main, fresh.defaultBranch, state.delivery]
-  if (!landedBranches(state.dir).has(branch)) {
+  const item = landedBranches(state.dir, slug, deliverySlug).get(branch)
+  if (!item) {
     res.kept.push({ path: ref, reason: 'not-created-by-dish' })
     return res
   }
@@ -1283,10 +1302,17 @@ function evalItem(ctx, slug, state, branch) {
     res.kept.push({ path: ref, reason: 'no-delivery-branch' })
     return res
   }
+  // A symbolic ref is an alias for some other branch, never an item branch of its own.
+  if (gitOk(fresh.root, ['symbolic-ref', '-q', ref]) || gitOk(fresh.root, ['symbolic-ref', '-q', 'refs/heads/' + state.delivery])) {
+    res.refused.push({ path: ref, reason: 'symbolic-ref' })
+    return res
+  }
   const holders = fresh.worktrees.filter((w) => w.branch === branch)
+  // The one place the native workflow puts this item's checkout.
+  const ownWt = fresh.wtRootReal ? path.join(fresh.wtRootReal, deliverySlug + '--' + item) : null
   for (const h of holders) {
     const real = realOrNull(h.path)
-    if (!real || !fresh.wtRootReal || !inside(real, fresh.wtRootReal) || real === fresh.root) {
+    if (!real || !ownWt || real !== ownWt) {
       res.refused.push({ path: ref, reason: 'checked-out' })
       return res
     }
@@ -1307,21 +1333,25 @@ function evalItem(ctx, slug, state, branch) {
     if (wt) res.kept.push({ path: ref, reason: 'checked-out' })
     return res
   }
-  // Read the tip once and prove that same oid is inside the delivery branch. The delete below
-  // compares against this oid, so a branch that moves after the proof is kept, not deleted.
+  // Read both tips once and prove the item oid is inside that exact delivery oid. The delete
+  // below holds both old values in one transaction, so a move of either ref after the proof keeps
+  // the item branch.
   let oid = ''
+  let doid = ''
   try {
     oid = git(fresh.root, ['rev-parse', '--verify', '--quiet', ref + '^{commit}'])
+    doid = git(fresh.root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + state.delivery + '^{commit}'])
   } catch {
     return res
   }
-  if (!gitOk(fresh.root, ['merge-base', '--is-ancestor', oid, 'refs/heads/' + state.delivery])) {
+  if (!gitOk(fresh.root, ['merge-base', '--is-ancestor', oid, doid])) {
     res.kept.push({ path: ref, reason: 'not-contained' })
     if (wt) res.kept.push({ path: wt, reason: 'not-contained' })
     return res
   }
   if (wt) res.rows.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
-  res.rows.push({ kind: 'branch', path: ref, branch, bytes: 0, oid })
+  res.rows.push({ kind: 'branch', path: ref, branch, bytes: 0 })
+  res.proof = { oid, doid }
   return res
 }
 
@@ -1335,7 +1365,8 @@ function surveyItems(ctx, slug) {
   if (!fs.existsSync(state.dir)) die('no dish folder for ' + slug)
   report.finished = Boolean(state.finished)
   report.extra.scope = 'items-only'
-  for (const branch of [...landedBranches(state.dir)].sort()) {
+  const deliverySlug = state.delivery ? state.delivery.split('/').pop() : null
+  for (const branch of [...landedBranches(state.dir, slug, deliverySlug).keys()].sort()) {
     const r = evalItem(ctx, slug, state, branch)
     report.would_remove.push(...r.rows)
     report.kept.push(...r.kept)
@@ -1364,7 +1395,8 @@ function applyItems(ctx, slug, fromRows) {
   }
   const order = { worktree: 0, branch: 1 }
   for (const row of [...rows].sort((a, b) => order[a.kind] - order[b.kind])) {
-    const proven = evalItem(ctx, slug, state, row.branch).rows.find((r) => key(r) === key(row))
+    const fresh = evalItem(ctx, slug, state, row.branch)
+    const proven = fresh.rows.find((r) => key(r) === key(row))
     if (!proven) {
       report.kept.push({ path: row.path, reason: 'changed-since-dry-run: not-eligible' })
       continue
@@ -1372,9 +1404,22 @@ function applyItems(ctx, slug, fromRows) {
     const bytes = row.kind === 'branch' ? 0 : sizeOf(row.path)
     try {
       if (row.kind === 'branch') {
+        // Never delete a branch any worktree still has checked out (a removal that failed, or a
+        // saved preview that held only this row). update-ref does not check this itself, and git
+        // offers no lock against a checkout that starts after this read, so that window stays.
+        if (worktrees(ctx.root).some((w) => w.branch === row.branch)) {
+          report.kept.push({ path: row.path, reason: 'checked-out' })
+          continue
+        }
         // The branch is proven inside the delivery branch, which is not what HEAD points at, so
-        // "git branch -d" would refuse it. Delete the ref only if it still holds the oid proven above.
-        git(ctx.root, ['update-ref', '-d', row.path, proven.oid])
+        // "git branch -d" would refuse it. One transaction: the delivery ref must still hold the
+        // oid the proof used and the item ref the oid proven, or nothing is deleted. --no-deref
+        // means a ref that turned into an alias after the proof is replaced, never followed.
+        const delivery = 'refs/heads/' + state.delivery
+        git(ctx.root, ['update-ref', '--no-deref', '--stdin'], {
+          input: ['start', 'verify ' + delivery + ' ' + fresh.proof.doid, 'delete ' + row.path + ' ' + fresh.proof.oid, 'prepare', 'commit', ''].join('\n'),
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
       } else act(ctx, slug, row, state)
       report.removed.push({ kind: row.kind, path: row.path, bytes })
       report.bytes_freed += bytes

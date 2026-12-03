@@ -131,7 +131,7 @@ function fixture() {
   git(repo, 'worktree', 'add', '-q', tmp, 'feat/d')
   git(tmp, 'merge', '-q', '--no-ff', '-m', 'land a', 'wip/d/a')
   git(repo, 'worktree', 'remove', tmp)
-  fs.writeFileSync(path.join(dir, 'reports', 'a-cook.md'), ['---', 'doc: report', 'schema: 1', 'item: a', 'status: done', 'attempt: 1', 'branch: wip/d/a', 'files_changed: []', 'commands: []', '---', ''].join('\n'))
+  fs.writeFileSync(path.join(dir, 'reports', 'a-cook.md'), ['---', 'doc: report', 'schema: 1', 'dish: local-dish', 'item: a', 'status: done', 'attempt: 1', 'branch: wip/d/a', 'files_changed: []', 'commands: []', '---', ''].join('\n'))
   return { base, repo, wt }
 }
 
