@@ -560,3 +560,111 @@ test('brigade-status hints at the busser only above busser.warnScratchMb', () =>
   fs.writeFileSync(path.join(dir, 'tmp', 'b.bin'), Buffer.alloc(1))
   assert.match(status(), /## busser\n.*\/brigade:busser/)
 })
+
+// --- --items-only: the automatic handoff mode ---
+// Items merge into the delivery branch (not main), and no acceptance verdict exists yet.
+function makeItemInDelivery(fx, slug, item, { record = true, merge = true } = {}) {
+  const branch = 'wip/' + slug + '/' + item
+  const wt = path.join(fx.repo, '.brigade', 'worktrees', slug + '--' + item)
+  git(fx.repo, 'worktree', 'add', '-q', '-b', branch, wt, 'feat/' + slug)
+  fs.writeFileSync(path.join(wt, item + '.txt'), item + '\n')
+  git(wt, 'add', '.')
+  git(wt, 'commit', '-q', '-m', 'item ' + item)
+  if (merge) {
+    const tmp = path.join(fx.base, 'deliv-' + item)
+    git(fx.repo, 'worktree', 'add', '-q', tmp, 'feat/' + slug)
+    git(tmp, 'merge', '-q', '--no-ff', '-m', 'land ' + item, branch)
+    git(fx.repo, 'worktree', 'remove', tmp)
+  }
+  if (record) recordBranch(fx, slug, item, branch)
+  return { branch, wt }
+}
+
+test('items-only: a clean item merged into an unmerged delivery branch is cleared before any verdict', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null, items: [{ slug: 'a', status: 'todo' }] })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'runs', 'r1'), { recursive: true })
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'scratch'), { recursive: true })
+  // Without the flag an unfinished dish lists nothing.
+  assert.deepEqual(run(fx, ['--dish', 'acme']).json.would_remove, [])
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.equal(dry.code, 0, dry.err)
+  assert.deepEqual(dry.json.would_remove.map((r) => r.kind + ':' + (r.branch || '')), ['worktree:' + a.branch, 'branch:' + a.branch])
+  assert.ok(fs.existsSync(a.wt))
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--record'])
+  assert.equal(ap.code, 0, ap.err)
+  assert.equal(ap.json.removed.length, 2)
+  assert.ok(!fs.existsSync(a.wt))
+  assert.ok(!git(fx.repo, 'branch', '--list', a.branch))
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/acme'))
+  assert.ok(fs.existsSync(path.join(dishDir(fx, 'acme'), 'runs', 'r1')))
+  assert.ok(fs.existsSync(path.join(dishDir(fx, 'acme'), 'scratch')))
+})
+
+test('items-only: dirty, unmerged, unrecorded and non-item rows survive; no non-item row is listed', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: 'verdict' })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const dirty = makeItemInDelivery(fx, 'acme', 'dirty')
+  fs.writeFileSync(path.join(dirty.wt, 'wip.txt'), 'unsaved\n')
+  const open = makeItemInDelivery(fx, 'acme', 'open', { merge: false })
+  const stray = makeItemInDelivery(fx, 'acme', 'stray', { record: false })
+  // An item merged only into main, not the delivery branch, is not proven.
+  const mainOnly = makeItem(fx, 'acme', 'mainonly', 'merge')
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'runs', 'r1'), { recursive: true })
+  const before = snapshot(fx)
+  const r = run(fx, ['--dish', 'acme', '--items-only'])
+  assert.deepEqual(r.json.would_remove.filter((w) => !['worktree', 'branch'].includes(w.kind)), [])
+  assert.deepEqual(r.json.would_remove, [])
+  assert.equal(reasonOf(r.json.refused, 'acme--dirty'), 'dirty')
+  assert.equal(reasonOf(r.json.kept, 'refs/heads/' + open.branch), 'not-contained')
+  assert.ok(!JSON.stringify(r.json).includes(stray.branch))
+  assert.equal(reasonOf(r.json.kept, 'refs/heads/' + mainOnly.branch), 'not-contained')
+  const a = run(fx, ['--dish', 'acme', '--items-only', '--apply'])
+  assert.deepEqual(a.json.removed, [])
+  assert.equal(snapshot(fx), before)
+})
+
+test('items-only: a saved preview narrows but never widens, and a row that went dirty is kept', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { finished: null })
+  makeDelivery(fx, 'acme', { ahead: true })
+  const a = makeItemInDelivery(fx, 'acme', 'a')
+  const b = makeItemInDelivery(fx, 'acme', 'b')
+  const saved = path.join(fx.base, 'saved.json')
+  const dry = run(fx, ['--dish', 'acme', '--items-only'])
+  // Widen with a forged scratch row and the delivery branch; narrow by dropping b.
+  const forged = [
+    ...dry.json.would_remove.filter((w) => w.branch === a.branch),
+    { kind: 'scratch', path: path.join(dishDir(fx, 'acme'), 'runs'), bytes: 0 },
+    { kind: 'branch', path: 'refs/heads/feat/acme', branch: 'feat/acme', bytes: 0 },
+  ]
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'runs'), { recursive: true })
+  fs.writeFileSync(saved, JSON.stringify({ dish: 'acme', would_remove: forged }))
+  const ap = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.deepEqual(ap.json.removed.map((r) => r.kind), ['worktree', 'branch'])
+  assert.ok(git(fx.repo, 'branch', '--list', b.branch))
+  assert.ok(git(fx.repo, 'branch', '--list', 'feat/acme'))
+  assert.ok(fs.existsSync(path.join(dishDir(fx, 'acme'), 'runs')))
+  // Dirty after the preview: kept.
+  fs.writeFileSync(saved, JSON.stringify(dry.json))
+  fs.writeFileSync(path.join(b.wt, 'late.txt'), 'x\n')
+  const ap2 = run(fx, ['--dish', 'acme', '--items-only', '--apply', '--from', saved])
+  assert.deepEqual(ap2.json.removed, [])
+  assert.ok(fs.existsSync(b.wt))
+})
+
+test('items-only: refuses --manifest, and the full dry run keeps its wider scope without the flag', () => {
+  const fx = makeRepo()
+  makeDish(fx, 'acme', { items: [{ slug: 'a', status: 'done' }] })
+  makeDelivery(fx, 'acme')
+  makeItem(fx, 'acme', 'a')
+  fs.mkdirSync(path.join(dishDir(fx, 'acme'), 'scratch'), { recursive: true })
+  const m = spawnSync(process.execPath, [BUSSER, '--dish', 'acme', '--items-only', '--manifest', 'x.json'], { cwd: fx.repo, encoding: 'utf8', env: env(fx) })
+  assert.equal(m.status, 2)
+  const full = run(fx, ['--dish', 'acme'])
+  const kinds = new Set(full.json.would_remove.map((w) => w.kind))
+  assert.ok(kinds.has('scratch') && kinds.has('branch') && kinds.has('worktree'))
+})

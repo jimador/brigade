@@ -19,13 +19,18 @@
 // file removal goes through one guarded helper (removePath below).
 //
 // Usage:
-//   brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record]
+//   brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record] [--items-only]
 //   brigade-busser scratch-size            bytes of scratch in finished dishes, for brigade-status
 //
 //   --dish <slug>  one dish under .brigade/dishes/
 //   --all          every dish under .brigade/dishes/ (prints a JSON array)
 //   --apply        remove the rows the dry run lists as removable
 //   --from <file>  with --apply: act only on the would_remove rows saved from an earlier dry run
+//   --items-only   the handoff mode: consider only item worktrees and item branches the dish's cook
+//                  reports recorded, and only once each is merged into the plan's delivery branch with
+//                  a clean worktree under the worktree root. No acceptance verdict is needed. The
+//                  delivery branch, scratch, runs, jobs, leases, caches and the store are never
+//                  listed. A saved --from preview can only narrow this set. Not with --manifest.
 //   --record       also write reports/cleanup-<timestamp>.md in each dish folder
 //   --manifest <f> also consider the paths an outside tool lists in <f>, a JSON array of
 //                  { "path": "...", "reason": "..." } (reason optional). Each path must be inside the
@@ -1227,6 +1232,147 @@ function apply(ctx, slug, fromRows, manifest) {
   return report
 }
 
+// --- items-only mode ---------------------------------------------------------------------
+// The automatic cleanup at handoff. It does not wait for an acceptance verdict: each item branch
+// stands on its own proof. The branch is named by a cook report with status done, sits in this
+// dish's namespace (a path segment equal to the dish or delivery slug), exists now, and is an
+// ancestor of the plan's delivery branch. A worktree holding it must sit under the worktree root,
+// not be a symlink, and be clean. The delivery branch, main and everything else are never rows.
+
+// Branches named by this dish's cook reports whose status is done.
+function landedBranches(dir) {
+  const out = new Set()
+  let names = []
+  try {
+    names = fs.readdirSync(path.join(dir, 'reports'))
+  } catch {
+    return out
+  }
+  for (const name of names) {
+    if (!name.endsWith('.md')) continue
+    const file = path.join(dir, 'reports', name)
+    if (frontmatterValue(file, 'doc') !== 'report' || frontmatterValue(file, 'status') !== 'done') continue
+    const b = frontmatterValue(file, 'branch')
+    if (b) out.add(b)
+  }
+  return out
+}
+
+// Looks at one branch against the items-only rules, from fresh git state. Returns
+// { rows, kept, refused }; rows are the worktree row (if any) and the branch row.
+function evalItem(ctx, slug, state, branch) {
+  const fresh = { ...ctx, branches: localBranches(ctx.root), worktrees: worktrees(ctx.root) }
+  const res = { rows: [], kept: [], refused: [] }
+  const ref = 'refs/heads/' + branch
+  const deliverySlug = state.delivery ? state.delivery.split('/').pop() : null
+  const protectedNames = [fresh.main, fresh.defaultBranch, state.delivery]
+  if (!landedBranches(state.dir).has(branch)) {
+    res.kept.push({ path: ref, reason: 'not-created-by-dish' })
+    return res
+  }
+  if (!fresh.branches.has(branch)) return res
+  if (protectedNames.includes(branch)) {
+    res.kept.push({ path: ref, reason: 'protected' })
+    return res
+  }
+  if (!branch.split('/').some((seg) => seg === slug || (deliverySlug && seg === deliverySlug))) {
+    res.kept.push({ path: ref, reason: 'not-created-by-dish' })
+    return res
+  }
+  if (!state.delivery || !fresh.branches.has(state.delivery)) {
+    res.kept.push({ path: ref, reason: 'no-delivery-branch' })
+    return res
+  }
+  const holders = fresh.worktrees.filter((w) => w.branch === branch)
+  for (const h of holders) {
+    const real = realOrNull(h.path)
+    if (!real || !fresh.wtRootReal || !inside(real, fresh.wtRootReal) || real === fresh.root) {
+      res.refused.push({ path: ref, reason: 'checked-out' })
+      return res
+    }
+  }
+  if (holders.length > 1) {
+    res.refused.push({ path: ref, reason: 'checked-out' })
+    return res
+  }
+  const wt = holders.length > 0 ? holders[0].path : null
+  const check = isContained(wt, branch, { root: fresh.root, targets: [state.delivery] })
+  if (check.reason === 'not-contained') {
+    res.kept.push({ path: ref, reason: 'not-contained' })
+    if (wt) res.kept.push({ path: wt, reason: 'not-contained' })
+    return res
+  }
+  if (!check.contained) {
+    res.refused.push({ path: wt || ref, reason: check.reason })
+    if (wt) res.kept.push({ path: ref, reason: 'checked-out' })
+    return res
+  }
+  if (wt) res.rows.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
+  res.rows.push({ kind: 'branch', path: ref, branch, bytes: 0 })
+  return res
+}
+
+function surveyItems(ctx, slug) {
+  const report = emptyReport(slug, 'dry-run')
+  const state = dishState(ctx, slug)
+  if (isSymlink(state.dir)) {
+    report.refused.push({ path: state.dir, reason: 'symlink' })
+    return { report, state }
+  }
+  if (!fs.existsSync(state.dir)) die('no dish folder for ' + slug)
+  report.finished = Boolean(state.finished)
+  report.extra.scope = 'items-only'
+  for (const branch of [...landedBranches(state.dir)].sort()) {
+    const r = evalItem(ctx, slug, state, branch)
+    report.would_remove.push(...r.rows)
+    report.kept.push(...r.kept)
+    report.refused.push(...r.refused)
+  }
+  return { report, state }
+}
+
+// Acts only on rows the current survey still proposes, so a saved preview can narrow the set and
+// never widen it, and re-evaluates each row from fresh git state right before acting.
+function applyItems(ctx, slug, fromRows) {
+  const { report, state } = surveyItems(ctx, slug)
+  report.mode = 'apply'
+  const current = report.would_remove
+  report.would_remove = []
+  const key = (r) => r && [r.kind, r.path, r.branch].join('\0')
+  const allowed = new Set(current.map(key))
+  let rows = current
+  if (fromRows) {
+    rows = []
+    for (const r of fromRows) {
+      if (!r || !['worktree', 'branch'].includes(r.kind)) continue
+      if (allowed.has(key(r))) rows.push(r)
+      else report.kept.push({ path: String(r.path), reason: 'changed-since-dry-run: not-a-candidate' })
+    }
+  }
+  const order = { worktree: 0, branch: 1 }
+  for (const row of [...rows].sort((a, b) => order[a.kind] - order[b.kind])) {
+    const still = evalItem(ctx, slug, state, row.branch).rows.some((r) => key(r) === key(row))
+    if (!still) {
+      report.kept.push({ path: row.path, reason: 'changed-since-dry-run: not-eligible' })
+      continue
+    }
+    const bytes = row.kind === 'branch' ? 0 : sizeOf(row.path)
+    try {
+      if (row.kind === 'branch') {
+        // The branch is proven inside the delivery branch, which is not what HEAD points at, so
+        // "git branch -d" would refuse it. Delete the ref only if it still holds the tip just checked.
+        const tip = git(ctx.root, ['rev-parse', '--verify', '--quiet', row.path])
+        git(ctx.root, ['update-ref', '-d', row.path, tip])
+      } else act(ctx, slug, row, state)
+      report.removed.push({ kind: row.kind, path: row.path, bytes })
+      report.bytes_freed += bytes
+    } catch (err) {
+      report.kept.push({ path: row.path, reason: 'remove-failed: ' + gitError(err) })
+    }
+  }
+  return report
+}
+
 function yamlValue(v) {
   return JSON.stringify(v)
 }
@@ -1305,6 +1451,7 @@ function main(argv) {
   let from = null
   let envelope = false
   let manifestFile = null
+  let itemsOnly = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--dish') dish = argv[++i]
@@ -1314,6 +1461,7 @@ function main(argv) {
     else if (a === '--record') doRecord = true
     else if (a === '--from') from = argv[++i]
     else if (a === '--json') envelope = true
+    else if (a === '--items-only') itemsOnly = true
     else if (a === '--manifest') manifestFile = argv[++i]
     else die('unknown argument: ' + a)
   }
@@ -1322,6 +1470,7 @@ function main(argv) {
   if (all && manifestFile) die('--manifest goes with --dish <slug> or alone, not with --all')
   if (manifestFile === undefined) die('--manifest needs a file')
   if (dish !== null && (typeof dish !== 'string' || !SLUG.test(dish))) die('--dish must match ' + SLUG + ' (got ' + JSON.stringify(dish) + ')')
+  if (itemsOnly && manifestFile) die('--items-only does not go with --manifest')
   if (from && !doApply) die('--from only goes with --apply')
 
   let fromRows = null
@@ -1343,14 +1492,15 @@ function main(argv) {
   if (doRecord && dish === null && !all) die('--record needs --dish <slug>; a manifest-only run has no dish folder to record in')
   const ctx = context()
   const slugs = all ? allDishes(ctx) : [dish]
-  const extra = budget(ctx)
+  const extra = itemsOnly ? {} : budget(ctx)
   const reports = []
   for (const slug of slugs) {
     let report
-    if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null, manifest)
+    if (itemsOnly) report = doApply ? applyItems(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null) : surveyItems(ctx, slug).report
+    else if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null, manifest)
     else report = surveyAll(ctx, slug, manifest).report
     Object.assign(report.extra, extra)
-    if (storeExists(ctx) && report.extra.bytes_freed_store === undefined) report.extra.bytes_freed_store = 0
+    if (!itemsOnly && storeExists(ctx) && report.extra.bytes_freed_store === undefined) report.extra.bytes_freed_store = 0
     if (doRecord && slug !== null && fs.existsSync(path.join(ctx.dishesRoot, slug))) record(ctx, report)
     reports.push(report)
   }
