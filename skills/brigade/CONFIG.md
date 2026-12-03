@@ -8,11 +8,15 @@ merge at zero model tokens; the Planner consumes its output.
 
 ## Layers
 
-Settings come from four layers, later winning key by key: built-in defaults →
-`~/.brigade/config.json` (global personal) → `<repo>/brigade.config.json` (team,
-committed) → `<repo>/.brigade/config.local.json` (repo personal). `.brigade/config.md`
-stays the **board wiring** (source, board id, identity, status mapping, gate commands); the
-JSON layers carry **fleet behavior** and win where both express the same thing.
+Settings come from six layers, later winning key by key: built-in defaults →
+`.brigade/config.md` (its `## Repo` section's `tier`, `verification_gate`, `main_branch`
+and `station` only) → `~/.brigade/config.json` (global personal) → the plugin's `/config`
+menu (handed to scripts as `BRIGADE_USER_*` variables) → `<repo>/brigade.config.json` (team,
+committed) → `<repo>/.brigade/config.local.json` (repo personal). A station's file merges
+right after its location's base file. `brigade-config layers` prints the list in order.
+`.brigade/config.md` stays the **board wiring** (source, board id, identity, status
+mapping, gate commands). The JSON layers carry **fleet behavior** and win where both express
+the same thing.
 
 ## Resolve once per dish
 

@@ -196,9 +196,9 @@ is listed, use it instead of the script it wraps (`resolve --json` or `get`, `st
 busser's `--json` dry run): same JSON, read-only. Otherwise run the script. A skill text that
 ends in `## Active station guide` already holds the repo station's guidance; do not read it again.
 
-Settings come from five layers, later winning key by key: the built-in defaults,
-`.brigade/config.md` (its `tier` and `verification_gate` only), then the global, team and
-local JSON files.
+Settings come from six layers, later winning key by key: the built-in defaults,
+`.brigade/config.md` (its `tier`, `verification_gate`, `main_branch` and `station` only),
+the global JSON file, the plugin's `/config` menu, then the team and local JSON files.
 
 Pass the resolved settings into every workflow script as `overrides`, the prompt stacks as
 `promptOverrides`, and the output of `brigade-config writing --json` as `writing`. A `doctor`
