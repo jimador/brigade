@@ -126,12 +126,6 @@ async function start($: Dollar, clock: { advance: (ms: number) => Promise<unknow
   await clock.advance(TICK)
 }
 
-
-async function start($: Dollar, clock: { advance: (ms: number) => Promise<unknown> }) {
-  await $.session.start({ cwd: ROOT } as never)
-  await clock.advance(TICK)
-}
-
 const plan = (station: string | null) => '---\ndoc: plan\ndish: x\n' + (station ? 'station: ' + station + '\n' : '') + '---\n'
 
 test('a repo with no station still guards the subagents of an open dish whose plan says media', async ($, on) => {
