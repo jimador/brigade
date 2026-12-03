@@ -99,6 +99,20 @@ async function buttons(ui: Ui) {
 
 // The kit mounts the pane 124 of the app's columns wide, so the picture is drawn at 174.
 const PICTURE_COLUMNS = 174
+// How often the open pane's walk takes a step, as the hooks module times it.
+const STEP_MS = 500
+
+// Moves the clock one walk step at a time until a step writes no stage, which is when every sprite
+// stands still. Stepping only as far as the walk needs keeps the test's work, and its run time, to
+// the ticks it checks. Fails after `most` steps so a walk that never settles cannot hang the test.
+async function walkUntilSettled(clock: { advance: (ms: number) => Promise<void> }, kept: Map<string, { version: number }>, most: number) {
+  for (let step = 0; step < most; step++) {
+    const version = kept.get('stage')?.version
+    await clock.advance(STEP_MS)
+    if (kept.get('stage')?.version === version) return
+  }
+  throw new Error(`the walk had not settled after ${most} steps`)
+}
 
 test('on desktop a sprite walks to its card when the card moves lane, two steps a tick', async ($, on) => {
   const clock = mock.clock(on)
@@ -106,7 +120,7 @@ test('on desktop a sprite walks to its card when the card moves lane, two steps 
   const { kept } = store(on, BOARD)
   await $.command.run(OPEN)
   let ui = await mount($, 'desktop')
-  await clock.advance(10000)
+  await walkUntilSettled(clock, kept, 20)
   await ui.unmount()
   ui = await mount($, 'desktop')
   const before = await sourceOf(ui)
@@ -132,7 +146,7 @@ test('on desktop a sprite walks to its card when the card moves lane, two steps 
   const second = await sourceOf(ui)
   expect(spriteAt(second, HAIKU)).not.toEqual(walking)
   expect(shapeOf(second, HAIKU)).not.toBe(shapeOf(first, HAIKU))
-  await clock.advance(60000)
+  await walkUntilSettled(clock, kept, 120)
   await ui.unmount()
   ui = await mount($, 'desktop')
   const after = await sourceOf(ui)
@@ -153,7 +167,7 @@ test('on desktop an agent that joins while the pane is open appears at its home'
   const { kept } = store(on, BOARD)
   await $.command.run(OPEN)
   let ui = await mount($, 'desktop')
-  await clock.advance(10000)
+  await walkUntilSettled(clock, kept, 20)
   await ui.unmount()
   // Sage, an opus cook on no card, joins the roster while the pane is open.
   const sage = { ...BASIL, id: 'c2', name: 'Sage', model: 'claude-opus-4-1', dish: null }
