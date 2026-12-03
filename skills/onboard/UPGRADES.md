@@ -76,6 +76,20 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.56.2
+
+- touches: none
+- what (config layers): CONFIG.md and the brigade skill now list all six settings layers in the
+  order `brigade-config` resolves them, including the `/config` menu layer and the four keys
+  read from `.brigade/config.md`. Resolution itself is unchanged.
+- what (inspector): the hard rules say that Mode 4, the acceptance pass, writes exactly one
+  verdict, `reports/acceptance-verdict.md`, as its section already did.
+- what (workflows): the busser agent is declared once in the workflow defaults. The resolved
+  agent is the same.
+- what (hooks): the board and stations hooks modules type-check cleanly, through declaration
+  files beside their libraries. Behavior is unchanged.
+- Procedure only. Open work needs no edit.
+
 ### 0.56.1
 
 - touches: none
