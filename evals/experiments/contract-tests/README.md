@@ -38,7 +38,7 @@ The kit only sets the experiment up. Nothing here runs a model.
   every mutant, and the fixture's own tests pass on every mutant, so each mutant is a real
   behavior change that only new tests can see. It prints `ok <item> (<n> mutants)`.
 
-The four items and what their mutants break:
+The four functions and what their mutants break:
 
 | Item | Function | Mutants |
 |------|----------|---------|
@@ -87,4 +87,4 @@ Mutant kill rate per model and style: mutants killed over mutants in all runs, w
 count of invalid runs beside it. The decision rule: adopt clause-form contracts when they
 beat prose by at least 15 points of kill rate on every model run and produce no more
 invalid runs; reject them when they are lower on every model; otherwise keep watching.
-Four items and a few dozen runs give a direction, not proof.
+Eight items over four functions and a few dozen runs give a direction, not proof.
