@@ -63,8 +63,8 @@ test('B1: the busser runs once after the last item lands, items only', async () 
   assert.equal(labels[labels.length - 1], 'busser:handoff')
   const busser = calls.find((c) => c.label === 'busser:handoff')
   assert.equal(busser.opts.agentType, 'brigade:brigade-busser')
-  const dry = busser.prompt.indexOf("${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser --dish dish --items-only\n")
-  const apply = busser.prompt.indexOf("${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser --dish dish --items-only --apply --record")
+  const dry = busser.prompt.indexOf("${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser --dish dish --items-only > \"$RECEIPT\"\n")
+  const apply = busser.prompt.indexOf("${CLAUDE_PLUGIN_ROOT}/scripts/brigade-busser --dish dish --items-only --apply --from \"$RECEIPT\" --record")
   assert.ok(dry > 0 && apply > dry)
   assert.ok(!/ --force\b(?! is)/.test(busser.prompt.replace('Never pass --force', '')))
   assert.match(busser.prompt, /never touch the\s+dish folder, its scratch or any stored output/)
@@ -98,7 +98,7 @@ test('B4: the busser agent and script path follow config and args', async () => 
   const { calls } = await run({ busser: true, overrides: { config: { models: { busser: 'acme:sweeper' } } }, validator: '/opt/plugin/scripts/brigade-validate' })
   const busser = calls.find((c) => c.label === 'busser:handoff')
   assert.equal(busser.opts.agentType, 'acme:sweeper')
-  assert.ok(busser.prompt.includes("'/opt/plugin/scripts/brigade-busser' --dish dish --items-only"))
+  assert.ok(busser.prompt.includes("'/opt/plugin/scripts/brigade-busser' --dish dish --items-only > \"$RECEIPT\""))
 })
 
 // --- B6: the prompt's own commands, run for real ---
@@ -135,31 +135,54 @@ function fixture() {
   return { base, repo, wt }
 }
 
-// The two busser command lines of the rendered prompt, exactly as the agent would run them.
+// The receipt, dry-run and apply command lines of the rendered prompt, exactly as the agent would run them.
 async function promptCommands(script) {
   const { calls } = await run({ busser: true, validator: path.join(path.dirname(script), 'brigade-validate'), dishDir: '/x/.brigade/dishes/local-dish' })
   const prompt = calls.find((c) => c.label === 'busser:handoff').prompt
-  const cmds = prompt.split('\n').filter((l) => /^\s+\S/.test(l) && l.includes(`'${script}'`)).map((l) => l.trim())
+  const lines = prompt.split('\n').filter((l) => /^\s+\S/.test(l)).map((l) => l.trim())
+  const mk = lines.filter((l) => l.startsWith('RECEIPT=$(mktemp'))
+  const cmds = lines.filter((l) => l.includes(`'${script}'`))
+  assert.equal(mk.length, 1, prompt)
   assert.equal(cmds.length, 2, prompt)
-  return cmds
+  return { mk: mk[0], dry: cmds[0], apply: cmds[1] }
 }
 
 function sh(fx, cmd) {
-  const env = { ...process.env, HOME: fx.base, BRIGADE_PROJECT_DIR: fx.repo }
+  const env = { ...process.env, HOME: fx.base, BRIGADE_PROJECT_DIR: fx.repo, TMPDIR: fx.base }
   delete env.BRIGADE_STATION
   const r = spawnSync('sh', ['-c', cmd], { cwd: fx.repo, encoding: 'utf8', env })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
 
-test('B6: the prompt dry-run and apply commands clear the landed item and keep the delivery branch', async () => {
+// A second item b, landed after the first dry run would have been taken: the same shape as a.
+function landSecond(fx) {
+  const { repo } = fx
+  const wt = path.join(repo, '.brigade', 'worktrees', 'd--b')
+  git(repo, 'worktree', 'add', '-q', '-b', 'wip/d/b', wt, 'feat/d')
+  fs.writeFileSync(path.join(wt, 'b.txt'), 'b\n')
+  git(wt, 'add', '.')
+  git(wt, 'commit', '-q', '-m', 'item b')
+  const tmp = path.join(fx.base, 'deliv2')
+  git(repo, 'worktree', 'add', '-q', tmp, 'feat/d')
+  git(tmp, 'merge', '-q', '--no-ff', '-m', 'land b', 'wip/d/b')
+  git(repo, 'worktree', 'remove', tmp)
+  const dir = path.join(repo, '.brigade', 'dishes', 'local-dish')
+  fs.writeFileSync(path.join(dir, 'reports', 'b-cook.md'), fs.readFileSync(path.join(dir, 'reports', 'a-cook.md'), 'utf8').replace(/item: a/, 'item: b').replace('wip/d/a', 'wip/d/b'))
+  return wt
+}
+
+const script = path.join(ROOT, 'scripts', 'brigade-busser')
+
+test('B6: the prompt receipt, dry-run and apply commands clear the landed item and keep the delivery branch', async () => {
   const fx = fixture()
-  const script = path.join(ROOT, 'scripts', 'brigade-busser')
-  const [dry, apply] = await promptCommands(script)
-  const d = sh(fx, dry)
+  const { mk, dry, apply } = await promptCommands(script)
+  const d = sh(fx, `${mk}; ${dry}; echo "$RECEIPT"`)
   assert.equal(d.code, 0, d.err)
-  assert.deepEqual(JSON.parse(d.out).would_remove.map((r) => r.kind + ':' + r.branch), ['worktree:wip/d/a', 'branch:wip/d/a'])
+  const receipt = d.out.trim().split('\n').pop()
+  assert.ok(receipt.startsWith(fx.base), receipt)
+  assert.deepEqual(JSON.parse(fs.readFileSync(receipt, 'utf8')).would_remove.map((r) => r.kind + ':' + r.branch), ['worktree:wip/d/a', 'branch:wip/d/a'])
   assert.ok(fs.existsSync(fx.wt), 'a dry run removes nothing')
-  const a = sh(fx, apply)
+  const a = sh(fx, `RECEIPT=${JSON.stringify(receipt)}; ${apply}`)
   assert.equal(a.code, 0, a.err)
   assert.equal(JSON.parse(a.out).removed.length, 2)
   assert.ok(!fs.existsSync(fx.wt))
@@ -167,15 +190,52 @@ test('B6: the prompt dry-run and apply commands clear the landed item and keep t
   assert.ok(git(fx.repo, 'branch', '--list', 'feat/d'))
 })
 
-test('B6: the same commands fail against the script before items-only existed', async () => {
+test('B6: an item that became eligible after the preview stays under its ref and worktree', async () => {
   const fx = fixture()
-  // The old script imports ./lib, so it runs from a copy of the tree's scripts/lib beside it.
+  const { mk, dry, apply } = await promptCommands(script)
+  const receipt = sh(fx, `${mk}; ${dry}; echo "$RECEIPT"`).out.trim().split('\n').pop()
+  const wtB = landSecond(fx)
+  const a = sh(fx, `RECEIPT=${JSON.stringify(receipt)}; ${apply}`)
+  assert.equal(a.code, 0, a.err)
+  assert.ok(!fs.existsSync(fx.wt))
+  assert.ok(fs.existsSync(wtB), 'b was not in the preview')
+  assert.ok(git(fx.repo, 'branch', '--list', 'wip/d/b'))
+  // Control: the old unbound apply line would have swept b too.
+  const old = sh(fx, apply.replace(' --from "$RECEIPT"', ''))
+  assert.equal(old.code, 0, old.err)
+  assert.ok(!fs.existsSync(wtB))
+})
+
+test('B6: a failed or invalid preview applies nothing', async () => {
+  const fx = fixture()
+  const { mk, dry, apply } = await promptCommands(script)
+  // The agent chains the phases; a failing dry run must not reach apply.
+  const bad = sh(fx, `${mk} && ${dry.replace('--items-only', '--no-such-flag')} && ${apply}`)
+  assert.notEqual(bad.code, 0)
+  assert.ok(fs.existsSync(fx.wt))
+  // An empty or garbage receipt is rejected by --from, never read as "everything".
+  for (const body of ['', 'not json', '{}']) {
+    const r = path.join(fx.base, 'bad.json')
+    fs.writeFileSync(r, body)
+    const a = sh(fx, `RECEIPT=${JSON.stringify(r)}; ${apply}`)
+    assert.ok(fs.existsSync(fx.wt), `receipt ${JSON.stringify(body)} must not remove anything`)
+    assert.ok(git(fx.repo, 'branch', '--list', 'wip/d/a'))
+    assert.ok(a.code === 2 || JSON.parse(a.out).removed.length === 0, a.out + a.err)
+  }
+})
+
+test('B6: the same commands fail against a busser without items-only', async () => {
+  const fx = fixture()
+  // A stand-in for the busser before --items-only existed: it rejects every flag it does not know.
   const old = path.join(fx.base, 'old', 'scripts', 'brigade-busser')
   fs.mkdirSync(path.dirname(old), { recursive: true })
-  fs.cpSync(path.join(ROOT, 'scripts', 'lib'), path.join(fx.base, 'old', 'scripts', 'lib'), { recursive: true })
-  fs.writeFileSync(old, execFileSync('git', ['show', '994e294:scripts/brigade-busser'], { cwd: ROOT, encoding: 'utf8' }), { mode: 0o755 })
-  const [dry] = await promptCommands(old)
-  const d = sh(fx, dry)
+  fs.writeFileSync(old, `#!/usr/bin/env node
+const known = new Set(['--dish', '--all', '--apply', '--record', '--from', '--manifest', '--json'])
+const bad = process.argv.slice(2).find((a) => a.startsWith('--') && !known.has(a))
+if (bad) { console.error('unknown argument: ' + bad); process.exit(2) }
+`, { mode: 0o755 })
+  const { mk, dry } = await promptCommands(old)
+  const d = sh(fx, `${mk} && ${dry}`)
   assert.equal(d.code, 2)
   assert.match(d.err, /unknown argument: --items-only/)
   assert.ok(git(fx.repo, 'branch', '--list', 'wip/d/a'))

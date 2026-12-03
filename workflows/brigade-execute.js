@@ -2546,12 +2546,18 @@ const busserPrompt = () => `
 You are the busser, run once at handoff after this dish's items have landed. Clean up in
 limited mode only: item worktrees and item branches the delivery branch already contains.
 
-1. Dry run first. It changes nothing:
-     ${BUSSER} --dish ${dishSlug()} --items-only
-   It prints JSON with would_remove, kept and refused rows.
-2. If would_remove is empty, change nothing and return ok: true, detail "nothing to remove".
-3. Otherwise apply exactly what the dry run allowed, nothing more:
-     ${BUSSER} --dish ${dishSlug()} --items-only --apply --record
+1. Make a private receipt file for the preview. Do all of steps 1 to 3 in one shell session,
+   so $RECEIPT stays set. mktemp creates a new file, so no existing file is overwritten:
+     RECEIPT=$(mktemp "\${TMPDIR:-/tmp}/brigade-busser-preview.XXXXXX") || exit 1
+2. Dry run. It changes nothing; its JSON is saved to the receipt and is the only thing you may apply:
+     ${BUSSER} --dish ${dishSlug()} --items-only > "$RECEIPT"
+   If it exits non-zero or prints no JSON with would_remove, kept and refused rows, stop: do not
+   apply, and return ok: false with the error in detail.
+3. If would_remove is empty, change nothing and return ok: true, detail "nothing to remove".
+   Otherwise apply exactly the saved preview, nothing more:
+     ${BUSSER} --dish ${dishSlug()} --items-only --apply --from "$RECEIPT" --record
+   The --from receipt narrows the run to the rows you saw; anything that became removable
+   after the dry run stays where it is. Leave the receipt file in place.
 
 Never pass --force. Never delete a branch, a worktree or a file yourself, and never touch the
 dish folder, its scratch or any stored output: the script decides what is removable, you only
