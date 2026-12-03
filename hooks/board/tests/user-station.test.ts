@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
 
 // Stands in for the engine's environment and notes every variable the plugin sets.
 function envSets(on: On) {
@@ -16,8 +17,8 @@ function envSets(on: On) {
 // field: the kit hands a plugin only the options its manifest declares.
 
 // Starts the session. The kit has no engine beneath session.start, so its bottom hook throws.
-async function start($: Parameters<Parameters<typeof test>[1]>[0]) {
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+async function start($: Engine) {
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
 }
 
 test('with no station picked in /config, only the manifest default can be set', async ($, on) => {

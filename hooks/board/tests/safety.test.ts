@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
 import type { Plugin } from 'claude-code/testing'
 
 const PANE = { title: 'Brigade board', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } as const
@@ -7,7 +8,6 @@ const SPAWN = { tool_use_id: 't1', prompt: 'Cook the packet.', description: 'coo
 const ROOT = '/path/to/repo'
 const DISH = `${ROOT}/.brigade/dishes/obsidian-example`
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
 type Listing = { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }
 
 // The board's hooks ride on every session start, agent spawn, tool call and finished turn.
@@ -78,7 +78,7 @@ test('a session starts and the command registers even when every disk read fails
   const registered: string[] = []
   on('command.register', async ($$, e) => {
     registered.push(e.name)
-    return { value: {} }
+    return { value: { command: e.name } }
   })
   on(
     'fs.exists',
@@ -92,7 +92,7 @@ test('a session starts and the command registers even when every disk read fails
   on('fs.list', async () => {
     throw new Error('disk gone')
   })
-  expect(await $.session.start({ cwd: ROOT })).toEqual({ cwd: ROOT })
+  expect(await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })).toEqual({ cwd: ROOT })
   expect(registered).toEqual(['brigade-board'])
   expect(traces.length).toBe(1)
   expect(clean(traces)).toEqual([])
@@ -102,7 +102,7 @@ test('a session starts without waiting for the board scan', { plugins: [watch] }
   mock.clock(on)
   const traces: string[] = []
   engine(on)
-  on('command.register', async () => ({ value: {} }))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
   // The disk never answers until the test lets it.
   let release = () => {}
   const gate = new Promise<void>(resolve => {
@@ -115,7 +115,7 @@ test('a session starts without waiting for the board scan', { plugins: [watch] }
       return false
     }),
   )
-  const started = $.session.start({ cwd: ROOT }).then(() => 'started')
+  const started = $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true }).then(() => 'started')
   // The disk stays held until after the check, so a start that waited on the scan could never
   // finish, and the kit's time limit fails the test.
   try {
@@ -136,7 +136,7 @@ test('a session starts even when registering the command fails', { plugins: [wat
     'fs.exists',
     exists(traces, async () => false),
   )
-  expect(await $.session.start({ cwd: ROOT })).toEqual({ cwd: ROOT })
+  expect(await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })).toEqual({ cwd: ROOT })
   expect(traces.length).toBe(1)
   expect(clean(traces)).toEqual([])
 })
@@ -144,7 +144,7 @@ test('a session starts even when registering the command fails', { plugins: [wat
 test('starting the session three times still scans the board once per tick', async ($, on) => {
   const clock = mock.clock(on)
   engine(on)
-  on('command.register', async () => ({ value: {} }))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
   on('fs.exists', async ($$, e) => ({ value: e.path === `${ROOT}/.brigade/config.md` }))
   on('fs.read', async () => ({ value: '- source: local\n- database_id: ./board\n' }))
   let lists = 0
@@ -154,7 +154,7 @@ test('starting the session three times still scans the board once per tick', asy
   })
   // Half a second apart, so timers that were each started would come due one after another.
   for (let i = 0; i < 3; i++) {
-    await $.session.start({ cwd: ROOT })
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     await clock.advance(500)
   }
   // Opening the board waits for whatever scan is in flight, so the count below starts clean.
@@ -208,13 +208,17 @@ test('a note time out of range still lets the pane render', async ($, on) => {
   }
   const dirs = new Set([`${ROOT}/.brigade/dishes`, DISH, `${DISH}/reports`])
   on('fs.exists', async ($$, e) => ({ value: e.path in files || dirs.has(e.path) }))
-  on('fs.read', async ($$, e) => ({ value: files[e.path].text }))
+  on('fs.read', async ($$, e) => {
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: file.text }
+  })
   on('fs.list', async ($$, e) => {
     const out: Listing[] = []
     for (const path of [...Object.keys(files), ...dirs]) {
       if (!path.startsWith(`${e.path}/`) || path.slice(e.path.length + 1).includes('/')) continue
-      const isFile = path in files
-      out.push({ name: path.slice(e.path.length + 1), kind: isFile ? 'file' : 'dir', size: 0, mtimeMs: isFile ? files[path].mtimeMs : at, isLink: false })
+      const file = files[path]
+      out.push({ name: path.slice(e.path.length + 1), kind: file ? 'file' : 'dir', size: 0, mtimeMs: file ? file.mtimeMs : at, isLink: false })
     }
     return { value: out }
   })
@@ -250,13 +254,17 @@ test('a plain-text surface draws no control character and no line over 200 chara
   }
   const dirs = new Set([`${ROOT}/.brigade/dishes`, dish, `${dish}/reports`])
   on('fs.exists', async ($$, e) => ({ value: e.path in files || dirs.has(e.path) }))
-  on('fs.read', async ($$, e) => ({ value: files[e.path].text }))
+  on('fs.read', async ($$, e) => {
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: file.text }
+  })
   on('fs.list', async ($$, e) => {
     const out: Listing[] = []
     for (const path of [...Object.keys(files), ...dirs]) {
       if (!path.startsWith(`${e.path}/`) || path.slice(e.path.length + 1).includes('/')) continue
-      const isFile = path in files
-      out.push({ name: path.slice(e.path.length + 1), kind: isFile ? 'file' : 'dir', size: 0, mtimeMs: isFile ? files[path].mtimeMs : at, isLink: false })
+      const file = files[path]
+      out.push({ name: path.slice(e.path.length + 1), kind: file ? 'file' : 'dir', size: 0, mtimeMs: file ? file.mtimeMs : at, isLink: false })
     }
     return { value: out }
   })

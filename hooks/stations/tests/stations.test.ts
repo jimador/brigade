@@ -1,11 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 // The station features of the hooks module, each driven through the engine's own events with
 // the scripts and the disk stood in for. A script run answers from `scripts`, keyed by the
 // script's name and its arguments; the disk is `files`.
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
-type Dollar = Parameters<Parameters<typeof test>[1]>[0]
+type Dollar = Engine
 type Run = { exitCode: number; stdout: string; stderr?: string }
 type Listing = { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }
 
@@ -84,8 +85,9 @@ function world(on: On, opts: { files?: Record<string, { text: string; mtimeMs: n
     return { value: {} } as never
   })
   on('fs.read', async ($$, e) => {
-    if (!(e.path in files)) throw new Error('no such file: ' + e.path)
-    return { value: files[e.path].text }
+    const file = files[e.path]
+    if (file === undefined) throw new Error('no such file: ' + e.path)
+    return { value: file.text }
   })
   on('fs.write', async ($$, e) => {
     seen.writes[e.path] = e.text
@@ -278,7 +280,7 @@ test('each finished job is told once, and the status line follows the open dish'
     },
     run: (script, args) => {
       if (script === 'brigade-job' && args[0] === 'status') {
-        const state = states[args[1]]
+        const state = states[args[1] ?? '']
         return { exitCode: 0, stdout: JSON.stringify({ run_dir: args[1], state, exit: state === 'done' ? '0' : null, exit_code: state === 'done' ? 0 : null }) }
       }
       if (script === 'brigade-config' && args[0] === 'resolve') return { exitCode: 0, stdout: resolved(args.includes('media') ? 'media' : 'code') }

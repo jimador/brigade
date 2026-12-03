@@ -1,12 +1,13 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 // The station tool guard when more than one station is in play: the repo's own and each open
 // dish's plan station. A dish may name a station the repo never picks, and its subagents still
 // get that station's guard. The world below stands in for the scripts and the disk the same way
 // stations.test.ts does: a script run answers from `run`, the disk is `files`.
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
-type Dollar = Parameters<Parameters<typeof test>[1]>[0]
+type Dollar = Engine
 type Run = { exitCode: number; stdout: string; stderr?: string }
 type Listing = { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }
 
@@ -92,8 +93,9 @@ function world(on: On, opts: { files?: Record<string, { text: string; mtimeMs: n
     return { value: {} } as never
   })
   on('fs.read', async ($$, e) => {
-    if (!(e.path in files)) throw new Error('no such file: ' + e.path)
-    return { value: files[e.path].text }
+    const file = files[e.path]
+    if (file === undefined) throw new Error('no such file: ' + e.path)
+    return { value: file.text }
   })
   on('fs.write', async ($$, e) => {
     seen.writes[e.path] = e.text

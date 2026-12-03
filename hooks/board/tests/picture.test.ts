@@ -1,13 +1,14 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 const PANE = { title: 'Brigade board', isFocused: false, bodyColumns: 124, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
 const OPEN = { command: 'brigade-board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 124 } } as const
 const USAGE = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'claude-haiku-4-5' }
 const DISH = '/repo/.brigade/dishes/acme-limits'
 
-type T = Parameters<Parameters<typeof test>[1]>[0]
-type On = Parameters<Parameters<typeof test>[1]>[1]
-type Ui = Awaited<ReturnType<T['ui']['mount']>>
+type T = Engine
+type Ui = Mounted<Surface, 'Pane'>
 type Surface = 'terminal' | 'desktop'
 
 const PLAN = [
@@ -61,8 +62,9 @@ function world(on: On, at: number) {
   on('session.root', async () => ({ value: '/repo' }))
   on('fs.exists', async ($$, e) => ({ value: e.path in files || dirs.has(e.path) }))
   on('fs.read', async ($$, e) => {
-    if (!(e.path in files)) throw new Error(`no such file: ${e.path}`)
-    return { value: files[e.path].text }
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: file.text }
   })
   on('fs.list', async ($$, e) => {
     const names = new Map<string, { name: string; kind: 'file' | 'dir'; size: number; mtimeMs: number; isLink: boolean }>()
@@ -157,7 +159,7 @@ test("the picture is drawn at the pane's width, from 96 to 200 columns", async (
   mock.clock(on)
   // 108 columns of the app's give 151 of the board's, 1359 pixels; the narrowest board is 96
   // columns, and the widest 200.
-  for (const [columns, px] of [[108, 1359], [50, 864], [400, 1800]]) {
+  for (const [columns, px] of [[108, 1359], [50, 864], [400, 1800]] as const) {
     const ui = await $.ui.mount({ plugin: 'brigade', surface: 'desktop', component: 'Pane', requestId: 'brigade-board', props: PANE, viewport: { columns, rows: 40 } })
     expect(await sourceOf(ui)).toContain(`viewBox="0 0 ${px} `)
     await ui.unmount()

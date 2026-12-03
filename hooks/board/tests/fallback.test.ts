@@ -1,18 +1,19 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import type { Snapshot } from '../../../types'
 
 import { arrange } from '../lib/board-layout.mjs'
 import { draw } from '../lib/board-paint.mjs'
-import { register } from '../register.tsx'
+import { register } from '../register'
 
 const PANE = { title: 'Brigade board', isFocused: false, bodyColumns: 124, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
 const OPEN = { command: 'brigade-board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 124 } } as const
 
-type T = Parameters<Parameters<typeof test>[1]>[0]
-type On = Parameters<Parameters<typeof test>[1]>[1]
-type Ui = Awaited<ReturnType<T['ui']['mount']>>
+type T = Engine
+type Ui = Mounted<Surface, 'Pane'>
 type Surface = 'terminal' | 'desktop'
 type Node = { type?: unknown; props?: Record<string, unknown>; children?: unknown[] }
-type Box = { x: number; y: number; w: number; h: number }
 
 const LANES = [
   ['todo', 'To do'],
@@ -74,7 +75,7 @@ const OPUS = '#ffd166'
 function pathIn(source: string, color: string) {
   const hits = [...source.matchAll(new RegExp(`<path fill="${color}" d="([^"]*)"/>`, 'g'))]
   expect(hits.length).toBeLessThanOrEqual(1)
-  return hits.length === 0 ? null : hits[0][1]
+  return hits[0]?.[1] ?? null
 }
 
 // Where the sprite drawn in a colour sits, in cells: its path's first corner, 9 by 18 pixels a cell.
@@ -156,7 +157,8 @@ test('on desktop a sprite walks to its card when the card moves lane, two steps 
   await ui.unmount()
   // He now stands on the acme-12 card in the Done lane, where the layout puts him.
   const tree = (await $.ui.render(pane('terminal'))) as Node
-  const home = (arrange(tree.props?.props, PICTURE_COLUMNS) as { homes: Record<string, Box> }).homes.c1
+  const home = arrange(tree.props?.props as Snapshot, PICTURE_COLUMNS).homes.c1
+  if (home === undefined) throw new Error('Basil has no home on the board')
   expect(home.x).toBeGreaterThanOrEqual(100)
   expect(spriteAt(after, HAIKU)).toEqual({ x: home.x, y: home.y })
 })
@@ -178,7 +180,7 @@ test('on desktop an agent that joins while the pane is open appears at its home'
   await ui.unmount()
   // One tick later he is drawn where the painter puts a sprite that stands at home.
   const tree = (await $.ui.render(pane('terminal'))) as Node
-  const drawn = draw(tree.props?.props, { positions: {}, frame: 0, hovered: null, over: null }, PICTURE_COLUMNS) as { regions: ({ kind: string; id: string } & Box)[] }
+  const drawn = draw(tree.props?.props as Snapshot, { positions: {}, frame: 0, hovered: null, over: null }, PICTURE_COLUMNS)
   const region = drawn.regions.find(r => r.kind === 'agent' && r.id === 'c2')
   expect(region).toBeDefined()
   expect(at).toEqual({ x: region?.x, y: region?.y })
@@ -288,14 +290,18 @@ test('a terminal board too big to draw as rows falls back to the plain lines', a
 test('a session that never opens the pane writes no stage', async ($, on) => {
   const clock = mock.clock(on)
   const { writes } = store(on, BOARD)
-  on('command.register', async () => ({ value: {} }))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
   on('session.start', async ($$, e) => ({ cwd: e.cwd }))
   on('tool.call', async () => ({ result: 'ok' }))
-  await $.session.start({ cwd: '/repo' })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   await $.tool.call({ agentId: 'c1', tool: 'Read', file_path: '/repo/src/bucket.ts' } as never)
   await clock.advance(10000)
   expect(writes.filter(key => key === 'stage')).toEqual([])
 })
+
+// The test runner has the host's timers. The hooks API types leave them out, since a hooks module
+// has none. In the bench a timer only yields to the event loop, so work a timer started can finish.
+declare function setTimeout(callback: (value?: unknown) => void, ms: number): unknown
 
 // The kit has no way to close a pane the way a person does: its `$.ui` offers render, scroll,
 // focus, press, input, select and mount, and unmounting runs no ui.close. So the tests below load
@@ -309,7 +315,12 @@ function bench() {
   const hooks: Record<string, Hook> = {}
   register(((name: string, ...rest: unknown[]) => {
     hooks[name] = rest[rest.length - 1] as Hook
-  }) as never)
+  }) as never, {} as never)
+  const hook = (name: string) => {
+    const found = hooks[name]
+    if (found === undefined) throw new Error(`the module registered no ${name} hook`)
+    return found
+  }
   const kept = new Map<string, { value: unknown; version: number }>(Object.entries(BOARD).map(([key, value]) => [key, { value, version: 1 }]))
   const reads: string[] = []
   const timers: Timer[] = []
@@ -351,11 +362,11 @@ function bench() {
     reads,
     timers,
     live: () => timers.filter(timer => !timer.cancelled),
-    open: () => hooks['command.run'](engine, OPEN),
-    close: (id = 'brigade-board', next: (e: unknown) => Promise<unknown> = async () => undefined) => hooks['ui.close'](engine, { id, origin: { kind: 'person' } }, next),
-    post: (data: unknown) => hooks['ui.message'](engine, { surface: 'terminal', component: 'Pane', requestId: 'brigade-board', element: 'stage', data }, async (e: unknown) => e),
-    render: async (surface: Surface) => (await hooks['ui.render'](engine, { surface, component: 'Pane', requestId: 'brigade-board', props: PANE })) as Node,
-    start: () => hooks['session.start'](engine, { cwd: '/repo' }, async (e: unknown) => e),
+    open: () => hook('command.run')(engine, OPEN),
+    close: (id = 'brigade-board', next: (e: unknown) => Promise<unknown> = async () => undefined) => hook('ui.close')(engine, { id, origin: { kind: 'person' } }, next),
+    post: (data: unknown) => hook('ui.message')(engine, { surface: 'terminal', component: 'Pane', requestId: 'brigade-board', element: 'stage', data }, async (e: unknown) => e),
+    render: async (surface: Surface) => (await hook('ui.render')(engine, { surface, component: 'Pane', requestId: 'brigade-board', props: PANE })) as Node,
+    start: () => hook('session.start')(engine, { cwd: '/repo' }, async (e: unknown) => e),
     // Moves the clock on, firing each live timer as its time comes and letting its work finish.
     advance: async (ms: number) => {
       const end = now + ms

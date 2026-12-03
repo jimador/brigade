@@ -1,4 +1,6 @@
 import { expect, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 // A running cook's row, as the engine asks for it.
 const COOK = {
@@ -21,8 +23,7 @@ const COOK = {
   isHidden: false,
 } as const
 
-type T = Parameters<Parameters<typeof test>[1]>[0]
-type On = Parameters<Parameters<typeof test>[1]>[1]
+type T = Engine
 
 // Stands in for the engine under the plugin and notes the body each row reached it with.
 function bodies(on: On) {

@@ -1,11 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 const PANE = { title: 'Brigade board', isFocused: false, bodyColumns: 124, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
 const OPEN = { command: 'brigade-board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 124 } } as const
 const USAGE = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'claude-haiku-4-5' }
 const DISH = '/repo/.brigade/dishes/acme-notes'
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
 type Listing = { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }
 
 const PLAN = '---\ndoc: plan\ndish: acme-notes\nticket: acme-7\nitems:\n  - { slug: board-parse, status: todo }\n---\n'
@@ -27,12 +28,14 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>)
   on('session.root', async () => ({ value: '/repo' }))
   on('fs.exists', async ($$, e) => ({ value: e.path in files || dirsOf().has(e.path) }))
   on('fs.read', async ($$, e) => {
-    if (!(e.path in files)) throw new Error(`no such file: ${e.path}`)
-    return { value: files[e.path].text }
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: file.text }
   })
   on('fs.stat', async ($$, e) => {
-    if (!(e.path in files)) throw new Error(`no such file: ${e.path}`)
-    return { value: { kind: 'file', size: files[e.path].text.length, mtimeMs: files[e.path].mtimeMs, isLink: false } }
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: { kind: 'file', size: file.text.length, mtimeMs: file.mtimeMs, isLink: false } }
   })
   on('fs.list', async ($$, e) => {
     const names = new Map<string, Listing>()
@@ -47,7 +50,7 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>)
     return { value: [...names.values()] }
   })
   on('session.usage', async () => ({ value: { startedAt: 0, context: { tokens: 0, window: 100000, percent: 0 }, rateLimits: [] } }))
-  on('command.register', async () => ({ value: {} }))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
   on('tool.call', async () => ({ result: 'ok' }))
   on('turn.complete', async () => ({ text: '' }))
   on('agent.spawn', async () => ({ model: 'claude-haiku-4-5', agentId: 'a1' }))
@@ -56,9 +59,11 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>)
   })
 }
 
-const mount = async ($: Parameters<Parameters<typeof test>[1]>[0], surface: 'terminal' | 'mobile') => {
-  const ui = await $.ui.mount({ plugin: 'brigade', surface, component: 'Pane', requestId: 'brigade-board', props: PANE, viewport: { columns: 124, rows: 40 } })
-  if (surface === 'terminal') await ui.resize({ columns: 124, rows: 40, in: 'stage' })
+const mount = async ($: Engine, surface: 'terminal' | 'mobile') => {
+  const at = { plugin: 'brigade', component: 'Pane', requestId: 'brigade-board', props: PANE, viewport: { columns: 124, rows: 40 } } as const
+  if (surface === 'mobile') return $.ui.mount({ ...at, surface })
+  const ui = await $.ui.mount({ ...at, surface })
+  await ui.resize({ columns: 124, rows: 40, in: 'stage' })
   return ui
 }
 
@@ -88,7 +93,7 @@ test('a verdict that lands while the board is open shows as a message to the coo
     [`${DISH}/reports/board-parse-cook.md`]: { text: report('board-parse'), mtimeMs: at + 101 },
   }
   world(on, files)
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   await $.agent.spawn({ tool_use_id: 't1', prompt: `Cook the packet in ${DISH}/ now.`, description: 'cook:board-parse:0', subagentType: 'brigade:brigade-cook', provider: 'anthropic', model: 'haiku', parentModel: 'x', fork: false } as never)
   await $.turn.complete({ agentId: 'a1', answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
   await $.command.run(OPEN)
@@ -110,7 +115,7 @@ test("the repo's learnings show in their panel, and change when the file does", 
     '/repo/.brigade/LEARNINGS.md': { text: '# Learnings\n\n## Keep fixtures invented\n\n## Run the bundle check first\n', mtimeMs: at + 200 },
   }
   world(on, files)
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   await $.command.run(OPEN)
   const ui = await mount($, 'terminal')
   expect(await ui.find({ type: 'Text', text: /│ Run the bundle check first +│/, in: 'stage' })).toBeDefined()

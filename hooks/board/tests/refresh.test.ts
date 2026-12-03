@@ -1,4 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 const PANE = { title: 'Brigade board', isFocused: false, bodyColumns: 124, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
 const OPEN = { command: 'brigade-board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 124 } } as const
@@ -6,8 +8,7 @@ const USAGE = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, 
 const CONFIG = '/repo/.brigade/config.md'
 const TITLES = ['To do', 'Cooking', 'In review', 'Rework', 'Done']
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
-type Ui = Awaited<ReturnType<Parameters<Parameters<typeof test>[1]>[0]['ui']['mount']>>
+type Ui = Mounted<'terminal', 'Pane'>
 type Listing = { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }
 
 // Stands in for the engine beneath the plugin and for a project on disk. `files` maps a path to
@@ -32,8 +33,9 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>,
   on('fs.exists', async ($$, e) => ({ value: e.path in files || dirsOf().has(e.path) }))
   on('fs.read', async ($$, e) => {
     touched.push(e.path)
-    if (!(e.path in files)) throw new Error(`no such file: ${e.path}`)
-    return { value: files[e.path].text }
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: file.text }
   })
   on('fs.list', async ($$, e) => {
     touched.push(e.path)
@@ -52,7 +54,7 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>,
     passes++
     return { value: { startedAt: 0, context: { tokens: 58000, window: 100000, percent: 58 }, rateLimits: [] } }
   })
-  on('command.register', async () => ({ value: {} }))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
   on('tool.call', async () => ({ result: 'ok' }))
   on('turn.complete', async () => ({ text: '' }))
   on('turn.step', async function* () {
@@ -63,7 +65,7 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>,
 
 const ticket = (id: string, status: string) => `---\nid: ${id}\ntitle: Ticket ${id}\nstatus: ${status}\n---\n`
 
-async function open($: Parameters<Parameters<typeof test>[1]>[0]) {
+async function open($: Engine) {
   await $.command.run(OPEN)
   const ui = await $.ui.mount({ plugin: 'brigade', surface: 'terminal', component: 'Pane', requestId: 'brigade-board', props: PANE, viewport: { columns: 124, rows: 40 } })
   await ui.resize({ columns: 124, rows: 40, in: 'stage' })
@@ -117,7 +119,7 @@ test('a status edit on disk shows after the next tick without reopening the pane
   world(on, files)
   // The timer starts in session.start. The test kit has nothing beneath the plugin to answer
   // that event, so the raise ends there, after the board's own hook has run.
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await open($)
   expect(await laneOfCard(ui, 'sa')).toBe('To do')
   files['/repo/board/sa.md'] = { text: ticket('sa', 'done'), mtimeMs: 211 }
@@ -170,7 +172,7 @@ test('a work item moves To do, Cooking, In review, Rework as events and files ar
   const at = await clock.now()
   const files: Record<string, { text: string; mtimeMs: number }> = { [`${DISH}/PLAN.md`]: { text: PLAN, mtimeMs: at } }
   world(on, files)
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await open($)
   expect(await ui.find({ type: 'Text', text: /^repo · feat\/limits/, in: 'stage' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^acme-12 · feature · 0 of 2 done · Effort: ★★$/, in: 'stage' })).toBeDefined()
@@ -213,7 +215,7 @@ test('a dish with a plan days old still reads its notes while an agent works it,
     [`${DISH}/briefs/limits.md`]: { text: '---\ndoc: brief\ndish: acme-limits\nquestion: Which clock is steady?\n---\n', mtimeMs: old + 1 },
   }
   const { touched } = world(on, files)
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await open($)
   // Nobody is working the dish, so its notes stay unread, tick after tick.
   await clock.advance(2000)
@@ -251,7 +253,7 @@ test('the header follows the main session from one dish to the next', async ($, 
     [`${ALPHA_DISH}/PLAN.md`]: { text: planFor('alpha', 'acme-21'), mtimeMs: at - 10 },
     [`${BETA_DISH}/PLAN.md`]: { text: planFor('beta', 'acme-22'), mtimeMs: at - 20 },
   })
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await open($)
   expect(await ui.find({ type: 'Text', text: /^acme-21 · feature/, in: 'stage' })).toBeDefined()
 
@@ -331,7 +333,7 @@ test('a session in a git worktree reads .brigade/ from the main checkout and sho
     asked++
     return { value: { root: `${MAIN}/`, remote: null, internal: false, name: 'repo' } }
   })
-  await $.session.start({ cwd: ALPHA }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: ALPHA, surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await open($)
   // The header names the repository, not the worktree folder, and the ticket comes from the
   // main checkout's ticket folder.
@@ -359,7 +361,7 @@ test('outside a repository the board reads from the session folder, as before', 
     asked++
     return { value: null }
   })
-  await $.session.start({ cwd: plain }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: plain, surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await open($)
   expect(await ui.find({ type: 'Text', text: /^plain · feat\/limits/, in: 'stage' })).toBeDefined()
   expect(await laneOfCard(ui, 'token-bucket')).toBe('To do')
@@ -382,7 +384,7 @@ test('when the repository call fails the board reads from the session folder, as
     asked++
     throw new Error('git is not answering')
   })
-  await $.session.start({ cwd: scratch }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: scratch, surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await open($)
   expect(await ui.find({ type: 'Text', text: /^scratch · feat\/limits/, in: 'stage' })).toBeDefined()
   expect(await laneOfCard(ui, 'token-bucket')).toBe('To do')

@@ -1,13 +1,14 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
+import type { JsonValue, On } from 'claude-code'
 
 const PANE = { title: 'Brigade board', isFocused: false, bodyColumns: 124, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } as const
 const OPEN = { command: 'brigade-board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 124 } } as const
 const USAGE = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'claude-haiku-4-5' }
 const DISH = '/repo/.brigade/dishes/acme-limits'
 
-type T = Parameters<Parameters<typeof test>[1]>[0]
-type On = Parameters<Parameters<typeof test>[1]>[1]
-type Ui = Awaited<ReturnType<T['ui']['mount']>>
+type T = Engine
+type Ui = Mounted<'terminal', 'Pane'>
 type Listing = { name: string; kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number; isLink: boolean }
 
 const PLAN = [
@@ -110,12 +111,14 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>,
       held.reached()
       await held.wait
     }
-    if (!(e.path in files)) throw new Error(`no such file: ${e.path}`)
-    return { value: files[e.path].text }
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: file.text }
   })
   on('fs.stat', async ($$, e) => {
-    if (!(e.path in files)) throw new Error(`no such file: ${e.path}`)
-    return { value: { kind: 'file', size: files[e.path].text.length, mtimeMs: files[e.path].mtimeMs, isLink: false } }
+    const file = files[e.path]
+    if (file === undefined) throw new Error(`no such file: ${e.path}`)
+    return { value: { kind: 'file', size: file.text.length, mtimeMs: file.mtimeMs, isLink: false } }
   })
   on('fs.list', async ($$, e) => {
     const names = new Map<string, Listing>()
@@ -130,7 +133,7 @@ function world(on: On, files: Record<string, { text: string; mtimeMs: number }>,
     return { value: [...names.values()] }
   })
   on('session.usage', async () => ({ value: { startedAt: 0, context: { tokens: 0, window: 100000, percent: 0 }, rateLimits: [] } }))
-  on('command.register', async () => ({ value: {} }))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
   on('tool.call', async () => ({ result: 'ok' }))
   on('turn.complete', async () => ({ text: '' }))
   on('turn.step', async function* () {
@@ -171,7 +174,9 @@ async function click(ui: Ui, pattern: RegExp, dy = 0, dx = 0) {
   const all = await rows(ui)
   const y = all.findIndex(row => pattern.test(row))
   expect(y).toBeGreaterThanOrEqual(0)
-  const x = Array.from(all[y].slice(0, all[y].search(pattern))).length
+  const row = all[y]
+  if (row === undefined) throw new Error(`no row matches ${pattern}`)
+  const x = Array.from(row.slice(0, row.search(pattern))).length
   await ui.pointer({ type: 'down', x: x + dx, y: y + dy, button: 'left', in: 'stage' })
 }
 
@@ -243,7 +248,7 @@ test('clicking a message shows its text, its source file and what that file says
 test("an agent's box closes on the first tick after it leaves the board", async ($, on) => {
   const clock = mock.clock(on)
   world(on, dishFiles(await clock.now()))
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   await cook($)
   const ui = await board($)
   await clickSprite(ui, /♨ Basil/)
@@ -282,7 +287,7 @@ test('a hostile open reads no file and shows no box', async ($, on) => {
   const ui = await board($)
   const before = reads.length
   const looked = looks.length
-  const hostile: unknown[] = []
+  const hostile: JsonValue[] = []
   for (const kind of ['card', 'agent', 'message']) {
     hostile.push({ open: { kind, id: '../../../../etc/passwd' } })
     hostile.push({ open: { kind, id: 'reports/token-bucket-verdict.md' } })
@@ -364,7 +369,7 @@ test('a tick that started before a click never writes the older card over the ne
     [`${queue}/reports/enqueue-verdict.md`]: { text: verdict('enqueue'), mtimeMs: at + 101 },
     [`${queue}/reports/dequeue-verdict.md`]: { text: verdict('dequeue'), mtimeMs: at + 102 },
   })
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   const ui = await board($)
   await ui.post({ open: { kind: 'card', id: 'enqueue' } }, { in: 'stage' })
   expect(await inBox(ui, 'enqueue · Rework')).toBeDefined()

@@ -1,11 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 const PANE = { title: 'Brigade board', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } as const
 const OPEN = { command: 'brigade-board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const
 const USAGE = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'claude-haiku-4-5' }
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
-type Ui = Awaited<ReturnType<Parameters<Parameters<typeof test>[1]>[0]['ui']['mount']>>
+type Ui = Mounted<'terminal', 'Pane'>
 
 // Answers every event the board's hooks pass on, standing in for the engine beneath the plugin,
 // and a project with an empty ticket folder, so opening the board lays out its five empty lanes
@@ -25,7 +26,7 @@ function engine(on: On) {
   })
 }
 
-async function step($: Parameters<Parameters<typeof test>[1]>[0], agentId: string) {
+async function step($: Engine, agentId: string) {
   for await (const chunk of $.turn.step({ turnId: 't', index: 0, model: 'claude-haiku-4-5', messageCount: 1, agentId })) void chunk
 }
 
@@ -37,9 +38,11 @@ async function hover(ui: Ui, tag: RegExp) {
   const rows = (await ui.findAll({ type: 'Text', in: 'stage' })).filter(t => t.children.some(c => typeof c === 'object'))
   const y = rows.findIndex(row => tag.test(row.text))
   expect(y).toBeGreaterThan(0)
-  const at = rows[y].text.search(tag)
-  const x = Array.from(rows[y].text.slice(0, at)).length
-  const onCard = rows[y].text[at - 1] === '│'
+  const row = rows[y]
+  if (row === undefined) throw new Error(`no row matches ${tag}`)
+  const at = row.text.search(tag)
+  const x = Array.from(row.text.slice(0, at)).length
+  const onCard = row.text[at - 1] === '│'
   await ui.pointer(onCard ? { type: 'move', x, y: y - 1, in: 'stage' } : { type: 'move', x: x - 2, y, in: 'stage' })
 }
 
@@ -63,7 +66,7 @@ test('a spawned agent shows as a named sprite, adds its tokens, and stays two mi
     // that lists what he spent.
     await $.command.run(OPEN)
     const desktop = () => $.ui.mount({ plugin: 'brigade', surface: 'desktop', component: 'Pane', requestId: 'brigade-board', props: PANE, viewport: { columns: 80, rows: 30 } })
-    const sourceOf = async (ui: Ui) => String(((await ui.find({ type: 'Svg' }))?.props as { source?: unknown } | undefined)?.source)
+    const sourceOf = async (ui: Mounted<'desktop', 'Pane'>) => String(((await ui.find({ type: 'Svg' }))?.props as { source?: unknown } | undefined)?.source)
     let ui = await desktop()
     expect(await sourceOf(ui)).toContain('Basil')
     expect(await sourceOf(ui)).toMatch(/<text [^>]*>[^<]*Basil[^<]*<\/text>/)
@@ -130,7 +133,7 @@ test('an agent never spawned is named by the files it writes', async ($, on) => 
 })
 
 // Opens the board on the terminal, ready to hover.
-async function board($: Parameters<Parameters<typeof test>[1]>[0]) {
+async function board($: Engine) {
   await $.command.run(OPEN)
   const ui = await $.ui.mount({ plugin: 'brigade', surface: 'terminal', component: 'Pane', requestId: 'brigade-board', props: PANE, viewport: { columns: 80, rows: 30 } })
   await ui.resize({ columns: 80, rows: 30, in: 'stage' })
@@ -223,7 +226,7 @@ function dishEngine(on: On, at: number) {
     return { value: [] }
   })
   on('session.usage', async () => ({ value: { startedAt: 0, context: { tokens: 0, window: 100000, percent: 0 }, rateLimits: [] } }))
-  on('command.register', async () => ({ value: {} }))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
   on('tool.call', async () => ({ result: 'ok' }))
   on('turn.step', async function* () {
     return { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE } as never
@@ -233,7 +236,7 @@ function dishEngine(on: On, at: number) {
 test('what an agent is doing shows on its card within a tick, for its whole life', async ($, on) => {
   const clock = mock.clock(on)
   dishEngine(on, await clock.now())
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   await $.command.run(OPEN)
   const ui = await $.ui.mount({ plugin: 'brigade', surface: 'terminal', component: 'Pane', requestId: 'brigade-board', props: PANE, viewport: { columns: 124, rows: 40 } })
   await ui.resize({ columns: 124, rows: 40, in: 'stage' })
@@ -264,8 +267,8 @@ test('what an agent is doing shows on its card within a tick, for its whole life
 test("the Planner's own tool calls show as what it is doing", async ($, on) => {
   const clock = mock.clock(on)
   engine(on)
-  on('command.register', async () => ({ value: {} }))
-  await $.session.start({ cwd: '/repo' }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
+  on('command.register', async ($$, e) => ({ value: { command: e.name } }))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true }).catch(err => expect(String(err)).toMatch(/no implementation for session\.start/))
   for await (const chunk of $.turn.step({ turnId: 't', index: 0, model: 'claude-opus-4-5', messageCount: 1 })) void chunk
   const ui = await board($)
   expect(await ui.find({ type: 'Text', text: /✦ Basil · planner/, in: 'stage' })).toBeDefined()

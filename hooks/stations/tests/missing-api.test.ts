@@ -7,6 +7,10 @@ import { register as whole } from '../../register'
 // missing feature off quietly. These tests run the real register() against an `on` that refuses
 // the newer events and a `$` that lacks the newer calls.
 
+// The test runner has the host's timers. The hooks API types leave them out, since a hooks module
+// has none. Here a timer lets the first tick finish against the old `$`.
+declare function setTimeout(callback: (value?: unknown) => void, ms: number): unknown
+
 type Hook = (...args: unknown[]) => unknown
 type Registered = { event: string; matcher: unknown; hook: Hook }
 
@@ -103,7 +107,8 @@ test('with the newer calls missing, the session starts and the guards still work
   // The first tick has run against the old $ without throwing; give it a moment to settle.
   await new Promise(resolve => setTimeout(resolve, 50))
 
-  const [guard] = hooks('tool.call').filter((_, i, all) => i === all.length - 1)
+  const guard = hooks('tool.call').at(-1)
+  if (guard === undefined) throw new Error('the module registered no tool.call hook')
   const forced = await guard($, { agentId: 'a1', tool: 'Bash', command: 'git branch -D brigade/x' }, nextFn().next)
   expect(String((forced as { deny?: string }).deny)).toMatch(/^Brigade refuses forced git cleanup/)
   const { next, calls } = nextFn()
