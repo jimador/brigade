@@ -40,6 +40,16 @@ try {
   if (!err || err.code !== 'ERR_MODULE_NOT_FOUND') throw err
 }
 
+// A trial's layout is checked against layoutFor in scripts/lib/arrays.mjs. It loads the same
+// way as quality.mjs, so a copy of this script without that file still checks everything but
+// a trial's layout, and a trial then fails with a problem saying the file is missing.
+let arraysLib = null
+try {
+  arraysLib = await import('./lib/arrays.mjs')
+} catch (err) {
+  if (!err || err.code !== 'ERR_MODULE_NOT_FOUND') throw err
+}
+
 // Pushes a problem and returns false when quality.mjs could not be loaded.
 function needQualityLib(problems, what) {
   if (qualityLib) return true
@@ -2165,10 +2175,64 @@ function readTrialRuns(file) {
 // A stand-in "discriminates" when it was shown to tell the designs apart.
 const discriminates = (s) => isObject(s) && (s.discriminates === 'yes' || s.discriminates === true)
 
-// One design trial's record (trials/<name>/trial.md). The enums always apply. Any verdict means
-// the trial ran, so its stand-in check and an approved run count must be on disk, and it may not
-// have run more than was approved. A keep also needs enough evidence: three stand-ins that tell
-// the designs apart, every property covered twice, and confirmation runs on a fractional layout.
+// The id of one stand-in entry in a trial, whether it is written as a bare name or an object.
+const standinId = (s) => (typeof s === 'string' ? s : isObject(s) && typeof s.id === 'string' ? s.id : null)
+
+// Reads the stand-in check output beside a trial and says what is wrong with it: every line that
+// starts with FAIL, and every stand-in with no "ok" line naming one of its items as <id>/<item>.
+function checkTrialCheck(text, standins, problems) {
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''))
+  for (const line of lines) {
+    if (line.startsWith('FAIL')) problems.push(`check.txt records a failed stand-in check: ${line.trimEnd()}`)
+  }
+  // brigade-trial check writes "ok", some spaces, then the stand-in and item as one word, so the
+  // id has to start a word there; "my-home-plan/" does not count for home-plan.
+  const passing = lines.filter((l) => /^ok\s/.test(l))
+  for (const id of standins.map(standinId).filter(Boolean)) {
+    const named = new RegExp(`(^|\\s)${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)
+    if (!passing.some((l) => named.test(l))) problems.push(`check.txt has no passing line for stand-in ${id}`)
+  }
+}
+
+// Reads plan.json beside a trial. Returns { runs } when it holds a runs list, { error } when it
+// is there but unusable, and null when it is not there at all.
+function readTrialPlan(file) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  try {
+    const plan = JSON.parse(text)
+    if (!isObject(plan) || !Array.isArray(plan.runs)) return { error: 'it holds no runs list' }
+    return { runs: plan.runs.filter(isObject) }
+  } catch (err) {
+    return { error: `it does not parse: ${err.message}` }
+  }
+}
+
+// A run's score, read the way brigade-trial read does: the first row for an id is the one that
+// counts, and it needs a finite number at metrics.score.value.
+function scoredRunIds(runs) {
+  const first = new Map()
+  for (const row of runs ? runs.rows : []) {
+    if (isObject(row) && typeof row.id === 'string' && !first.has(row.id)) first.set(row.id, row)
+  }
+  const scored = new Set()
+  for (const [id, row] of first) {
+    const v = isObject(row.metrics) && isObject(row.metrics.score) ? row.metrics.score.value : undefined
+    if (typeof v === 'number' && Number.isFinite(v)) scored.add(id)
+  }
+  return scored
+}
+
+// One design trial's record (trials/<name>/trial.md). The enums always apply, and the layout
+// and columns must be the ones the factors call for. Any verdict means the trial ran, so a
+// passing stand-in check and an approved run count must be on disk, and it may not have run more
+// than was approved. A keep also needs enough evidence: three stand-ins that tell the designs
+// apart, every property covered twice, a plan whose main runs were all scored, and a
+// confirmation that held (with its runs scored too, on an array layout).
 function checkTrial(file, text, problems) {
   if (!needQualityLib(problems, 'the trial')) return
   let fm
@@ -2185,21 +2249,40 @@ function checkTrial(file, text, problems) {
     if (!allowed.includes(fm[key])) problems.push(`invalid trial ${key}: ${fm[key]} (allowed: ${allowed.join('|')})`)
   }
 
+  // The layout is not a free choice: layoutFor picks it from the factors, and brigade-trial plans
+  // with that answer, so a declared layout that differs would describe runs that never happened.
   const layout = fm.layout
-  const factors = Array.isArray(fm.factors) ? fm.factors : []
-  if (TRIAL_LAYOUTS.includes(layout) && layout !== 'full') {
-    const columns = Array.isArray(fm.columns) ? fm.columns.length : 0
-    if (columns !== factors.length) {
-      problems.push(`trial columns must have one entry per factor on a ${layout} layout (found ${columns} columns for ${factors.length} factors)`)
+  if (fm.factors !== undefined && !arraysLib) {
+    problems.push('cannot check the trial layout: scripts/lib/arrays.mjs is missing beside brigade-validate')
+  } else if (fm.factors !== undefined) {
+    let want = null
+    try {
+      want = arraysLib.layoutFor(fm.factors)
+    } catch (err) {
+      problems.push(`factors: ${err.message}`)
+    }
+    if (want && layout !== undefined) {
+      // columns is optional, and a full layout has none.
+      const declared = fm.columns === undefined || fm.columns === null ? [] : Array.isArray(fm.columns) ? fm.columns : [fm.columns]
+      const same = layout === want.layout && declared.length === want.columns.length &&
+        declared.every((c, i) => String(c) === String(want.columns[i]))
+      if (!same) {
+        problems.push(`layout: ${layout} with columns [${declared.join(', ')}] does not match the factors, which need ${want.layout} with columns [${want.columns.join(', ')}]`)
+      }
     }
   }
 
   const verdict = fm.verdict
   if (!TRIAL_VERDICTS.includes(verdict) || verdict === 'pending') return
   const dir = path.dirname(path.resolve(file))
-  if (!fs.existsSync(path.join(dir, 'check.txt'))) {
+  const standins = Array.isArray(fm.standins) ? fm.standins : []
+  let checkText = null
+  try {
+    checkText = fs.readFileSync(path.join(dir, 'check.txt'), 'utf8')
+  } catch {
     problems.push(`trial verdict ${verdict} needs check.txt (the stand-in check output) beside the trial`)
   }
+  if (checkText !== null) checkTrialCheck(checkText, standins, problems)
   const approved = isObject(fm.cost) ? fm.cost.approved_runs : undefined
   const approvedOk = typeof approved === 'number' && approved > 0
   if (!approvedOk) problems.push(`trial verdict ${verdict} needs cost.approved_runs, a positive number (got ${approved ?? 'nothing'})`)
@@ -2209,7 +2292,6 @@ function checkTrial(file, text, problems) {
   }
   if (verdict !== 'keep') return
 
-  const standins = Array.isArray(fm.standins) ? fm.standins : []
   const telling = standins.filter(discriminates).length
   if (telling < 3) problems.push(`keep needs at least three stand-ins that discriminate (found ${telling})`)
   const properties = Array.isArray(fm.properties) ? fm.properties : []
@@ -2218,9 +2300,35 @@ function checkTrial(file, text, problems) {
     const keptBy = standins.filter((s) => isObject(s) && Array.isArray(s.keeps) && s.keeps.map(String).includes(String(id))).length
     if (keptBy < 2) problems.push(`keep needs property ${id} kept by at least two stand-ins (found ${keptBy})`)
   }
-  if (TRIAL_LAYOUTS.includes(layout) && layout !== 'full') {
-    const confirmed = runs && runs.rows.some((r) => isObject(r) && isObject(r.recipe) && r.recipe.phase === 'confirm')
-    if (!confirmed) problems.push(`keep on a ${layout} layout needs confirmation runs`)
+
+  // Every run the plan asked for must have been judged, or the verdict rests on missing results.
+  // A plan with no main runs at all has nothing to back a keep, so it fails too.
+  const plan = readTrialPlan(path.join(dir, 'plan.json'))
+  if (plan === null) problems.push('keep needs plan.json beside trial.md')
+  else if (plan.error) problems.push(`keep needs plan.json beside trial.md (${plan.error})`)
+  const planned = plan && plan.runs ? plan.runs : null
+  const scored = scoredRunIds(runs)
+  const tally = (phase) => {
+    const want = planned.filter((r) => r.phase === phase)
+    return { n: want.length, k: want.filter((r) => typeof r.id === 'string' && scored.has(r.id)).length }
+  }
+  if (planned) {
+    const main = tally('main')
+    if (main.n === 0 || main.k < main.n) problems.push(`keep needs every planned main run scored (${main.k} of ${main.n})`)
+  }
+  const confirmation = fm.confirmation
+  if (layout === 'full') {
+    // Running every combination leaves nothing to confirm, but a confirmation that was run must have held.
+    if (confirmation !== 'held' && confirmation !== 'not_needed') {
+      problems.push(`keep needs confirmation: held or not_needed (found ${confirmation ?? 'nothing'})`)
+    }
+  } else {
+    // An array layout only predicts the best setting, so a keep needs that prediction run and held.
+    if (confirmation !== 'held') problems.push(`keep on a ${layout} layout needs confirmation: held (found ${confirmation ?? 'nothing'})`)
+    if (planned) {
+      const confirm = tally('confirm')
+      if (confirm.n === 0 || confirm.k < confirm.n) problems.push(`keep needs every planned confirmation run scored (${confirm.k} of ${confirm.n})`)
+    }
   }
 }
 
@@ -2840,12 +2948,12 @@ function isRoadmapDir(dir) {
 }
 
 // A directory argument becomes the files inside it. A roadmap directory expands to its
-// files, a dish directory (it has PLAN.md or one of the artifact folders) to its artifacts,
+// files, a dish directory (it has PLAN.md, one of the artifact folders, or trials/) to its artifacts,
 // and any other directory to the *.md files directly inside it. Plain file arguments pass
 // through unchanged.
 function isDishDir(dir) {
   return fs.existsSync(path.join(dir, 'PLAN.md')) ||
-    ['briefs', 'reports', 'research', 'state', 'recipes'].some((sub) => fs.existsSync(path.join(dir, sub)))
+    ['briefs', 'reports', 'research', 'state', 'recipes', 'trials'].some((sub) => fs.existsSync(path.join(dir, sub)))
 }
 
 function expandArg(arg) {

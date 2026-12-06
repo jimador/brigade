@@ -942,19 +942,29 @@ Required: `trial`, `kind`, `design`, `fails_when`, `properties`, `factors`, `lay
 `min_effect`, `design_ref`, `columns`, `sources`, `confirm_setting`. A fresh declaration may
 carry `cost: { tokens_per_run: 90000 }` only, because the trial is declared before it is planned.
 
-Files beside `trial.md`: `plan.json`, `check.txt` (the stand-in check output) and `runs.jsonl`
-(a recipe ledger, one JSON row per run; a row's `recipe.phase` is `pilot`, `main` or `confirm`).
+Files beside `trial.md`: `plan.json` (the planned runs, each with an `id` and a `phase`),
+`check.txt` (the stand-in check output, one `ok` or `FAIL` line per `<stand-in>/<item>`) and
+`runs.jsonl` (a recipe ledger, one JSON row per run; a row's `recipe.phase` is `pilot`, `main`
+or `confirm`, and a scored row carries the run's `id` and a number at `metrics.score.value`).
+A run counts as scored when the first row with its `id` has that number, as `brigade-trial read`
+counts it.
 
 `brigade-validate` fails:
 
 - a `kind`, `layout`, `judging`, `verdict` or `confirmation` outside the values above;
-- a layout other than `full` whose `columns` does not hold exactly one entry per factor;
+- `factors` that `layoutFor` (`scripts/lib/arrays.mjs`) refuses, or a `layout` and `columns`
+  other than the ones it picks for them (`columns` may be left out for `full`);
 - any verdict but `pending` without `check.txt` beside the file, without a positive
   `cost.approved_runs`, or with more non-empty `runs.jsonl` lines than were approved (a line
   that does not parse still counts as a run);
+- any verdict but `pending` whose `check.txt` has a line starting `FAIL`, or no line starting
+  `ok` that names `<id>/` for some stand-in in `standins` (an empty file fails every stand-in);
 - `verdict: keep` with fewer than three stand-ins marked `discriminates: yes`, with a property
-  id that fewer than two stand-ins list in `keeps`, or, on a layout other than `full`, with no
-  `runs.jsonl` row whose `recipe.phase` is `confirm`.
+  id that fewer than two stand-ins list in `keeps`, without `plan.json`, or with a planned
+  `main` run left unscored (or none planned);
+- `verdict: keep` on a layout other than `full` unless `confirmation: held` and every planned
+  `confirm` run is scored, with at least one planned; on `full`, unless `confirmation` is `held`
+  or `not_needed`.
 
 Body sections, in order: `## Design under trial`, `## Stand-ins`, `## Layout and cost`,
 `## Results`, `## Strain`, `## Changed as a result`, `## Still open`, `## Verdict`.
