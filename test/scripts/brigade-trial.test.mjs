@@ -12,13 +12,24 @@
 //   P5  the pilot stops at 12 runs, and stand-ins are found under the --standins folder
 //   P6  plan --json adds the counts and the token guess
 //   U1  an unknown command or a missing argument is a usage error (exit 2)
+//   Q1  check proves both queue-on-disk items: reference 8/8 and reference 7/7
+//   J1  judge scores a build and appends its row through brigade-ledger, so the file still lints
+//   J2  judge refuses a missing plan, an unknown run, a repeat run, a missing approval and a full one
+//   J3  judge hands the row to brigade-ledger with exactly the agreed arguments and never writes it itself
+//   J4  two judges racing for the last approved run record exactly one row
+//   J5  a judge that exits 2 or prints a bad line stops judge with exit 2 and no row
+//   R1  read prints the scored fixture's lines, checked by hand, and the same numbers as --json
+//   R2  read refuses to rank while a main run is missing; a missing pilot run does not matter
+//   R3  read flags a factor whose direction differs between models
+//   R4  read prints the confirmation line when confirm rows exist, and says when it does not hold
+//   E1  plan, approve, build and judge every run, then read ranks without refusing
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -298,9 +309,419 @@ test('P6 plan --json prints plan.json plus the counts and the token guess', () =
 })
 
 test('U1 an unknown command or a missing argument is a usage error', () => {
-  for (const args of [[], ['judge'], ['check'], ['plan'], ['check', FIXTURES, '--bogus'], ['check', FIXTURES, '--out']]) {
+  for (const args of [[], ['judge'], ['judge', 'a', 'b'], ['read'], ['read', 'a', 'b'], ['check'], ['plan'], ['check', FIXTURES, '--bogus'], ['check', FIXTURES, '--out']]) {
     const r = run(args)
     assert.equal(r.status, 2, args.join(' ') + ': ' + r.stdout + r.stderr)
     assert.match(r.stderr, /usage: brigade-trial check/)
   }
+})
+
+// ---- the queue-on-disk stand-in ----
+
+test('Q1 check proves both queue-on-disk items with full-marks references', () => {
+  const r = run(['check', path.join('evals', 'standins', 'queue-on-disk')])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(r.lines.length, 2, r.stdout)
+  assert.match(r.lines[0], /^ok   queue-on-disk\/1-retry-budget   base \d+\/8, reference 8\/8, weak \d+\/8$/)
+  assert.match(r.lines[1], /^ok   queue-on-disk\/2-resume-after-crash   base \d+\/7, reference 7\/7, weak \d+\/7$/)
+})
+
+// ---- judge ----
+
+const LEDGER = path.join(ROOT, 'scripts', 'brigade-ledger')
+const readRows = (dir) => {
+  const file = path.join(dir, 'runs.jsonl')
+  if (!fs.existsSync(file)) return []
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+}
+
+// Builds the pair stand-in in a fresh folder and lays an item's reference or weak answer over it
+// when asked, the way a finished run would leave it.
+function buildPair(dir, answer) {
+  const work = fs.mkdtempSync(path.join(tempDir(), 'build-'))
+  const pair = path.join(dir, 'standins', 'pair')
+  const b = spawnSync('sh', [path.join(pair, 'build.sh')], { cwd: work, encoding: 'utf8' })
+  assert.equal(b.status, 0, b.stdout + b.stderr)
+  if (answer) fs.cpSync(path.join(pair, 'items', answer.item, answer.side), work, { recursive: true })
+  return work
+}
+
+// The one-factor trial, planned: 4 pilot and 4 main runs on pair with model mid, 8 approved.
+function plannedOneFactor() {
+  const dir = fixtures()
+  const trial = path.join(dir, 'trials', 'one-factor', 'trial.md')
+  assert.equal(run(['plan', trial]).status, 0)
+  return { dir, trial, trialDir: path.dirname(trial) }
+}
+
+test('J1 judge scores a build and appends its row through brigade-ledger', () => {
+  const { dir, trialDir } = plannedOneFactor()
+  const ref = buildPair(dir, { item: '1-sum', side: 'reference' })
+  const r = run(['judge', trialDir, 'm-2-pair-1-sum-mid-1', ref, '--tokens', '81234'])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(r.stdout, 'recorded m-2-pair-1-sum-mid-1: score 3/3\n')
+  const weak = buildPair(dir, { item: '2-max', side: 'weak' })
+  const w = run(['judge', trialDir, 'p-1-pair-2-max-mid-1', weak])
+  assert.equal(w.status, 0, w.stdout + w.stderr)
+  assert.equal(w.stdout, 'recorded p-1-pair-2-max-mid-1: score 2/3\n')
+
+  const rows = readRows(trialDir)
+  assert.equal(rows.length, 2)
+  const tool = 'pair/judge.sh'
+  const m = (value, unit) => ({ value, unit, tool, tool_version: '1' })
+  assert.match(rows[0].hash, /^sha256:[0-9a-f]{64}$/)
+  assert.deepEqual({ ...rows[0], hash: 'x' }, {
+    id: 'm-2-pair-1-sum-mid-1', hash: 'x',
+    recipe: { 'set-shape': 'fragment', standin: 'pair', item: '1-sum', model: 'mid', repeat: 1, phase: 'main', setting: 2 },
+    parent: null, delta: [], experiment: 'one-factor', vary: ['set-shape'],
+    metrics: { score: m(1, 'share'), passed: m(3, 'checks'), total: m(3, 'checks'), valid: m(1, 'flag'), tokens: m(81234, 'tokens') },
+  })
+  // 2 of 3 is 0.6667 to four places; no --tokens means no tokens metric.
+  assert.deepEqual(rows[1].metrics, { score: m(0.6667, 'share'), passed: m(2, 'checks'), total: m(3, 'checks'), valid: m(1, 'flag') })
+  assert.equal(rows[1].recipe.phase, 'pilot')
+  const lint = spawnSync(process.execPath, [LEDGER, 'lint', path.join(trialDir, 'runs.jsonl')], { encoding: 'utf8' })
+  assert.equal(lint.status, 0, lint.stdout + lint.stderr)
+  assert.equal(lint.stdout, 'ok: 2 rows, 1 experiments\n')
+  // No lock file is left behind.
+  assert.ok(!fs.existsSync(path.join(trialDir, 'runs.jsonl.lock')))
+})
+
+test('J2 judge refuses a missing plan, an unknown or repeat run, and a missing or used-up approval', () => {
+  const { dir, trial, trialDir } = plannedOneFactor()
+  const build = buildPair(dir, { item: '1-sum', side: 'reference' })
+  const refused = (args, pattern, rows) => {
+    const r = run(['judge', ...args])
+    assert.equal(r.status, 1, args.join(' ') + ': ' + r.stdout + r.stderr)
+    assert.equal(r.stdout, '')
+    assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr)
+    assert.match(r.stderr, pattern)
+    assert.equal(readRows(trialDir).length, rows)
+  }
+  const noPlan = path.join(dir, 'trials', 'demo')
+  refused([noPlan, 'm-1-pair-1-sum-small-1', build], /no plan\.json in .*demo: run brigade-trial plan first/, 0)
+  refused([trialDir, 'm-9-pair-1-sum-mid-1', build], /run m-9-pair-1-sum-mid-1 is not in .*plan\.json/, 0)
+  assert.equal(run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build]).status, 0)
+  refused([trialDir, 'm-1-pair-1-sum-mid-1', build], /run m-1-pair-1-sum-mid-1 is already recorded in runs\.jsonl/, 1)
+  // An approval that is not there yet.
+  setKey(trial, 'cost', '{ tokens_per_run: 90000 }')
+  refused([trialDir, 'm-2-pair-1-sum-mid-1', build], /trial\.md has no cost\.approved_runs/, 1)
+  // An approval already used up: one run approved and one recorded.
+  setKey(trial, 'cost', '{ tokens_per_run: 90000, approved_runs: 1, approved_at: 2026-12-06T14:20:00Z }')
+  refused([trialDir, 'm-2-pair-1-sum-mid-1', build], /runs\.jsonl already holds 1 runs and only 1 were approved/, 1)
+  // A line that does not parse still counts as a run, as brigade-validate counts it.
+  setKey(trial, 'cost', '{ tokens_per_run: 90000, approved_runs: 2, approved_at: 2026-12-06T14:20:00Z }')
+  fs.appendFileSync(path.join(trialDir, 'runs.jsonl'), 'not json\n')
+  const r = run(['judge', trialDir, 'm-2-pair-1-sum-mid-1', build])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stderr, /already holds 2 runs and only 2 were approved/)
+})
+
+test('J3 judge hands the row to brigade-ledger with the agreed arguments and never writes it itself', () => {
+  const { dir, trialDir } = plannedOneFactor()
+  // A copy of the script beside a stand-in brigade-ledger that only records how it was called.
+  const scripts = path.join(tempDir(), 'scripts')
+  fs.mkdirSync(scripts)
+  fs.copyFileSync(SCRIPT, path.join(scripts, 'brigade-trial'))
+  fs.copyFileSync(path.join(ROOT, 'scripts', 'package.json'), path.join(scripts, 'package.json'))
+  fs.symlinkSync(path.join(ROOT, 'scripts', 'lib'), path.join(scripts, 'lib'))
+  const calls = path.join(tempDir(), 'calls.json')
+  fs.writeFileSync(path.join(scripts, 'brigade-ledger'), [
+    "import fs from 'node:fs'",
+    'const args = process.argv.slice(2)',
+    "const read = (flag) => JSON.parse(fs.readFileSync(args[args.indexOf(flag) + 1], 'utf8'))",
+    "fs.writeFileSync(process.env.CALLS, JSON.stringify({ args, recipe: JSON.parse(fs.readFileSync(args[2], 'utf8')), metrics: read('--metrics') }))",
+    "if (process.env.REFUSE) { console.error('brigade-ledger: no room'); process.exit(1) }",
+  ].join('\n') + '\n')
+  const build = buildPair(dir, { item: '2-max', side: 'reference' })
+  const judge = (env) => {
+    const r = spawnSync(process.execPath, [path.join(scripts, 'brigade-trial'), 'judge', trialDir, 'm-1-pair-2-max-mid-1', build],
+      { cwd: ROOT, encoding: 'utf8', env: { ...process.env, CALLS: calls, ...env } })
+    return r
+  }
+  const r = judge({})
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const call = JSON.parse(fs.readFileSync(calls, 'utf8'))
+  const [cmd, ledger, recipeFile, ...flags] = call.args
+  assert.equal(cmd, 'append')
+  assert.equal(ledger, path.join(trialDir, 'runs.jsonl'))
+  assert.match(path.basename(recipeFile), /^recipe\.json$/)
+  assert.deepEqual(flags.slice(0, 7), ['--experiment', 'one-factor', '--id', 'm-1-pair-2-max-mid-1', '--vary', 'set-shape', '--metrics'])
+  assert.equal(flags.length, 8)
+  assert.deepEqual(call.recipe, { 'set-shape': 'whole-kind', standin: 'pair', item: '2-max', model: 'mid', repeat: 1, phase: 'main', setting: 1 })
+  assert.equal(call.metrics.score.value, 1)
+  // The stand-in ledger wrote nothing, and neither did judge.
+  assert.ok(!fs.existsSync(path.join(trialDir, 'runs.jsonl')))
+  // The temp recipe and metrics files are gone afterwards.
+  assert.ok(!fs.existsSync(recipeFile))
+  // When the ledger refuses, judge refuses too and says why.
+  const no = judge({ REFUSE: '1' })
+  assert.equal(no.status, 1, no.stdout + no.stderr)
+  assert.match(no.stderr, /brigade-ledger did not record run m-1-pair-2-max-mid-1: brigade-ledger: no room/)
+  assert.equal(no.stdout, '')
+})
+
+// Runs the script without waiting, so two judges can be in flight at once.
+function runAsync(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: ROOT })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (d) => { stdout += d })
+    child.stderr.on('data', (d) => { stderr += d })
+    child.on('close', (status) => resolve({ status, stdout, stderr }))
+  })
+}
+
+test('J4 two judges racing for the last approved run record exactly one row', async () => {
+  const { dir, trial, trialDir } = plannedOneFactor()
+  setKey(trial, 'cost', '{ tokens_per_run: 90000, approved_runs: 1, approved_at: 2026-12-06T14:20:00Z }')
+  const build = buildPair(dir, { item: '1-sum', side: 'reference' })
+  for (let round = 0; round < 3; round++) {
+    fs.rmSync(path.join(trialDir, 'runs.jsonl'), { force: true })
+    const results = await Promise.all([
+      runAsync(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build]),
+      runAsync(['judge', trialDir, 'm-2-pair-1-sum-mid-1', build]),
+    ])
+    assert.deepEqual(results.map((r) => r.status).sort(), [0, 1], JSON.stringify(results))
+    assert.match(results.find((r) => r.status === 1).stderr, /already holds 1 runs and only 1 were approved/)
+    assert.equal(readRows(trialDir).length, 1)
+  }
+})
+
+test('J5 a judge that exits 2 or prints a bad line stops judge with exit 2 and no row', () => {
+  const { dir, trialDir } = plannedOneFactor()
+  const build = buildPair(dir, null)
+  const judgeSh = path.join(dir, 'standins', 'pair', 'judge.sh')
+  fs.writeFileSync(judgeSh, '#!/bin/sh\necho "no cases for $1" >&2\nexit 2\n')
+  const exit2 = run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build])
+  assert.equal(exit2.status, 2, exit2.stdout + exit2.stderr)
+  assert.match(exit2.stderr, /judge\.sh exited 2 on the build folder: no cases for 1-sum/)
+  fs.writeFileSync(judgeSh, '#!/bin/sh\necho "$1 passed most of them"\n')
+  const garbled = run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build])
+  assert.equal(garbled.status, 2, garbled.stdout + garbled.stderr)
+  assert.match(garbled.stderr, /judge\.sh printed "1-sum passed most of them" on the build folder/)
+  assert.ok(!fs.existsSync(path.join(trialDir, 'runs.jsonl')))
+  // A bad --tokens value or a build folder that is not there is a usage error.
+  assert.equal(run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build, '--tokens', 'lots']).status, 2)
+  assert.equal(run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', path.join(dir, 'nowhere')]).status, 2)
+})
+
+// ---- read ----
+
+// The scored fixture: wording [plain, numbered] x tone [calm, urgent] on full, stand-in pair
+// (items 1-sum, 2-max, 3 checks each), models small and mid, repeats 2. runs.jsonl was written by
+// brigade-ledger and holds 4 pilot rows and all 32 main rows, scored by one rule:
+//   pair/1-sum on mid scores 3/3 every time (the ceiling cell);
+//   any other run with plain wording scores 1/3 on repeat 1 and 2/3 on repeat 2;
+//   any other run with numbered wording scores 2/3 on repeat 1 and 3/3 on repeat 2.
+// Scores are stored to four places (0.3333, 0.6667, 1), which moves nothing below by a point.
+const SCORED_LINES = [
+  // Every one of 1-sum on mid's 8 main runs scored 1, so it is set aside: 24 main runs remain,
+  // 12 at each level of each factor.
+  'cannot show a difference: pair/1-sum on mid (every run scored full marks)',
+  // wording: numbered holds six 2/3 and six 1, mean 5/6; plain holds six 1/3 and six 2/3, mean 1/2.
+  // diff = 5/6 - 1/2 = 1/3, so +33. Each side's values sit 1/6 either side of its mean, so the
+  // sample variance is 12 x (1/6)^2 / 11 = 1/33, and noise = 2 x sqrt(1/33/12 + 1/33/12)
+  // = 2 x sqrt(1/198) = 0.142, so 14. Within small, within mid and within pair the same split
+  // gives 1/3 again. 0.33 is over the 0.15 bar and over the noise: holds.
+  'factor wording: +33 points, noise +/-14 (12 against 12 runs) | small +33, mid +33, pair +33 | holds',
+  // tone: urgent and calm each hold three 1/3, six 2/3 and three 1, mean 2/3, so diff = 0.
+  // Variance = 6 x (1/3)^2 / 11 = 2/33, noise = 2 x sqrt(2/33/12 x 2) = 2 x sqrt(1/99) = 0.201, so 20.
+  'factor tone: +0 points, noise +/-20 (12 against 12 runs) | small +0, mid +0, pair +0 | below the bar',
+  // Settings 1 and 2 are plain: every remaining group means (1/3 + 2/3) / 2 = 50%. Settings 3 and
+  // 4 are numbered: (2/3 + 1) / 2 = 83%. On a tie the first group in plan order, pair/small, is named.
+  'setting 1 11: mean 50%, worst 50% at pair/small',
+  'setting 2 12: mean 50%, worst 50% at pair/small',
+  'setting 3 21: mean 83%, worst 83% at pair/small',
+  'setting 4 22: mean 83%, worst 83% at pair/small',
+]
+
+const scoredDir = () => path.join(fixtures(), 'trials', 'scored')
+
+test('R1 read prints the scored fixture lines checked by hand, and --json gives the same numbers', () => {
+  const dir = scoredDir()
+  const r = run(['read', dir])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.deepEqual(r.lines, SCORED_LINES)
+  // The fixture ledger is a real one: brigade-ledger lints it clean.
+  const lint = spawnSync(process.execPath, [LEDGER, 'lint', path.join(dir, 'runs.jsonl')], { encoding: 'utf8' })
+  assert.equal(lint.stdout, 'ok: 36 rows, 1 experiments\n')
+
+  const j = run(['read', dir, '--json'])
+  assert.equal(j.status, 0, j.stderr)
+  const out = JSON.parse(j.stdout)
+  assert.deepEqual(Object.keys(out), ['missing', 'excluded', 'factors', 'settings', 'confirmation'])
+  assert.equal(out.missing, 0)
+  assert.deepEqual(out.excluded, [{ standin: 'pair', item: '1-sum', model: 'mid', every: 'full marks' }])
+  assert.equal(out.factors.length, 2)
+  const [wording, tone] = out.factors
+  assert.deepEqual(Object.keys(wording), ['id', 'level', 'diff', 'noise', 'n_a', 'n_b', 'per', 'mixed', 'call'])
+  assert.equal(wording.id, 'wording')
+  assert.equal(wording.level, 'numbered')
+  assert.ok(Math.abs(wording.diff - 1 / 3) < 0.001, String(wording.diff))
+  assert.ok(Math.abs(wording.noise - 2 * Math.sqrt(1 / 198)) < 0.001, String(wording.noise))
+  assert.deepEqual([wording.n_a, wording.n_b, wording.mixed, wording.call], [12, 12, null, 'holds'])
+  assert.deepEqual(wording.per.map((p) => p.condition), ['small', 'mid', 'pair'])
+  assert.deepEqual([tone.diff, tone.call], [0, 'below the bar'])
+  assert.deepEqual(out.settings[0], { setting: 1, digits: '11', mean: 0.5, worst: 0.5, worst_at: 'pair/small' })
+  assert.equal(out.confirmation, null)
+})
+
+// Drops the rows whose id matches from a trial's runs.jsonl.
+function dropRows(dir, match) {
+  const file = path.join(dir, 'runs.jsonl')
+  const kept = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l && !match.test(JSON.parse(l).id))
+  fs.writeFileSync(file, kept.join('\n') + '\n')
+}
+
+test('R2 read refuses to rank while a main run is missing, and ignores a missing pilot run', () => {
+  const dir = scoredDir()
+  dropRows(dir, /^p-1-pair-1-sum-small-1$/)
+  assert.equal(run(['read', dir]).status, 0)
+  dropRows(dir, /^m-3-pair-2-max-mid-2$/)
+  const r = run(['read', dir])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.equal(r.stdout, 'missing 1 of 32 planned main runs; no ranking\n')
+  const j = run(['read', dir, '--json'])
+  assert.equal(j.status, 1)
+  assert.deepEqual(JSON.parse(j.stdout), { missing: 1, excluded: [], factors: [], settings: [], confirmation: null })
+  // No runs at all is every main run missing.
+  fs.rmSync(path.join(dir, 'runs.jsonl'))
+  assert.equal(run(['read', dir]).stdout, 'missing 32 of 32 planned main runs; no ranking\n')
+  // Without a plan there is nothing to read against.
+  fs.rmSync(path.join(dir, 'plan.json'))
+  const none = run(['read', dir])
+  assert.equal(none.status, 1)
+  assert.match(none.stderr, /no plan\.json in/)
+})
+
+// Rewrites the score of every row whose run the rule gives a number of checks passed (out of 3).
+// read only looks at metrics.score, and the hash covers the recipe alone, so the rows still lint.
+function rescore(dir, passedOf) {
+  const file = path.join(dir, 'runs.jsonl')
+  const rows = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  for (const row of rows) {
+    const passed = passedOf(row.recipe)
+    if (passed === undefined) continue
+    row.metrics.passed.value = passed
+    row.metrics.score.value = Math.round((passed / 3) * 1e4) / 1e4
+  }
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+}
+
+test('R3 read flags a factor that moves one model up and the other down', () => {
+  const dir = scoredDir()
+  // Wording now does nothing. Urgent tone helps small and hurts mid by the same third:
+  //   small: calm scores 1/3 then 2/3 by repeat, urgent 2/3 then 1;
+  //   mid (2-max; 1-sum on mid stays at the ceiling): calm 2/3 then 1, urgent 1/3 then 2/3.
+  rescore(dir, (rc) => {
+    if (rc.item === '1-sum' && rc.model === 'mid') return 3
+    const up = (rc.model === 'small') === (rc.tone === 'urgent')
+    return up ? rc.repeat + 1 : rc.repeat
+  })
+  const r = run(['read', dir])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.deepEqual(r.lines, [
+    'cannot show a difference: pair/1-sum on mid (every run scored full marks)',
+    // Each wording level holds three 1/3, six 2/3 and three 1, as tone did in R1: +0, noise 20.
+    'factor wording: +0 points, noise +/-20 (12 against 12 runs) | small +0, mid +0, pair +0 | below the bar',
+    // urgent: small's 8 runs are four 2/3 and four 1, mid's 4 are two 1/3 and two 2/3, so the sum
+    // is 26/3 and the mean 13/18. calm: small four 1/3 and four 2/3, mid two 2/3 and two 1, mean
+    // 11/18. diff = 2/18 = 0.111, so +11. Both sides' squared distances from their means add to
+    // 204/324, so each variance is 204/324/11 = 0.0572 and noise = 2 x sqrt(2 x 0.0572 / 12)
+    // = 0.195, so 20. Within small: 5/6 - 1/2 = +33; within mid: 1/2 - 5/6 = -33; pair is the
+    // whole, +11. Small is up by more than the bar and mid down by more than it, so the call
+    // carries the mixed-direction warning in front of "below the bar".
+    'factor tone: +11 points, noise +/-20 (12 against 12 runs) | small +33, mid -33, pair +11 | mixed direction (small up; mid down); below the bar',
+    // Setting 1 (plain, calm): small's four runs mean 1/2, mid's two mean 5/6; overall 11/18 = 61%.
+    // Setting 2 (plain, urgent): small 5/6, mid 1/2; overall 13/18 = 72%, worst now mid.
+    'setting 1 11: mean 61%, worst 50% at pair/small',
+    'setting 2 12: mean 72%, worst 50% at pair/mid',
+    'setting 3 21: mean 61%, worst 50% at pair/small',
+    'setting 4 22: mean 72%, worst 50% at pair/mid',
+  ])
+  const tone = JSON.parse(run(['read', dir, '--json']).stdout).factors[1]
+  assert.deepEqual(tone.mixed, { up: ['small'], down: ['mid'] })
+})
+
+// Adds confirmation runs of setting 4 against setting 1 to the scored plan, laid out as plan lays
+// them out, and records a row for each with the given number of checks passed (out of 3).
+function addConfirm(dir, passedOf) {
+  const planFile = path.join(dir, 'plan.json')
+  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'))
+  const added = []
+  for (const n of [4, 1]) {
+    const set = plan.settings[n - 1]
+    for (const item of ['1-sum', '2-max']) {
+      for (const model of ['small', 'mid']) {
+        for (const repeat of [1, 2]) {
+          added.push({ id: ['c', n, 'pair', item, model, repeat].join('-'), phase: 'confirm', setting: n, levels: set.levels, standin: 'pair', item, model, repeat })
+        }
+      }
+    }
+  }
+  plan.runs.push(...added)
+  fs.writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n')
+  const rows = added.map((run) => {
+    const passed = run.item === '1-sum' && run.model === 'mid' ? 3 : passedOf(run)
+    return { id: run.id, recipe: { ...run.levels, phase: 'confirm' }, metrics: { score: { value: Math.round((passed / 3) * 1e4) / 1e4, unit: 'share', tool: 'pair/judge.sh', tool_version: '1' } } }
+  })
+  fs.appendFileSync(path.join(dir, 'runs.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+}
+
+test('R4 read prints the confirmation line when confirm rows exist', () => {
+  // The main runs predict setting 4 (numbered) beats setting 1 (plain) by a third.
+  // Confirmation scores the way the main runs did: setting 4 gets 2/3 then 1 by repeat, setting 1
+  // gets 1/3 then 2/3. With 1-sum on mid set aside, 6 runs each side: means 5/6 and 1/2, diff
+  // +33. Each side sits 1/6 either side of its mean: variance 6 x (1/6)^2 / 5 = 1/30, noise =
+  // 2 x sqrt(1/30/6 x 2) = 2 x sqrt(1/90) = 0.211, so 21. Same direction, over the bar and the
+  // noise: holds.
+  const dir = scoredDir()
+  addConfirm(dir, (run) => (run.setting === 4 ? run.repeat + 1 : run.repeat))
+  const r = run(['read', dir])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.deepEqual(r.lines.slice(0, -1), SCORED_LINES)
+  assert.equal(r.lines.at(-1), 'confirmation: setting 4 against setting 1: +33 points, noise +/-21: holds')
+  const c = JSON.parse(run(['read', dir, '--json']).stdout).confirmation
+  assert.deepEqual([c.setting, c.n_a, c.n_b, c.holds], [4, 6, 6, true])
+
+  // Turned the other way round, the confirmation contradicts the main runs and does not hold.
+  const flipped = scoredDir()
+  addConfirm(flipped, (run) => (run.setting === 4 ? run.repeat : run.repeat + 1))
+  const f = run(['read', flipped])
+  assert.equal(f.status, 0, f.stdout + f.stderr)
+  assert.equal(f.lines.at(-1), 'confirmation: setting 4 against setting 1: -33 points, noise +/-21: does not hold')
+})
+
+// ---- the whole loop ----
+
+test('E1 plan, approve, build and judge every planned run, then read ranks', () => {
+  const dir = fixtures()
+  const trial = path.join(dir, 'trials', 'demo', 'trial.md')
+  const trialDir = path.dirname(trial)
+  const planned = run(['plan', trial])
+  assert.equal(planned.status, 0, planned.stdout + planned.stderr)
+  assert.ok(planned.lines.includes("not approved: record the operator's yes in trial.md (cost.approved_runs, cost.approved_at) before any run"))
+  // The operator says yes to the 44 runs the plan priced.
+  setKey(trial, 'cost', '{ tokens_per_run: 90000, approved_runs: 44, approved_at: 2026-12-06T15:00:00Z }')
+  const plan = readPlan(trial)
+  assert.equal(plan.runs.length, 36)
+  // Runs with one-per-sentence steps get the item's reference answer, the rest stay as built.
+  for (const r of plan.runs) {
+    const careful = r.levels.steps_style === 'one-per-sentence'
+    const build = buildPair(dir, careful ? { item: r.item, side: 'reference' } : null)
+    const j = run(['judge', trialDir, r.id, build, '--tokens', '90000'])
+    assert.equal(j.status, 0, r.id + ': ' + j.stdout + j.stderr)
+    assert.equal(j.stdout, 'recorded ' + r.id + ': score ' + (careful ? 3 : 0) + '/3\n')
+    fs.rmSync(build, { recursive: true, force: true })
+  }
+  const lint = spawnSync(process.execPath, [LEDGER, 'lint', path.join(trialDir, 'runs.jsonl')], { encoding: 'utf8' })
+  assert.equal(lint.stdout, 'ok: 36 rows, 1 experiments\n')
+  const r = run(['read', trialDir])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.ok(!r.stdout.includes('no ranking'))
+  // Every main run with careful steps scored 1 and every other scored 0: +100 points, no noise.
+  assert.equal(r.lines[0], 'factor steps_style: +100 points, noise +/-0 (16 against 16 runs) | small +100, mid +100, pair +100 | holds')
+  assert.equal(r.lines.filter((l) => l.startsWith('factor ')).length, 4)
+  assert.equal(r.lines.filter((l) => l.startsWith('setting ')).length, 8)
 })
