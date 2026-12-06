@@ -211,7 +211,7 @@ test('files Brigade writes into a dish folder are not reported as unknown', () =
   const fx = makeRepo()
   const dir = makeDish(fx)
   const files = ['events.jsonl', 'pr-body.md', 'lesson-proposal.md', 'bar.md', 'CONTEXT.md', 'INTENT.md', 'DESIGN.md', 'plan.html', 'analyst.md']
-  const folders = ['champions', 'compare', 'recipes', 'prototypes', 'briefs', 'packets', 'state', 'research']
+  const folders = ['champions', 'compare', 'recipes', 'prototypes', 'trials', 'briefs', 'packets', 'state', 'research']
   for (const f of files) fs.writeFileSync(path.join(dir, f), 'x\n')
   for (const d of folders) fs.mkdirSync(path.join(dir, d))
   // The steward keeps a cook's original beside a rebuilt report; it lives under reports/.
@@ -222,4 +222,18 @@ test('files Brigade writes into a dish folder are not reported as unknown', () =
   const unknown = dry.json.kept.filter((k) => k.reason === 'unknown').map((k) => path.basename(k.path))
   assert.deepEqual(unknown, ['notes.txt'])
   assert.ok(!dry.json.would_remove.some((r) => r.path.startsWith(dir + path.sep)), 'nothing in the record is removable')
+})
+
+test('a trials folder with trial records is kept as durable, not unknown', () => {
+  const fx = makeRepo()
+  const dir = makeDish(fx)
+  fs.mkdirSync(path.join(dir, 'trials', 'cache-warm'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'trials', 'cache-warm', 'trial.md'), 'trial\n')
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'not ours\n')
+  const dry = run(fx, ['--dish', SLUG])
+  assert.equal(dry.code, 0, dry.err)
+  // Only the stray file is unknown; the trial record is part of the durable record.
+  const unknown = dry.json.kept.filter((k) => k.reason === 'unknown').map((k) => path.basename(k.path))
+  assert.deepEqual(unknown, ['notes.txt'])
+  assert.ok(!dry.json.would_remove.some((r) => r.path.startsWith(path.join(dir, 'trials') + path.sep)), 'trial records are not removable')
 })

@@ -67,7 +67,7 @@ const SCRATCH = ['runs', 'frames', 'tmp', 'scratch']
 const DURABLE = new Set(['PLAN.md', 'plan.html', 'INTENT.md', 'ABANDONED', 'DESIGN.md', 'CONTEXT.md', 'analyst.md',
   'events.jsonl', 'pr-body.md', 'lesson-proposal.md', 'bar.md',
   'briefs', 'packets', 'reports', 'state', 'research', 'processes.jsonl',
-  'recipes', 'champions', 'compare', 'prototypes'])
+  'recipes', 'champions', 'compare', 'prototypes', 'trials'])
 
 function die(message) {
   console.error('brigade-busser: ' + message)
