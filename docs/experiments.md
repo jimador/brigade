@@ -26,7 +26,42 @@ Each entry is a level-3 heading in the form `### E-NNN <title>`, followed by:
 - result: the actual number(s), or `pending` before the run lands
 - decision: adopt | reject | keep watching
 - evidence: path to the local artifact backing the numbers
+- trial: path to the trial record
+- layout: full | L8 | L9, with the columns
+- conditions: stand-ins and models
+- noise: the noise line beside the deciding difference
 ```
+
+## Design trials
+
+A design is a thing Brigade builds to shape its own work: an interface, a prompt rule, or a
+process. Before anyone trusts one, it gets built more than once. One build is a guess, two
+builds show the strain, and three builds are the first point where it can be trusted. So run a
+design trial, not a two-arm comparison, when you are still deciding whether a design holds up
+across different kinds of work.
+
+Each build is tried on a small stand-in problem. The stand-ins should differ on purpose. Each
+one says which properties of the real work it keeps and which it drops. Before any run is
+spent on a stand-in, it must pass `brigade-trial check`: the untouched build scores below
+full, the reference scores full, and a hasty answer scores below the reference.
+
+Score the runs with graded judges, not pass or fail. Each run is scored as k of n hidden
+checks passed. In a simulation of 4,000 made-up trials, 48 graded runs found a real 25-point
+effect 93% of the time, where 48 pass-or-fail runs found it 43% of the time once the noise line
+was applied, and needed about 192 runs to reach 93%.
+
+When a trial has three or more factors, put them on a fixed array. An array reads every
+factor's effect from every run. The model and the stand-in are conditions, not factors. Small
+arrays mix two-factor effects into the columns that `brigade-trial plan` names, so an array
+result is not adopted until a confirmation run of the predicted best setting, against today's
+setup, holds outside the noise.
+
+Every trial shows its run count and its cost before the first run, and the operator's yes is
+recorded. Sixty runs is the cap unless the entry gives a stated reason for going over.
+
+The trial record lives at `trials/<name>/trial.md`. It holds the strain: what each build could
+not express, what it worked around, what the design accepted that did nothing, what was easy,
+and what it broke.
 
 ## Log
 
