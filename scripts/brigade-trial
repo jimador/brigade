@@ -14,7 +14,8 @@
 //          when check.txt beside trial.md shows the run's stand-in item passing. The row is
 //          always written by brigade-ledger, so the ledger's own checks guard every row.
 //   read   says, for each factor, how far the score moved and whether that is more than the
-//          noise between runs. It refuses to rank anything while a main run is missing.
+//          noise between runs. It refuses to rank anything while a main run is missing or a
+//          recorded run no longer matches plan.json, and makes no call without two runs a side.
 //
 // Usage:
 //   brigade-trial check <standin dir>... [--out <file>] [--json]
@@ -713,15 +714,20 @@ const EPS = 1e-9
 const atLeast = (x, bar) => x >= bar - EPS
 
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
-// Sample variance: divide by n - 1, and call it 0 when there are fewer than two values.
+// Sample variance: divide by n - 1. Only called with two or more values.
 function sampleVariance(xs) {
-  if (xs.length < 2) return 0
   const m = mean(xs)
   return xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1)
 }
 // Two standard errors of the difference between two means: a rough line below which a
-// difference could be just run-to-run noise.
-const noiseBetween = (a, b) => 2 * Math.sqrt(sampleVariance(a) / a.length + sampleVariance(b) / b.length)
+// difference could be just run-to-run noise. One run on a side says nothing about how much runs
+// vary, so with fewer than two on either side there is no estimate and this gives null.
+function noiseBetween(a, b) {
+  if (a.length < 2 || b.length < 2) return null
+  return 2 * Math.sqrt(sampleVariance(a) / a.length + sampleVariance(b) / b.length)
+}
+const TOO_FEW = 'too few runs to estimate noise'
+const noiseWords = (noise) => (noise === null ? 'noise n/a' : 'noise +/-' + plainPoints(noise))
 
 // A share as whole points, signed. Rounding is done on the size and the sign put back, so +0.125
 // and -0.125 come out as +13 and -13, and anything that rounds to zero prints as +0.
@@ -775,7 +781,7 @@ function factorEffect(factor, level, rows, minEffect) {
   const down = out.per.filter((p) => atLeast(-p.diff, minEffect)).map((p) => p.condition)
   if (up.length && down.length) out.mixed = { up, down }
   const size = Math.abs(out.diff)
-  out.call = !atLeast(size, minEffect) ? 'below the bar' : size < out.noise ? 'over the bar but inside the noise' : 'holds'
+  out.call = !atLeast(size, minEffect) ? 'below the bar' : out.noise === null ? TOO_FEW : size < out.noise ? 'over the bar but inside the noise' : 'holds'
   return out
 }
 
@@ -784,7 +790,7 @@ function factorLine(f, levelCount) {
   if (f.diff === null) return name + ': ' + f.call
   const per = f.per.map((p) => p.condition + ' ' + signedPoints(p.diff)).join(', ')
   const mixed = f.mixed ? 'mixed direction (' + f.mixed.up.join(', ') + ' up; ' + f.mixed.down.join(', ') + ' down); ' : ''
-  return name + ': ' + signedPoints(f.diff) + ' points, noise +/-' + plainPoints(f.noise) + ' (' + f.n_a + ' against ' + f.n_b + ' runs) | ' + per + ' | ' + mixed + f.call
+  return name + ': ' + signedPoints(f.diff) + ' points, ' + noiseWords(f.noise) + ' (' + f.n_a + ' against ' + f.n_b + ' runs) | ' + per + ' | ' + mixed + f.call
 }
 
 // One setting's mean over the rows left, and its weakest (stand-in, model) pair.
@@ -827,17 +833,47 @@ function confirmation(confirmRows, mainRows, minEffect) {
   out.diff = mean(scoresOf(a)) - mean(scoresOf(b))
   out.noise = noiseBetween(scoresOf(a), scoresOf(b))
   const sameWay = out.predicted !== null && out.predicted !== 0 && Math.sign(out.diff) === Math.sign(out.predicted)
-  out.holds = sameWay && atLeast(Math.abs(out.diff), minEffect) && Math.abs(out.diff) >= out.noise
+  out.holds = out.noise !== null && sameWay && atLeast(Math.abs(out.diff), minEffect) && Math.abs(out.diff) >= out.noise
   return out
 }
 
 function confirmationLine(c) {
+  if (c.complete === false) return 'confirmation: incomplete, ' + c.scored + ' of ' + c.planned + ' confirm runs scored'
   const head = 'confirmation: setting ' + c.setting + ' against setting 1: '
   if (c.diff === null) return head + 'no runs on one side yet'
-  return head + signedPoints(c.diff) + ' points, noise +/-' + plainPoints(c.noise) + ': ' + (c.holds ? 'holds' : 'does not hold')
+  const call = c.noise === null ? TOO_FEW : c.holds ? 'holds' : 'does not hold'
+  return head + signedPoints(c.diff) + ' points, ' + noiseWords(c.noise) + ': ' + call
 }
 
-// Reads the trial's runs against its plan. Refuses to rank while any main run is missing, sets
+// How a recorded value shows in the mismatch line: words as they are, nothing as "nothing", and
+// anything else as JSON so a number and a string that looks like it stay tellable apart.
+const shown = (v) => (v === undefined ? 'nothing' : typeof v === 'string' ? v : JSON.stringify(v))
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+// The first planned run whose ledger row was judged under a different plan: another experiment,
+// or a recipe whose factor levels or run details differ from what plan.json now says. Scores are
+// joined to the plan by run id alone, so a replanned trial would otherwise credit a score to a
+// setting that never produced it. Returns null when every recorded run matches.
+function firstMismatch(plan, byId) {
+  const factorIds = plan.factors.filter(isObject).map((f) => f.id)
+  for (const run of plan.runs) {
+    if (!isObject(run) || !byId.has(run.id)) continue
+    const row = byId.get(run.id)
+    const recipe = isObject(row.recipe) ? row.recipe : {}
+    const levels = isObject(run.levels) ? run.levels : {}
+    const pairs = [
+      ['experiment', row.experiment, plan.trial],
+      ...factorIds.map((id) => [id, recipe[id], levels[id]]),
+      ...['standin', 'item', 'model', 'repeat', 'phase', 'setting'].map((k) => [k, recipe[k], run[k]]),
+    ]
+    const hit = pairs.find(([, recorded, planned]) => !same(recorded, planned))
+    if (hit) return { run: run.id, key: hit[0], recorded: hit[1] === undefined ? null : hit[1], planned: hit[2] === undefined ? null : hit[2], shown: [shown(hit[1]), shown(hit[2])] }
+  }
+  return null
+}
+
+// Reads the trial's runs against its plan. Refuses to rank when a recorded run no longer matches
+// plan.json or while any main run is missing, sets
 // aside the cells every run aced or every run failed, then reports factors, settings and the
 // confirmation.
 function cmdRead(args) {
@@ -852,6 +888,13 @@ function cmdRead(args) {
   // The first row for each run id is the one that counts, as the ledger refuses repeats anyway.
   const byId = new Map()
   for (const row of readRuns(trialDir).rows) if (!byId.has(row.id)) byId.set(row.id, row)
+  const stale = firstMismatch(plan, byId)
+  if (stale) {
+    const { shown: [recorded, planned], ...mismatch } = stale
+    if (flags.json) process.stdout.write(JSON.stringify({ mismatch }, null, 2) + '\n')
+    else process.stdout.write('run ' + stale.run + ': recorded ' + stale.key + ' ' + recorded + ' but plan.json has ' + planned + '; plan.json changed after runs were judged, so no ranking\n')
+    return 1
+  }
   const scored = (phase) => plan.runs
     .filter((r) => isObject(r) && r.phase === phase)
     .map((run) => ({ run, score: rowScore(byId.get(run.id)) }))
@@ -876,13 +919,18 @@ function cmdRead(args) {
     result.excluded.push({ standin, item, model, every })
   }
   const rows = main.filter((e) => !out.has(cell(e)))
-  const confirmRows = scored('confirm').filter((e) => e.score !== null && !out.has(cell(e)))
+  // A confirmation read off some of its runs can come out either way, so it waits for all of them.
+  const confirmPlanned = scored('confirm')
+  const confirmScored = confirmPlanned.filter((e) => e.score !== null)
+  const confirmRows = confirmScored.filter((e) => !out.has(cell(e)))
 
   for (const factor of plan.factors) {
     for (const level of factor.levels.slice(1)) result.factors.push({ ...factorEffect(factor, level, rows, minEffect), levelCount: factor.levels.length })
   }
   result.settings = plan.settings.map((set) => settingSummary(set, plan.factors, rows))
-  result.confirmation = confirmation(confirmRows, rows, minEffect)
+  result.confirmation = confirmScored.length < confirmPlanned.length
+    ? { complete: false, scored: confirmScored.length, planned: confirmPlanned.length }
+    : confirmation(confirmRows, rows, minEffect)
 
   const lines = [
     ...result.excluded.map((x) => 'cannot show a difference: ' + x.standin + '/' + x.item + ' on ' + x.model + ' (every run scored ' + x.every + ')'),
@@ -896,7 +944,7 @@ function cmdRead(args) {
       excluded: result.excluded,
       factors: result.factors.map(({ levelCount, ...f }) => ({ ...f, diff: four(f.diff), noise: four(f.noise), per: f.per.map((p) => ({ condition: p.condition, diff: four(p.diff) })) })),
       settings: result.settings.map((st) => ({ ...st, mean: four(st.mean), worst: four(st.worst) })),
-      confirmation: result.confirmation && { ...result.confirmation, diff: four(result.confirmation.diff), noise: four(result.confirmation.noise), predicted: four(result.confirmation.predicted) },
+      confirmation: result.confirmation && result.confirmation.complete === false ? result.confirmation : result.confirmation && { ...result.confirmation, diff: four(result.confirmation.diff), noise: four(result.confirmation.noise), predicted: four(result.confirmation.predicted) },
     }
     process.stdout.write(JSON.stringify(json, null, 2) + '\n')
   } else {

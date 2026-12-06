@@ -1,0 +1,78 @@
+{
+  "trial": "thin",
+  "layout": "full",
+  "columns": [],
+  "factors": [
+    {
+      "id": "wording",
+      "levels": [
+        "plain",
+        "numbered"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "setting": 1,
+      "levels": {
+        "wording": "plain"
+      }
+    },
+    {
+      "setting": 2,
+      "levels": {
+        "wording": "numbered"
+      }
+    }
+  ],
+  "runs": [
+    {
+      "id": "m-1-pair-2-max-small-1",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-2-pair-2-max-small-1",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "numbered"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "c-2-pair-2-max-small-1",
+      "phase": "confirm",
+      "setting": 2,
+      "levels": {
+        "wording": "numbered"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "c-1-pair-2-max-small-1",
+      "phase": "confirm",
+      "setting": 1,
+      "levels": {
+        "wording": "plain"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    }
+  ]
+}

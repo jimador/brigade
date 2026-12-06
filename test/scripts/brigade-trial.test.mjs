@@ -22,6 +22,9 @@
 //   R2  read refuses to rank while a main run is missing; a missing pilot run does not matter
 //   R3  read flags a factor whose direction differs between models
 //   R4  read prints the confirmation line when confirm rows exist, and says when it does not hold
+//   R5  read refuses to rank when a recorded recipe or experiment differs from plan.json
+//   R6  read calls a confirmation incomplete while any planned confirm run is unscored
+//   R7  read prints no noise and makes no holds call when a side has fewer than two runs
 //   E1  plan, approve, build and judge every run, then read ranks without refusing
 //   G1  plan refuses a trial whose declared layout or columns differ from what its factors need
 //   G2  plan refuses a factor id that a run detail uses, and a factor id given twice
@@ -680,11 +683,24 @@ function addConfirm(dir, passedOf) {
   }
   plan.runs.push(...added)
   fs.writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n')
-  const rows = added.map((run) => {
-    const passed = run.item === '1-sum' && run.model === 'mid' ? 3 : passedOf(run)
-    return { id: run.id, recipe: { ...run.levels, phase: 'confirm' }, metrics: { score: { value: Math.round((passed / 3) * 1e4) / 1e4, unit: 'share', tool: 'pair/judge.sh', tool_version: '1' } } }
-  })
-  fs.appendFileSync(path.join(dir, 'runs.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  for (const run of added) recordRow(dir, plan.trial, run, run.item === '1-sum' && run.model === 'mid' ? 3 : passedOf(run))
+}
+
+// Appends a row for one planned run with the recipe judge would have written for it and a score
+// of the given number of checks passed (out of 3). read only looks at the recipe, the experiment
+// and metrics.score, so the rest of the row is left out.
+function recordRow(dir, trial, run, passed) {
+  const recipe = { ...run.levels, standin: run.standin, item: run.item, model: run.model, repeat: run.repeat, phase: run.phase, setting: run.setting }
+  const score = { value: Math.round((passed / 3) * 1e4) / 1e4, unit: 'share', tool: 'pair/judge.sh', tool_version: '1' }
+  fs.appendFileSync(path.join(dir, 'runs.jsonl'), JSON.stringify({ id: run.id, recipe, experiment: trial, metrics: { score } }) + '\n')
+}
+
+// Rewrites a trial's plan.json through the given change.
+function replan(dir, change) {
+  const file = path.join(dir, 'plan.json')
+  const plan = JSON.parse(fs.readFileSync(file, 'utf8'))
+  change(plan)
+  fs.writeFileSync(file, JSON.stringify(plan, null, 2) + '\n')
 }
 
 test('R4 read prints the confirmation line when confirm rows exist', () => {
@@ -709,6 +725,94 @@ test('R4 read prints the confirmation line when confirm rows exist', () => {
   const f = run(['read', flipped])
   assert.equal(f.status, 0, f.stdout + f.stderr)
   assert.equal(f.lines.at(-1), 'confirmation: setting 4 against setting 1: -33 points, noise +/-21: does not hold')
+})
+
+const STALE = '; plan.json changed after runs were judged, so no ranking\n'
+
+// Runs read expecting it to refuse over one recipe difference: exit 1 and the one line on stdout,
+// and --json naming the same run, key and values.
+function mismatched(dir, mismatch) {
+  const r = run(['read', dir])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.equal(r.stdout, 'run ' + mismatch.run + ': recorded ' + mismatch.key + ' ' + mismatch.recorded + ' but plan.json has ' + mismatch.planned + STALE)
+  assert.equal(r.stderr, '')
+  const j = run(['read', dir, '--json'])
+  assert.equal(j.status, 1, j.stdout + j.stderr)
+  assert.deepEqual(JSON.parse(j.stdout), { mismatch })
+}
+
+test('R5 read refuses to rank when a recorded recipe or experiment differs from plan.json', () => {
+  // Reversing wording's levels and replanning swaps every run's wording while the ledger keeps
+  // what was really built. Ranking that would credit plain's scores to numbered.
+  const reversed = scoredDir()
+  replan(reversed, (plan) => {
+    plan.factors[0].levels.reverse()
+    const flip = (l) => ({ ...l, wording: l.wording === 'plain' ? 'numbered' : 'plain' })
+    for (const s of plan.settings) s.levels = flip(s.levels)
+    for (const r of plan.runs) r.levels = flip(r.levels)
+  })
+  mismatched(reversed, { run: 'p-1-pair-1-sum-small-1', key: 'wording', recorded: 'plain', planned: 'numbered' })
+
+  // A trial renamed after its runs were judged.
+  const renamed = scoredDir()
+  replan(renamed, (plan) => { plan.trial = 'rescored' })
+  mismatched(renamed, { run: 'p-1-pair-1-sum-small-1', key: 'experiment', recorded: 'scored', planned: 'rescored' })
+
+  // One main run moved to another model, with another main run missing as well: the difference is
+  // reported first, in place of the missing line.
+  const moved = scoredDir()
+  replan(moved, (plan) => { plan.runs.find((r) => r.id === 'm-3-pair-2-max-mid-2').model = 'small' })
+  dropRows(moved, /^m-4-pair-2-max-small-1$/)
+  mismatched(moved, { run: 'm-3-pair-2-max-mid-2', key: 'model', recorded: 'mid', planned: 'small' })
+})
+
+test('R6 read calls a confirmation incomplete while any planned confirm run is unscored', () => {
+  // Only one confirm run on each side is scored: 1 against 2/3 would read +33 and holds, on 2 of
+  // the 16 runs the plan asked for.
+  const dir = scoredDir()
+  addConfirm(dir, (run) => (run.setting === 4 ? run.repeat + 1 : run.repeat))
+  dropRows(dir, /^c-(?!4-pair-2-max-small-2$|1-pair-2-max-small-2$)/)
+  const r = run(['read', dir])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.deepEqual(r.lines.slice(0, -1), SCORED_LINES)
+  assert.equal(r.lines.at(-1), 'confirmation: incomplete, 2 of 16 confirm runs scored')
+  const j = run(['read', dir, '--json'])
+  assert.equal(j.status, 0, j.stderr)
+  assert.deepEqual(JSON.parse(j.stdout).confirmation, { complete: false, scored: 2, planned: 16 })
+})
+
+const thinDir = () => path.join(fixtures(), 'trials', 'thin')
+const thinRun = (id, setting, repeat) => ({ id, phase: 'main', setting, levels: { wording: setting === 1 ? 'plain' : 'numbered' }, standin: 'pair', item: '2-max', model: 'small', repeat })
+
+test('R7 read prints no noise and makes no holds call when a side has fewer than two runs', () => {
+  // The thin fixture has one main run and one confirm run per setting: numbered scores 3/3 and
+  // plain 1/3, so +67 both times, but one run a side says nothing about run-to-run noise.
+  const dir = thinDir()
+  const r = run(['read', dir])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.deepEqual(r.lines, [
+    'factor wording: +67 points, noise n/a (1 against 1 runs) | small +67, pair +67 | too few runs to estimate noise',
+    'setting 1 1: mean 33%, worst 33% at pair/small',
+    'setting 2 2: mean 100%, worst 100% at pair/small',
+    'confirmation: setting 2 against setting 1: +67 points, noise n/a: too few runs to estimate noise',
+  ])
+  const out = JSON.parse(run(['read', dir, '--json']).stdout)
+  assert.deepEqual([out.factors[0].noise, out.factors[0].call], [null, 'too few runs to estimate noise'])
+  assert.deepEqual([out.confirmation.noise, out.confirmation.holds], [null, false])
+
+  // A second plain run still leaves numbered with one: no noise yet.
+  replan(dir, (plan) => plan.runs.splice(1, 0, thinRun('m-1-pair-2-max-small-2', 1, 2)))
+  recordRow(dir, 'thin', thinRun('m-1-pair-2-max-small-2', 1, 2), 1)
+  assert.equal(run(['read', dir]).lines[0], 'factor wording: +67 points, noise n/a (1 against 2 runs) | small +67, pair +67 | too few runs to estimate noise')
+  // Two runs a side give a real estimate, even one of zero.
+  replan(dir, (plan) => plan.runs.splice(3, 0, thinRun('m-2-pair-2-max-small-2', 2, 2)))
+  recordRow(dir, 'thin', thinRun('m-2-pair-2-max-small-2', 2, 2), 3)
+  assert.equal(run(['read', dir]).lines[0], 'factor wording: +67 points, noise +/-0 (2 against 2 runs) | small +67, pair +67 | holds')
+
+  // A difference under the bar is below the bar however few the runs.
+  const flat = thinDir()
+  rescore(flat, (rc) => (rc.phase === 'main' ? 1 : undefined))
+  assert.equal(run(['read', flat]).lines[0], 'factor wording: +0 points, noise n/a (1 against 1 runs) | small +0, pair +0 | below the bar')
 })
 
 // ---- the whole loop ----
