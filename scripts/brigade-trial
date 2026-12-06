@@ -1,0 +1,428 @@
+#!/usr/bin/env node
+// brigade-trial is the bookkeeping side of a design trial. It never calls a model and never
+// touches the network: it only runs the stand-ins' own build.sh and judge.sh and does arithmetic.
+//
+//   check  proves a set of stand-ins can tell a careful answer from a hasty one. For every item
+//          it builds the stand-in three times, leaves the first build alone, lays the item's
+//          reference answer over the second and its weak answer over the third, and asks the
+//          judge to score all three. The untouched build must fall short, the reference must
+//          score full marks, and the weak answer must score below the reference.
+//   plan   turns a trial declaration (trial.md) into the table of runs it would take, writes
+//          that table to plan.json beside the trial, and prints what it would cost.
+//
+// Usage:
+//   brigade-trial check <standin dir>... [--out <file>] [--json]
+//   brigade-trial plan  <trial.md> [--standins <dir>] [--json]
+//
+// Exit codes: 0 ok, 1 refused or a proof failed, 2 usage error or a broken stand-in.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { TABLES, layoutFor, settings, mixingLines } from './lib/arrays.mjs'
+import { readDocFile } from './lib/quality.mjs'
+
+const USAGE = [
+  'usage: brigade-trial check <standin dir>... [--out <file>] [--json]',
+  '       brigade-trial plan  <trial.md> [--standins <dir>] [--json]',
+].join('\n')
+
+// A usage mistake or an input the script cannot work with: say why, show the usage, exit 2.
+class UsageError extends Error {}
+
+// A stand-in that cannot be run as written, such as a judge that exits 2 or prints a line the
+// script cannot read. check reports it against the item and ends with exit 2.
+class BrokenStandin extends Error {}
+
+// Names a plugin eval run picks up as an eval case wherever it finds them, so a stand-in that
+// holds one would be run as an eval by mistake.
+const EVAL_CASE_FILES = ['case.yaml', 'prompt.md']
+const EVAL_CASE_FOLDERS = ['graders']
+
+const JUDGE_LINE = /^(\S+) valid=(0|1) passed=(\d+) total=(\d+)$/
+const PILOT_CAP = 12
+const RUN_CAP = 60
+const DEFAULT_TOKENS_PER_RUN = 90000
+// A build or a judge that runs longer than this is treated as broken rather than waited on forever.
+const STEP_TIMEOUT_MS = 10 * 60 * 1000
+
+// Reads the flags a subcommand allows. Each flag is either a switch or takes the next argument;
+// anything else that starts with -- is a usage error, and the rest are positional arguments.
+function parseArgs(args, allowed) {
+  const flags = {}
+  const positional = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (!a.startsWith('--')) { positional.push(a); continue }
+    const name = a.slice(2)
+    if (!(name in allowed)) throw new UsageError('unknown option ' + a)
+    if (allowed[name] === 'value') {
+      if (i + 1 >= args.length || args[i + 1].startsWith('--')) throw new UsageError(a + ' needs a value')
+      flags[name] = args[++i]
+    } else {
+      flags[name] = true
+    }
+  }
+  return { flags, positional }
+}
+
+const isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } }
+const isFile = (p) => { try { return fs.statSync(p).isFile() } catch { return false } }
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+// ---- check ----
+
+// Everything under a stand-in folder that looks like an eval case, as paths inside the folder.
+// Symlinks are not followed and .git is skipped.
+function evalCaseLookalikes(root) {
+  const found = []
+  const walk = (dir) => {
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, e.name)
+      if (e.isDirectory()) {
+        if (e.name === '.git') continue
+        if (EVAL_CASE_FOLDERS.includes(e.name)) found.push(path.relative(root, full))
+        walk(full)
+      } else if (EVAL_CASE_FILES.includes(e.name)) {
+        found.push(path.relative(root, full))
+      }
+    }
+  }
+  walk(root)
+  return found
+}
+
+// Runs one of the stand-in's shell scripts as "sh <script> <args>", never through a shell
+// string, so folder names with spaces or quotes stay whole. The node running this script goes
+// first on PATH, so a judge that calls node gets the same one.
+function runScript(script, args, cwd) {
+  const env = { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || '') }
+  return spawnSync('sh', [script, ...args], { cwd, env, encoding: 'utf8', timeout: STEP_TIMEOUT_MS })
+}
+
+// The last line a failed step printed, to give a broken stand-in's report something to go on.
+function lastLine(r) {
+  const text = ((r.stderr || '') + (r.stdout || '')).trim()
+  return text ? ': ' + text.split('\n').pop() : ''
+}
+
+function exitWords(r) {
+  if (r.error && r.error.code === 'ETIMEDOUT') return 'ran past ' + STEP_TIMEOUT_MS / 60000 + ' minutes'
+  if (r.error) return 'could not start (' + r.error.message + ')'
+  if (r.status === null) return 'was stopped by signal ' + r.signal
+  return 'exited ' + r.status
+}
+
+// Builds the stand-in in a fresh folder, lays an answer over it when one is given, and asks the
+// judge for its score. Returns { valid, passed, total }.
+function scoreOne(standinDir, item, side, answerDir, folders) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'brigade-trial-'))
+  folders.push(work)
+  const build = runScript(path.join(standinDir, 'build.sh'), [], work)
+  if (build.status !== 0) throw new BrokenStandin('build.sh ' + exitWords(build) + ' in the ' + side + ' folder' + lastLine(build))
+  if (answerDir) fs.cpSync(answerDir, work, { recursive: true })
+  const judge = runScript(path.join(standinDir, 'judge.sh'), [item, work], standinDir)
+  if (judge.status !== 0) throw new BrokenStandin('judge.sh ' + exitWords(judge) + ' on the ' + side + ' folder' + lastLine(judge))
+  const out = (judge.stdout || '').trim()
+  const m = out.match(JUDGE_LINE)
+  if (!m) throw new BrokenStandin('judge.sh printed "' + out.split('\n').join(' / ') + '" on the ' + side + ' folder, not one "<item> valid=<0|1> passed=<k> total=<n>" line')
+  if (m[1] !== item) throw new BrokenStandin('judge.sh scored item ' + m[1] + ' when asked for ' + item)
+  const score = { valid: Number(m[2]), passed: Number(m[3]), total: Number(m[4]) }
+  if (score.total === 0 || score.passed > score.total) {
+    throw new BrokenStandin('judge.sh gave the ' + side + ' folder passed=' + score.passed + ' total=' + score.total + ', which is not a score')
+  }
+  return score
+}
+
+const marks = (s) => s.passed + '/' + s.total
+
+// Says why an item cannot tell careful from hasty, or null when it can.
+function itemProblem(base, reference, weak) {
+  if (base.passed >= base.total) return 'base ' + marks(base) + ': the untouched stand-in already scores full marks'
+  if (reference.passed < reference.total) return 'reference ' + marks(reference) + ': the reference answer does not score full marks'
+  if (reference.valid !== 1) return 'reference ' + marks(reference) + ': the judge marks the reference answer not valid'
+  if (weak.passed >= reference.passed) {
+    if (weak.passed >= weak.total) return 'weak ' + marks(weak) + ': the weak answer scores full marks, so this item cannot tell careful from hasty'
+    return 'weak ' + marks(weak) + ': the weak answer scores as well as the reference, so this item cannot tell careful from hasty'
+  }
+  return null
+}
+
+// Proves one item. Temp folders are always removed, whatever happens on the way.
+function checkItem(standinDir, name, item) {
+  const result = { standin: name, item, base: null, reference: null, weak: null, ok: false, reason: null }
+  const itemDir = path.join(standinDir, 'items', item)
+  const folders = []
+  try {
+    if (item === '' || item === '.' || item === '..' || item.includes('/') || item.includes('\\')) {
+      throw new BrokenStandin('the item id is not a plain folder name under items/')
+    }
+    for (const sub of ['reference', 'weak']) {
+      if (!isDir(path.join(itemDir, sub))) throw new BrokenStandin('items/' + item + '/' + sub + '/ is missing')
+    }
+    result.base = scoreOne(standinDir, item, 'base', null, folders)
+    result.reference = scoreOne(standinDir, item, 'reference', path.join(itemDir, 'reference'), folders)
+    result.weak = scoreOne(standinDir, item, 'weak', path.join(itemDir, 'weak'), folders)
+    result.reason = itemProblem(result.base, result.reference, result.weak)
+    result.ok = result.reason === null
+  } catch (err) {
+    if (!(err instanceof BrokenStandin)) throw err
+    result.reason = 'broken stand-in: ' + err.message
+    result.broken = true
+  } finally {
+    for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true })
+  }
+  return result
+}
+
+// A result that is not about one item: the whole stand-in was refused or could not be read.
+function standinResult(name, reason, broken) {
+  return { standin: name, item: null, base: null, reference: null, weak: null, ok: false, reason, ...(broken ? { broken: true } : {}) }
+}
+
+// Checks every item of one stand-in folder, after refusing it outright if it holds anything a
+// plugin eval would mistake for an eval case.
+function checkStandin(dirArg) {
+  const dir = path.resolve(dirArg)
+  let name = path.basename(dir)
+  if (!isDir(dir)) return [standinResult(name, 'broken stand-in: ' + dirArg + ' is not a folder', true)]
+  let fm = null
+  let readError = null
+  try {
+    ;({ fm } = readDocFile(path.join(dir, 'standin.md')))
+    if (fm && typeof fm.id === 'string' && fm.id) name = fm.id
+  } catch (err) {
+    readError = err
+  }
+  const lookalikes = evalCaseLookalikes(dir)
+  if (lookalikes.length) {
+    return lookalikes.map((rel) => standinResult(name, rel + ': a plugin eval would read this as an eval case, so the stand-in is refused', false))
+  }
+  if (readError) return [standinResult(name, 'broken stand-in: standin.md does not read (' + readError.message + ')', true)]
+  if (!fm || !Array.isArray(fm.items) || fm.items.length === 0) {
+    return [standinResult(name, 'broken stand-in: standin.md lists no items', true)]
+  }
+  for (const script of ['build.sh', 'judge.sh']) {
+    if (!isFile(path.join(dir, script))) return [standinResult(name, 'broken stand-in: ' + script + ' is missing', true)]
+  }
+  return fm.items.map((item) => checkItem(dir, name, String(item)))
+}
+
+// "ok" and "FAIL" are padded to the same width so the item names line up.
+function checkLine(r) {
+  const label = r.item === null ? r.standin : r.standin + '/' + r.item
+  if (r.ok) return 'ok   ' + label + '   base ' + marks(r.base) + ', reference ' + marks(r.reference) + ', weak ' + marks(r.weak)
+  return 'FAIL ' + label + '   ' + r.reason
+}
+
+function cmdCheck(args) {
+  const { flags, positional } = parseArgs(args, { out: 'value', json: 'switch' })
+  if (!positional.length) throw new UsageError('check needs at least one stand-in folder')
+  const results = positional.flatMap(checkStandin)
+  const text = results.map(checkLine).join('\n') + '\n'
+  if (flags.out) fs.writeFileSync(flags.out, text)
+  if (flags.json) {
+    const rows = results.map(({ broken, ...row }) => row)
+    process.stdout.write(JSON.stringify(rows, null, 2) + '\n')
+  } else {
+    process.stdout.write(text)
+  }
+  if (results.some((r) => r.broken)) return 2
+  return results.every((r) => r.ok) ? 0 : 1
+}
+
+// ---- plan ----
+
+// Reads the item ids a trial's stand-in declares. The folder is the entry's path, taken from the
+// trial's own folder, or else <standins dir>/<id>.
+function standinItems(entry, trialDir, standinRoot) {
+  const id = typeof entry === 'string' ? entry : isObject(entry) ? entry.id : undefined
+  if (typeof id !== 'string' || !id) throw new UsageError('every stand-in in the trial needs an id')
+  const dir = isObject(entry) && entry.path ? path.resolve(trialDir, String(entry.path)) : path.join(standinRoot, id)
+  let fm
+  try {
+    ;({ fm } = readDocFile(path.join(dir, 'standin.md')))
+  } catch (err) {
+    throw new BrokenStandin('stand-in ' + id + ': cannot read ' + path.join(dir, 'standin.md') + ' (' + err.message + ')')
+  }
+  if (!fm || !Array.isArray(fm.items) || fm.items.length === 0) throw new BrokenStandin('stand-in ' + id + ': standin.md lists no items')
+  return { id, items: fm.items.map(String) }
+}
+
+function runRecord(prefix, phase, set, standin, item, model, repeat) {
+  return {
+    id: [prefix, set.setting, standin, item, model, repeat].join('-'),
+    phase, setting: set.setting, levels: set.levels, standin, item, model, repeat,
+  }
+}
+
+// Works the whole plan out from the trial's frontmatter. Returns the plan.json content, the run
+// counts, and the lines to print.
+function buildPlan(fm, trialFile, standinRoot) {
+  if (typeof fm.trial !== 'string' || !fm.trial) throw new UsageError('the trial has no trial name')
+  const factors = fm.factors
+  let plan
+  try {
+    plan = layoutFor(factors)
+  } catch (err) {
+    throw new UsageError(err.message)
+  }
+  if (plan.layout !== 'full' && !TABLES[plan.layout]) throw new UsageError('no table is known for layout ' + plan.layout)
+  if (!Array.isArray(fm.models) || fm.models.length === 0) throw new UsageError('the trial lists no models')
+  const models = fm.models.map(String)
+  const repeats = fm.repeats === undefined || fm.repeats === null ? 1 : fm.repeats
+  if (!Number.isInteger(repeats) || repeats < 1) throw new UsageError('repeats must be a whole number of at least 1 (got ' + repeats + ')')
+  if (!Array.isArray(fm.standins) || fm.standins.length === 0) throw new UsageError('the trial lists no stand-ins')
+  const cost = isObject(fm.cost) ? fm.cost : {}
+  const perRun = cost.tokens_per_run === undefined || cost.tokens_per_run === null ? DEFAULT_TOKENS_PER_RUN : cost.tokens_per_run
+  if (typeof perRun !== 'number' || !(perRun > 0)) throw new UsageError('cost.tokens_per_run must be a positive number (got ' + perRun + ')')
+
+  const sets = settings(factors, plan)
+  const confirmSetting = fm.confirm_setting === undefined || fm.confirm_setting === null ? null : fm.confirm_setting
+  if (confirmSetting !== null && (!Number.isInteger(confirmSetting) || confirmSetting < 2 || confirmSetting > sets.length)) {
+    throw new UsageError('confirm_setting must name a setting from 2 to ' + sets.length + ' (got ' + confirmSetting + ')')
+  }
+
+  const trialDir = path.dirname(trialFile)
+  const standins = fm.standins.map((s) => standinItems(s, trialDir, standinRoot))
+  const items = standins.flatMap((s) => s.items.map((item) => ({ standin: s.id, item })))
+
+  // Pilot: setting 1 on the first model, every item once and then again, at most 12 runs.
+  const pilot = []
+  const first = sets[0]
+  for (const pass of [1, 2]) {
+    for (const it of items) {
+      if (pilot.length < PILOT_CAP) pilot.push(runRecord('p', 'pilot', first, it.standin, it.item, models[0], pass))
+    }
+  }
+  const pilotCapped = items.length * 2 > PILOT_CAP
+
+  const main = []
+  for (const set of sets) {
+    for (const it of items) {
+      for (const model of models) {
+        for (let r = 1; r <= repeats; r++) main.push(runRecord('m', 'main', set, it.standin, it.item, model, r))
+      }
+    }
+  }
+
+  // Confirmation runs check a fractional layout's predicted best setting against setting 1. Until
+  // read names that setting, the runs are only counted, so the cost line is honest from the start.
+  const confirm = []
+  let reserved = 0
+  if (plan.layout !== 'full') {
+    if (confirmSetting !== null) {
+      for (const n of [confirmSetting, 1]) {
+        const set = sets[n - 1]
+        for (const it of items) {
+          for (const model of models) {
+            for (let r = 1; r <= repeats; r++) confirm.push(runRecord('c', 'confirm', set, it.standin, it.item, model, r))
+          }
+        }
+      }
+    } else {
+      reserved = 2 * items.length * models.length * repeats
+    }
+  }
+
+  const total = pilot.length + main.length + confirm.length + reserved
+  const tokens = total * perRun
+  const content = {
+    trial: fm.trial,
+    layout: plan.layout,
+    columns: plan.columns,
+    factors,
+    settings: sets,
+    runs: [...pilot, ...main, ...confirm],
+    reserved_confirm: reserved,
+  }
+  const counts = { pilot: pilot.length, main: main.length, confirm: confirm.length, reserved_confirm: reserved, total }
+
+  const ids = factors.map((f) => f.id)
+  const lines = []
+  lines.push(plan.layout === 'full'
+    ? 'trial ' + fm.trial + ': ' + factors.length + ' factors on full'
+    : 'trial ' + fm.trial + ': ' + factors.length + ' factors on ' + plan.layout + ', columns ' + plan.columns.join(','))
+  // Each setting is written as the level number every factor takes, in factor order.
+  lines.push('settings: ' + sets.map((s) => s.setting + ':' + factors.map((f) => f.levels.indexOf(s.levels[f.id]) + 1).join('')).join(' '))
+  const mixing = mixingLines(ids, plan)
+  if (plan.layout !== 'full' && plan.layout !== 'L9') {
+    lines.push('this layout keeps single-factor effects clear of two-factor effects only as far as these lines say:')
+  }
+  for (const line of mixing) lines.push('  ' + line)
+  lines.push('conditions: ' + standins.length + ' stand-ins (' + items.length + ' items) x ' + models.length + ' models')
+  lines.push('pilot: ' + pilot.length + ' runs (setting 1 on ' + models[0] + ', each item twice' + (pilotCapped ? ', capped at ' + PILOT_CAP : '') + ')')
+  const levelCount = factors[0].levels.length
+  lines.push('main: ' + main.length + ' runs (' + sets.length + ' settings x ' + items.length + ' items x ' + models.length + ' models x ' + repeats + ' repeats), '
+    + main.length / levelCount + ' runs behind each level of each factor')
+  if (plan.layout === 'full') lines.push('confirmation: not needed (full layout)')
+  else if (confirmSetting !== null) lines.push('confirmation: ' + confirm.length + ' runs (setting ' + confirmSetting + ' against setting 1)')
+  else lines.push('confirmation: ' + reserved + ' runs reserved (best setting against setting 1)')
+  lines.push('total: ' + total + ' runs, about ' + (tokens / 1e6).toFixed(1) + 'M tokens at ' + Math.round(perRun / 100) / 10 + 'k a run (a guess until the pilot measures it)')
+  const overCap = total > RUN_CAP && !cost.cap_reason
+  if (overCap) lines.push('over the ' + RUN_CAP + '-run cap: give cost.cap_reason in trial.md or split the trial')
+  if (cost.approved_runs === undefined || cost.approved_runs === null) {
+    lines.push("not approved: record the operator's yes in trial.md (cost.approved_runs, cost.approved_at) before any run")
+  }
+  return { content, counts, tokens, lines, overCap }
+}
+
+function cmdPlan(args) {
+  const { flags, positional } = parseArgs(args, { standins: 'value', json: 'switch' })
+  if (positional.length !== 1) throw new UsageError('plan needs exactly one trial.md')
+  const trialFile = path.resolve(positional[0])
+  let fm
+  try {
+    ;({ fm } = readDocFile(trialFile))
+  } catch (err) {
+    throw new UsageError('cannot read ' + positional[0] + ': ' + err.message)
+  }
+  if (!isObject(fm)) throw new UsageError(positional[0] + ' has no frontmatter to plan from')
+  const standinRoot = path.resolve(flags.standins || path.join('evals', 'standins'))
+  const result = buildPlan(fm, trialFile, standinRoot)
+  // plan.json is written even when the plan is over the cap, so the operator can see what it holds.
+  fs.writeFileSync(path.join(path.dirname(trialFile), 'plan.json'), JSON.stringify(result.content, null, 2) + '\n')
+  if (flags.json) {
+    process.stdout.write(JSON.stringify({ ...result.content, counts: result.counts, tokens: result.tokens }, null, 2) + '\n')
+  } else {
+    process.stdout.write(result.lines.join('\n') + '\n')
+  }
+  return result.overCap ? 1 : 0
+}
+
+// judge and read join this table later; anything not in it gets the usage.
+const COMMANDS = { check: cmdCheck, plan: cmdPlan }
+
+function main(argv) {
+  const [cmd, ...rest] = argv
+  if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    process.stdout.write(USAGE + '\n')
+    return 0
+  }
+  const run = COMMANDS[cmd]
+  if (!run) {
+    process.stderr.write((cmd ? 'brigade-trial: unknown command ' + cmd + '\n' : '') + USAGE + '\n')
+    return 2
+  }
+  try {
+    return run(rest)
+  } catch (err) {
+    if (err instanceof UsageError) {
+      process.stderr.write('brigade-trial: ' + err.message + '\n' + USAGE + '\n')
+      return 2
+    }
+    if (err instanceof BrokenStandin) {
+      process.stderr.write('brigade-trial: broken stand-in: ' + err.message + '\n')
+      return 2
+    }
+    throw err
+  }
+}
+
+process.exitCode = main(process.argv.slice(2))
