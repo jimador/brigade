@@ -54,7 +54,7 @@ When a trial has three or more factors, put them on a fixed array. An array read
 factor's effect from every run. The model and the stand-in are conditions, not factors. Small
 arrays mix two-factor effects into the columns that `brigade-trial plan` names, so an array
 result is not adopted until a confirmation run of the predicted best setting, against today's
-setup, holds outside the noise.
+setup, holds outside the noise. A keep needs every planned main run scored and, on an array layout, `confirmation: held` from those confirmation runs; `brigade-validate` refuses a keep without them. The verdicts map onto the log's decisions: keep is adopt, drop is reject, and revise is keep watching.
 
 Every trial shows its run count and its cost before the first run, and the operator's yes is
 recorded. Sixty runs is the cap unless the entry gives a stated reason for going over.

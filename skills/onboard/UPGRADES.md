@@ -82,12 +82,12 @@ only versioned headings, so it is never applied before then.
 - what (design trials): a design can be built several times on small stand-in problems before
   it is trusted. `/brigade:trial` runs the loop, `brigade-trial` checks the stand-ins, lays the
   runs out and prices them, judges each build and reads the results beside a noise line, and
-  `brigade-validate` knows the `trial` and `standin` artifacts. A design swag can ask a
+  `brigade-validate` knows the `trial` and `standin` artifacts and refuses a keep without scored main runs, a held confirmation on an array layout, and a passing stand-in check. A design swag can ask a
   `trial` question. The first stand-in, `evals/standins/queue-on-disk`, ships with the plugin.
 - what (busser): a dish's `trials/` folder is part of its kept record. The handoff cleanup
   runs `brigade-busser --items-only`, which the script now accepts: it removes only landed item
   worktrees and branches the delivery branch contains, and applies exactly the saved dry run.
-  Procedure only. Open work needs no edit.
+- Procedure only. Open work needs no edit.
 
 ### 0.56.2
 
