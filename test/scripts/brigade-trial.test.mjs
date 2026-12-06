@@ -23,6 +23,14 @@
 //   R3  read flags a factor whose direction differs between models
 //   R4  read prints the confirmation line when confirm rows exist, and says when it does not hold
 //   E1  plan, approve, build and judge every run, then read ranks without refusing
+//   G1  plan refuses a trial whose declared layout or columns differ from what its factors need
+//   G2  plan refuses a factor id that a run detail uses, and a factor id given twice
+//   G3  plan refuses a model listed twice
+//   G4  plan refuses a trial name the run ledger would reject as an experiment id
+//   G5  plan refuses two runs that come out with the same id
+//   G6  plan and judge find a stand-in the plugin ships from any folder, and say where they looked
+//   G7  check fails an item whose builds report different totals
+//   G8  judge refuses a run whose stand-in item has no passing line in check.txt
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -289,12 +297,13 @@ test('P5 the pilot stops at 12 runs, and stand-ins are found under the --standin
   assert.equal(pilot.length, 12)
   assert.equal(pilot[6].id, 'p-1-many-7-g-mid-1')
   assert.equal(pilot[11].id, 'p-1-many-5-e-mid-2')
-  // --standins names another folder; without it, a working folder with no evals/standins fails.
+  // --standins names another folder; without it, a working folder with no evals/standins and a
+  // plugin that ships no such stand-in leave nowhere to look.
   const elsewhere = tempDir()
   assert.equal(run(['plan', trial, '--standins', path.join(dir, 'evals', 'standins')], { cwd: elsewhere }).status, 1)
   const missing = run(['plan', trial], { cwd: elsewhere })
-  assert.equal(missing.status, 2)
-  assert.match(missing.stderr, /broken stand-in: stand-in many: cannot read/)
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /stand-in many not found \(looked in: .*evals\/standins\/many, /)
 })
 
 test('P6 plan --json prints plan.json plus the counts and the token guess', () => {
@@ -346,11 +355,20 @@ function buildPair(dir, answer) {
   return work
 }
 
-// The one-factor trial, planned: 4 pilot and 4 main runs on pair with model mid, 8 approved.
-function plannedOneFactor() {
+// Proves the pair stand-in and keeps the result as check.txt beside the trial, the way an operator
+// does before judging any run.
+function writeCheck(dir, trialDir) {
+  const c = run(['check', path.join(dir, 'standins', 'pair'), '--out', path.join(trialDir, 'check.txt')])
+  assert.equal(c.status, 0, c.stdout + c.stderr)
+}
+
+// The one-factor trial, planned: 4 pilot and 4 main runs on pair with model mid, 8 approved. The
+// pair stand-in's check is written beside it unless the caller says not to.
+function plannedOneFactor({ check = true } = {}) {
   const dir = fixtures()
   const trial = path.join(dir, 'trials', 'one-factor', 'trial.md')
   assert.equal(run(['plan', trial]).status, 0)
+  if (check) writeCheck(dir, path.dirname(trial))
   return { dir, trial, trialDir: path.dirname(trial) }
 }
 
@@ -706,6 +724,7 @@ test('E1 plan, approve, build and judge every planned run, then read ranks', () 
   setKey(trial, 'cost', '{ tokens_per_run: 90000, approved_runs: 44, approved_at: 2026-12-06T15:00:00Z }')
   const plan = readPlan(trial)
   assert.equal(plan.runs.length, 36)
+  writeCheck(dir, trialDir)
   // Runs with one-per-sentence steps get the item's reference answer, the rest stay as built.
   for (const r of plan.runs) {
     const careful = r.levels.steps_style === 'one-per-sentence'
@@ -724,4 +743,176 @@ test('E1 plan, approve, build and judge every planned run, then read ranks', () 
   assert.equal(r.lines[0], 'factor steps_style: +100 points, noise +/-0 (16 against 16 runs) | small +100, mid +100, pair +100 | holds')
   assert.equal(r.lines.filter((l) => l.startsWith('factor ')).length, 4)
   assert.equal(r.lines.filter((l) => l.startsWith('setting ')).length, 8)
+})
+
+// ---- input guards ----
+
+// Runs plan on a trial expecting a refusal: exit 1, one line on stderr matching the pattern, and
+// no plan.json left behind.
+function planRefused(trial, expected, opts) {
+  fs.rmSync(path.join(path.dirname(trial), 'plan.json'), { force: true })
+  const r = run(['plan', trial], opts)
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.equal(r.stdout, '')
+  assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr)
+  if (typeof expected === 'string') assert.equal(r.stderr, 'brigade-trial: ' + expected + '\n')
+  else assert.match(r.stderr, expected)
+  assert.ok(!fs.existsSync(path.join(path.dirname(trial), 'plan.json')), 'a refused plan must not write plan.json')
+  return r
+}
+
+// Takes one top-level frontmatter entry out of a trial.
+function dropKey(file, key) {
+  const text = fs.readFileSync(file, 'utf8')
+  const next = text.replace(new RegExp('^' + key + ':.*\\n', 'm'), '')
+  assert.notEqual(next, text, 'could not drop ' + key)
+  fs.writeFileSync(file, next)
+}
+
+test('G1 plan refuses a declared layout or columns that differ from what the factors need', () => {
+  const trial = path.join(fixtures(), 'trials', 'demo', 'trial.md')
+  setKey(trial, 'layout', 'full')
+  planRefused(trial, 'layout: trial.md declares full with columns [1,2,4,7] but these factors need L8 with columns [1,2,4,7]; set both in trial.md')
+  setKey(trial, 'layout', 'L8')
+  setKey(trial, 'columns', '[1, 2, 4, 3]')
+  planRefused(trial, 'layout: trial.md declares L8 with columns [1,2,4,3] but these factors need L8 with columns [1,2,4,7]; set both in trial.md')
+  dropKey(trial, 'columns')
+  planRefused(trial, 'layout: trial.md declares L8 with columns [] but these factors need L8 with columns [1,2,4,7]; set both in trial.md')
+  // A full trial may leave columns out, since missing counts as none.
+  const full = path.join(fixtures(), 'trials', 'one-factor', 'trial.md')
+  dropKey(full, 'columns')
+  assert.equal(run(['plan', full]).status, 0)
+  setKey(full, 'layout', 'L8')
+  planRefused(full, 'layout: trial.md declares L8 with columns [] but these factors need full with columns []; set both in trial.md')
+})
+
+test('G2 plan refuses a factor id that a run detail uses, and a factor id given twice', () => {
+  const trial = path.join(fixtures(), 'trials', 'one-factor', 'trial.md')
+  for (const id of ['standin', 'item', 'model', 'repeat', 'phase', 'setting']) {
+    setKey(trial, 'factors', '[{ id: ' + id + ', levels: [a, b] }]')
+    planRefused(trial, 'factor id "' + id + '" is reserved for run details; rename it')
+  }
+  setKey(trial, 'factors', '[{ id: tone, levels: [calm, urgent] }, { id: tone, levels: [short, long] }]')
+  planRefused(trial, 'factor id "tone" appears twice')
+})
+
+test('G3 plan refuses a model listed twice', () => {
+  const trial = path.join(fixtures(), 'trials', 'one-factor', 'trial.md')
+  setKey(trial, 'models', '[mid, small, mid]')
+  planRefused(trial, 'model "mid" is listed twice')
+})
+
+test('G4 plan refuses a trial name the run ledger cannot take as an experiment id', () => {
+  const trial = path.join(fixtures(), 'trials', 'one-factor', 'trial.md')
+  for (const name of ['"one factor"', '-one', '.one', 'one/factor']) {
+    setKey(trial, 'trial', name)
+    const shown = name.replace(/"/g, '')
+    planRefused(trial, 'trial name "' + shown + '" cannot be a ledger experiment id; use letters, digits, dots, dashes and underscores, starting with a letter or digit')
+  }
+  setKey(trial, 'trial', 'One_factor.v2-b')
+  assert.equal(run(['plan', trial]).status, 0)
+})
+
+test('G5 plan refuses two runs that would share an id', () => {
+  const dir = fixtures()
+  const trial = path.join(dir, 'trials', 'one-factor', 'trial.md')
+  // Stand-in pair item 1-sum and stand-in pair-1 item sum both join to pair-1-sum.
+  const other = path.join(dir, 'standins', 'pair-1')
+  fs.mkdirSync(other)
+  fs.writeFileSync(path.join(other, 'standin.md'), '---\ndoc: standin\nschema: 1\nid: pair-1\nitems: [sum]\n---\n')
+  setKey(trial, 'standins', '[{ id: pair, path: ../../standins/pair }, { id: pair-1, path: ../../standins/pair-1 }]')
+  planRefused(trial, 'run id p-1-pair-1-sum-mid-1 appears twice; rename a model, stand-in or item so every run id is unique')
+})
+
+test('G6 plan and judge find the stand-ins the plugin ships from any folder, and say where they looked', () => {
+  const { dir, trial, trialDir } = plannedOneFactor()
+  const elsewhere = tempDir()
+  // queue-on-disk ships with the plugin, so a project with no evals/standins of its own still finds it.
+  setKey(trial, 'standins', '[queue-on-disk]')
+  const r = run(['plan', trial], { cwd: elsewhere })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.ok(r.lines.includes('conditions: 1 stand-ins (2 items) x 1 models'), r.stdout)
+  assert.equal(readPlan(trial).runs[0].id, 'p-1-queue-on-disk-1-retry-budget-mid-1')
+  // A stand-in found nowhere names every place it was looked for, in order.
+  const shipped = path.join(ROOT, 'evals', 'standins', 'nowhere')
+  const extra = tempDir()
+  setKey(trial, 'standins', '[{ id: nowhere, path: ../gone }]')
+  planRefused(trial, /^brigade-trial: stand-in nowhere not found \(looked in: (.+)\)\n$/, { cwd: elsewhere })
+  const both = run(['plan', trial, '--standins', extra], { cwd: elsewhere })
+  assert.equal(both.status, 1, both.stdout + both.stderr)
+  const tried = both.stderr.match(/\(looked in: (.+)\)\n$/)[1].split(', ')
+  assert.deepEqual(tried.map((p) => path.basename(p)), ['gone', 'nowhere', 'nowhere', 'nowhere'])
+  assert.equal(tried[0], path.join(dir, 'trials', 'gone'))
+  assert.equal(tried[1], path.join(extra, 'nowhere'))
+  assert.match(tried[2], /evals\/standins\/nowhere$/)
+  assert.equal(tried[3], shipped)
+  // judge looks the same way: once pair's folder is gone from trial.md, no copy of pair is found.
+  setKey(trial, 'standins', '[{ id: pair, path: ../../standins/pair }]')
+  assert.equal(run(['plan', trial]).status, 0)
+  writeCheck(dir, trialDir)
+  setKey(trial, 'standins', '[{ id: pair, path: ../gone }]')
+  const build = buildPair(dir, { item: '1-sum', side: 'reference' })
+  const j = run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build], { cwd: elsewhere })
+  assert.equal(j.status, 1, j.stdout + j.stderr)
+  assert.equal(j.stderr.trimEnd().split('\n').length, 1, j.stderr)
+  assert.match(j.stderr, /^brigade-trial: stand-in pair not found \(looked in: .*trials\/gone, .*evals\/standins\/pair, .*evals\/standins\/pair\)\n$/)
+  assert.deepEqual(readRows(trialDir), [])
+})
+
+test('G7 check fails an item whose builds report different totals, whatever the counts say', () => {
+  const dir = fixtures()
+  const pair = path.join(dir, 'standins', 'pair')
+  // A judge that runs twice the checks on the reference answer of 1-sum: 6/6 against 0/3 and 1/3.
+  fs.writeFileSync(path.join(pair, 'judge.sh'), [
+    '#!/bin/sh',
+    'here=$(cd "$(dirname "$0")" && pwd)',
+    'if [ "$1" = 1-sum ] && cmp -s "$2/calc.mjs" "$here/items/1-sum/reference/calc.mjs"; then',
+    '  echo "1-sum valid=1 passed=6 total=6"',
+    '  exit 0',
+    'fi',
+    'exec node "$here/judge.mjs" "$here/items/$1/hidden/cases.json" "$1" "$2"',
+  ].join('\n') + '\n')
+  const r = run(['check', pair])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.deepEqual(r.lines, [
+    'FAIL pair/1-sum   totals differ (base 3, reference 6, weak 3): the judge must run the same checks on every build',
+    'ok   pair/2-max   base 0/3, reference 3/3, weak 2/3',
+  ])
+  const j = JSON.parse(run(['check', pair, '--json']).stdout)
+  assert.equal(j[0].ok, false)
+  assert.deepEqual(j[0].reference, { valid: 1, passed: 6, total: 6 })
+})
+
+test('G8 judge refuses a run whose stand-in item has no passing line in check.txt', () => {
+  const { dir, trialDir } = plannedOneFactor({ check: false })
+  const build = buildPair(dir, { item: '1-sum', side: 'reference' })
+  const checkFile = path.join(trialDir, 'check.txt')
+  const refused = (expected) => {
+    const r = run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.equal(r.stdout, '')
+    assert.equal(r.stderr.trimEnd().split('\n').length, 1, r.stderr)
+    if (typeof expected === 'string') assert.equal(r.stderr, 'brigade-trial: ' + expected + '\n')
+    else assert.match(r.stderr, expected)
+    assert.deepEqual(readRows(trialDir), [])
+  }
+  refused('no check.txt beside trial.md; run brigade-trial check <stand-in folders> --out ' + checkFile + ' first')
+  writeCheck(dir, trialDir)
+  const good = fs.readFileSync(checkFile, 'utf8')
+  const notPassing = 'check.txt does not show pair/1-sum passing; rerun brigade-trial check before judging'
+  // Only the other item passed.
+  fs.writeFileSync(checkFile, good.split('\n').filter((l) => !l.includes('pair/1-sum')).join('\n'))
+  refused(notPassing)
+  // A line for a stand-in whose name only starts or ends the same way does not count.
+  fs.writeFileSync(checkFile, good.replace(/pair\/1-sum/, 'pairs/1-sum'))
+  refused(notPassing)
+  fs.writeFileSync(checkFile, good.replace(/pair\/1-sum/, 'pair/1-sum-old'))
+  refused(notPassing)
+  // Any FAIL line in the file stops every run, even one whose own item passed.
+  fs.writeFileSync(checkFile, good + 'FAIL tiny/3-free   base 3/3: the untouched stand-in already scores full marks\n')
+  refused(notPassing)
+  fs.writeFileSync(checkFile, good)
+  const ok = run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build])
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+  assert.equal(readRows(trialDir).length, 1)
 })

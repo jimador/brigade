@@ -10,7 +10,8 @@
 //   plan   turns a trial declaration (trial.md) into the table of runs it would take, writes
 //          that table to plan.json beside the trial, and prints what it would cost.
 //   judge  scores one finished build of one planned run and records it in the trial's run
-//          ledger (runs.jsonl), never past the number of runs the operator approved. The row is
+//          ledger (runs.jsonl), never past the number of runs the operator approved, and only
+//          when check.txt beside trial.md shows the run's stand-in item passing. The row is
 //          always written by brigade-ledger, so the ledger's own checks guard every row.
 //   read   says, for each factor, how far the score moved and whether that is more than the
 //          noise between runs. It refuses to rank anything while a main run is missing.
@@ -60,6 +61,14 @@ const EVAL_CASE_FILES = ['case.yaml', 'prompt.md']
 const EVAL_CASE_FOLDERS = ['graders']
 
 const JUDGE_LINE = /^(\S+) valid=(0|1) passed=(\d+) total=(\d+)$/
+// The run ledger's rule for an experiment id, copied from brigade-ledger. The trial name becomes
+// that id, so a name the ledger would turn away is refused before any build is paid for.
+const EXPERIMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+// Every run carries these details next to its factor levels, in plan.json and in the ledger's
+// recipe, so a factor with one of these names would be overwritten by the run's own detail.
+const RESERVED_FACTOR_IDS = ['standin', 'item', 'model', 'repeat', 'phase', 'setting']
+// The folder this script lives in. The plugin ships its own stand-ins beside it, in ../evals/standins.
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PILOT_CAP = 12
 const RUN_CAP = 60
 const DEFAULT_TOKENS_PER_RUN = 90000
@@ -174,12 +183,18 @@ function judgeFolder(standinDir, item, folder, where) {
 const marks = (s) => s.passed + '/' + s.total
 
 // Says why an item cannot tell careful from hasty, or null when it can.
+// Scores are compared as shares of the checks run, and only once all three builds ran the same
+// number of checks: otherwise 3 passed out of 6 would look better than 2 out of 2.
 function itemProblem(base, reference, weak) {
-  if (base.passed >= base.total) return 'base ' + marks(base) + ': the untouched stand-in already scores full marks'
+  if (base.total !== reference.total || weak.total !== reference.total) {
+    return 'totals differ (base ' + base.total + ', reference ' + reference.total + ', weak ' + weak.total + '): the judge must run the same checks on every build'
+  }
+  const share = (s) => s.passed / s.total
+  if (share(base) >= 1) return 'base ' + marks(base) + ': the untouched stand-in already scores full marks'
   if (reference.passed < reference.total) return 'reference ' + marks(reference) + ': the reference answer does not score full marks'
   if (reference.valid !== 1) return 'reference ' + marks(reference) + ': the judge marks the reference answer not valid'
-  if (weak.passed >= reference.passed) {
-    if (weak.passed >= weak.total) return 'weak ' + marks(weak) + ': the weak answer scores full marks, so this item cannot tell careful from hasty'
+  if (share(weak) >= share(reference)) {
+    if (share(weak) >= 1) return 'weak ' + marks(weak) + ': the weak answer scores full marks, so this item cannot tell careful from hasty'
     return 'weak ' + marks(weak) + ': the weak answer scores as well as the reference, so this item cannot tell careful from hasty'
   }
   return null
@@ -270,18 +285,27 @@ function cmdCheck(args) {
 
 // ---- plan ----
 
-// Where a trial's stand-in lives: the entry's own path, taken from the trial's folder, or else
-// <standins dir>/<id>. plan and judge both find stand-ins this way, so they never disagree.
-function standinFolder(entry, id, trialDir, standinRoot) {
-  return isObject(entry) && entry.path ? path.resolve(trialDir, String(entry.path)) : path.join(standinRoot, id)
+// Finds the folder a trial's stand-in lives in. plan and judge both call this, so they never
+// disagree about which stand-in a run used. It looks in four places and takes the first folder
+// that exists: the entry's own path (read from the trial's folder), <--standins>/<id> when that
+// flag is given, evals/standins/<id> under the working folder, and last the copy that ships with
+// the plugin, so a project with no stand-ins of its own can still use the plugin's.
+function findStandin(entry, id, trialDir, standinsFlag) {
+  const tried = []
+  if (isObject(entry) && entry.path) tried.push(path.resolve(trialDir, String(entry.path)))
+  if (standinsFlag) tried.push(path.resolve(standinsFlag, id))
+  tried.push(path.resolve('evals', 'standins', id))
+  tried.push(path.resolve(SELF_DIR, '..', 'evals', 'standins', id))
+  const found = tried.find(isDir)
+  if (!found) throw new Refused('stand-in ' + id + ' not found (looked in: ' + [...new Set(tried)].join(', ') + ')')
+  return found
 }
 
-// Reads the item ids a trial's stand-in declares. The folder is the entry's path, taken from the
-// trial's own folder, or else <standins dir>/<id>.
-function standinItems(entry, trialDir, standinRoot) {
+// Reads the item ids a trial's stand-in declares, from the folder findStandin picks.
+function standinItems(entry, trialDir, standinsFlag) {
   const id = typeof entry === 'string' ? entry : isObject(entry) ? entry.id : undefined
   if (typeof id !== 'string' || !id) throw new UsageError('every stand-in in the trial needs an id')
-  const dir = standinFolder(entry, id, trialDir, standinRoot)
+  const dir = findStandin(entry, id, trialDir, standinsFlag)
   let fm
   try {
     ;({ fm } = readDocFile(path.join(dir, 'standin.md')))
@@ -301,9 +325,50 @@ function runRecord(prefix, phase, set, standin, item, model, repeat) {
 
 // Works the whole plan out from the trial's frontmatter. Returns the plan.json content, the run
 // counts, and the lines to print.
-function buildPlan(fm, trialFile, standinRoot) {
+// Refuses factor ids the trial cannot carry: one that a run detail already uses, or one given
+// twice, since each factor's level is stored under its id.
+function checkFactorIds(factors) {
+  if (!Array.isArray(factors)) return
+  const seen = new Set()
+  for (const f of factors) {
+    if (!isObject(f) || f.id === undefined || f.id === null) continue
+    const id = String(f.id)
+    if (RESERVED_FACTOR_IDS.includes(id)) throw new Refused('factor id "' + id + '" is reserved for run details; rename it')
+    if (seen.has(id)) throw new Refused('factor id "' + id + '" appears twice')
+    seen.add(id)
+  }
+}
+
+// Refuses a trial.md whose layout and columns are not the ones its factors need. The operator
+// approves a trial by reading trial.md, so the table plan runs has to be the one written there.
+function checkDeclaredLayout(fm, plan) {
+  const declared = fm.columns === undefined || fm.columns === null ? [] : fm.columns
+  const same = fm.layout === plan.layout && Array.isArray(declared) && declared.length === plan.columns.length
+    && declared.every((c, i) => String(c) === String(plan.columns[i]))
+  if (same) return
+  const declaredLayout = fm.layout === undefined || fm.layout === null ? 'no layout' : String(fm.layout)
+  const declaredColumns = Array.isArray(declared) ? declared.join(',') : String(declared)
+  throw new Refused('layout: trial.md declares ' + declaredLayout + ' with columns [' + declaredColumns + '] but these factors need '
+    + plan.layout + ' with columns [' + plan.columns.join(',') + ']; set both in trial.md')
+}
+
+// The first value that turns up a second time, or undefined when every value is different.
+function firstRepeat(values) {
+  const seen = new Set()
+  for (const v of values) {
+    if (seen.has(v)) return v
+    seen.add(v)
+  }
+  return undefined
+}
+
+function buildPlan(fm, trialFile, standinsFlag) {
   if (typeof fm.trial !== 'string' || !fm.trial) throw new UsageError('the trial has no trial name')
+  if (!EXPERIMENT_ID.test(fm.trial)) {
+    throw new Refused('trial name "' + fm.trial + '" cannot be a ledger experiment id; use letters, digits, dots, dashes and underscores, starting with a letter or digit')
+  }
   const factors = fm.factors
+  checkFactorIds(factors)
   let plan
   try {
     plan = layoutFor(factors)
@@ -311,8 +376,11 @@ function buildPlan(fm, trialFile, standinRoot) {
     throw new UsageError(err.message)
   }
   if (plan.layout !== 'full' && !TABLES[plan.layout]) throw new UsageError('no table is known for layout ' + plan.layout)
+  checkDeclaredLayout(fm, plan)
   if (!Array.isArray(fm.models) || fm.models.length === 0) throw new UsageError('the trial lists no models')
   const models = fm.models.map(String)
+  const twiceModel = firstRepeat(models)
+  if (twiceModel !== undefined) throw new Refused('model "' + twiceModel + '" is listed twice')
   const repeats = fm.repeats === undefined || fm.repeats === null ? 1 : fm.repeats
   if (!Number.isInteger(repeats) || repeats < 1) throw new UsageError('repeats must be a whole number of at least 1 (got ' + repeats + ')')
   if (!Array.isArray(fm.standins) || fm.standins.length === 0) throw new UsageError('the trial lists no stand-ins')
@@ -327,7 +395,7 @@ function buildPlan(fm, trialFile, standinRoot) {
   }
 
   const trialDir = path.dirname(trialFile)
-  const standins = fm.standins.map((s) => standinItems(s, trialDir, standinRoot))
+  const standins = fm.standins.map((s) => standinItems(s, trialDir, standinsFlag))
   const items = standins.flatMap((s) => s.items.map((item) => ({ standin: s.id, item })))
 
   // Pilot: setting 1 on the first model, every item once and then again, at most 12 runs.
@@ -367,6 +435,12 @@ function buildPlan(fm, trialFile, standinRoot) {
       reserved = 2 * items.length * models.length * repeats
     }
   }
+
+  // Each run id names one row in the ledger, so two runs that join to the same id could never
+  // both be recorded. That happens when names run into each other, like stand-in pair with item
+  // 1-sum and stand-in pair-1 with item sum.
+  const twiceId = firstRepeat([...pilot, ...main, ...confirm].map((r) => r.id))
+  if (twiceId !== undefined) throw new Refused('run id ' + twiceId + ' appears twice; rename a model, stand-in or item so every run id is unique')
 
   const total = pilot.length + main.length + confirm.length + reserved
   const tokens = total * perRun
@@ -421,8 +495,7 @@ function cmdPlan(args) {
     throw new UsageError('cannot read ' + positional[0] + ': ' + err.message)
   }
   if (!isObject(fm)) throw new UsageError(positional[0] + ' has no frontmatter to plan from')
-  const standinRoot = path.resolve(flags.standins || path.join('evals', 'standins'))
-  const result = buildPlan(fm, trialFile, standinRoot)
+  const result = buildPlan(fm, trialFile, flags.standins)
   // plan.json is written even when the plan is over the cap, so the operator can see what it holds.
   fs.writeFileSync(path.join(path.dirname(trialFile), 'plan.json'), JSON.stringify(result.content, null, 2) + '\n')
   if (flags.json) {
@@ -435,7 +508,7 @@ function cmdPlan(args) {
 
 // ---- judge ----
 
-const LEDGER_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-ledger')
+const LEDGER_SCRIPT = path.join(SELF_DIR, 'brigade-ledger')
 // How long judge waits for another judge to finish writing its row before giving up.
 const LOCK_WAIT_MS = 10 * 1000
 
@@ -541,6 +614,26 @@ function withLedgerLock(trialDir, fn) {
   }
 }
 
+// A run is only worth scoring when check has shown its stand-in item can tell a careful answer
+// from a hasty one. check.txt is what "check --out" wrote beside trial.md: it has to hold an ok
+// line for this exact <standin>/<item>, as check prints it, and no FAIL line at all.
+function requirePassingCheck(trialDir, standin, item) {
+  const file = path.join(trialDir, 'check.txt')
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new Refused('no check.txt beside trial.md; run brigade-trial check <stand-in folders> --out ' + file + ' first')
+    throw new Refused('cannot read ' + file + ' (' + err.message + ')')
+  }
+  const label = standin + '/' + item
+  const lines = text.split(/\r?\n/)
+  const passing = lines.some((l) => l.startsWith('ok   ' + label + '   '))
+  if (!passing || lines.some((l) => l.startsWith('FAIL'))) {
+    throw new Refused('check.txt does not show ' + label + ' passing; rerun brigade-trial check before judging')
+  }
+}
+
 // Scores one build of one planned run and appends the row through brigade-ledger. Every
 // refusal comes before the judge runs, and the run count is checked again under the lock just
 // before the row is written, so the ledger never holds more runs than were approved.
@@ -566,10 +659,10 @@ function cmdJudge(args) {
 
   const build = path.resolve(buildArg)
   if (!isDir(build)) throw new UsageError('build folder ' + buildArg + ' is not a folder')
-  const standinRoot = path.resolve(flags.standins || path.join('evals', 'standins'))
+  requirePassingCheck(trialDir, run.standin, run.item)
   const entry = (Array.isArray(fm.standins) ? fm.standins : [])
     .find((s) => (typeof s === 'string' ? s : isObject(s) ? s.id : undefined) === run.standin)
-  const standinDir = standinFolder(entry, run.standin, trialDir, standinRoot)
+  const standinDir = findStandin(entry, run.standin, trialDir, flags.standins)
   if (!isFile(path.join(standinDir, 'judge.sh'))) throw new BrokenStandin('stand-in ' + run.standin + ': no judge.sh in ' + standinDir)
 
   const score = judgeFolder(standinDir, run.item, build, 'the build folder')
