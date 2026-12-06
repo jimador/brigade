@@ -58,7 +58,7 @@ mkdir "$work/test-hidden"
 cp -R "$hidden/." "$work/test-hidden/"
 
 # Failing tests make node exit 1, which is an ordinary result here, not a broken judge.
-out=$(cd "$work" && node --test --test-reporter=tap --test-timeout=20000 test-hidden/ 2>/dev/null) || true
+out=$(cd "$work" && node --test --test-reporter=tap --test-timeout=20000 test-hidden/*.test.js 2>/dev/null) || true
 passed=$(printf '%s\n' "$out" | grep -c '^ok [0-9]' || true)
 failed=$(printf '%s\n' "$out" | grep -c '^not ok [0-9]' || true)
 
