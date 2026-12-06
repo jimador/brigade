@@ -19,13 +19,18 @@
 // file removal goes through one guarded helper (removePath below).
 //
 // Usage:
-//   brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record]
+//   brigade-busser (--dish <slug> | --all) [--apply [--from <dry-run.json>]] [--record] [--items-only]
 //   brigade-busser scratch-size            bytes of scratch in finished dishes, for brigade-status
 //
 //   --dish <slug>  one dish under .brigade/dishes/
 //   --all          every dish under .brigade/dishes/ (prints a JSON array)
 //   --apply        remove the rows the dry run lists as removable
 //   --from <file>  with --apply: act only on the would_remove rows saved from an earlier dry run
+//   --items-only   the handoff mode: consider only item worktrees and item branches the dish's cook
+//                  reports recorded, and only once each is merged into the plan's delivery branch with
+//                  a clean worktree under the worktree root. No acceptance verdict is needed. The
+//                  delivery branch, scratch, runs, jobs, leases, caches and the store are never
+//                  listed. A saved --from preview can only narrow this set. Not with --manifest.
 //   --record       also write reports/cleanup-<timestamp>.md in each dish folder
 //   --manifest <f> also consider the paths an outside tool lists in <f>, a JSON array of
 //                  { "path": "...", "reason": "..." } (reason optional). Each path must be inside the
@@ -234,11 +239,105 @@ function worktrees(root) {
     if (line.startsWith('worktree ')) {
       cur = { path: line.slice('worktree '.length), branch: null }
       list.push(cur)
+    } else if (cur && line === 'bare') {
+      cur.bare = true
     } else if (cur && line.startsWith('branch refs/heads/')) {
       cur.branch = line.slice('branch refs/heads/'.length)
     }
   }
+  // A paused rebase or bisect reports a detached HEAD, but the branch it stores is still
+  // reserved for that live operation, so it counts as checked out there. Read-only: the state
+  // files live in the worktree's admin directory under the common git dir, so they are read
+  // there and stay readable when the checkout path itself is gone or on an unavailable
+  // filesystem. When that state cannot be determined the worktree is marked unknown.
+  let common = null
+  try {
+    common = path.resolve(root, git(root, ['rev-parse', '--git-common-dir']))
+  } catch { /* unknown below */ }
+  list.forEach((wt, idx) => {
+    if (wt.branch || wt.bare) return
+    const admin = idx === 0 ? common : adminDirFor(common, wt.path)
+    const held = admin ? operationBranch(admin) : undefined
+    if (held === undefined) wt.unknown = true
+    else if (held.branch || held.refs.length) {
+      wt.branch = held.branch || null
+      wt.reserved = held.refs
+      wt.paused = true
+    }
+  })
   return list
+}
+
+// The admin directory of a registered linked worktree: the one under <common>/worktrees whose
+// gitdir file points at <wtPath>/.git. Null when none matches.
+function adminDirFor(common, wtPath) {
+  if (!common) return null
+  const target = path.resolve(wtPath)
+  let names
+  try {
+    names = fs.readdirSync(path.join(common, 'worktrees'))
+  } catch {
+    return null
+  }
+  for (const n of names) {
+    try {
+      const dir = path.join(common, 'worktrees', n)
+      const gd = fs.readFileSync(path.join(dir, 'gitdir'), 'utf8').trim()
+      // The gitdir file holds an absolute path, or one relative to this admin directory when the
+      // worktree was made with --relative-paths.
+      const pointed = path.resolve(dir, gd)
+      if (path.dirname(pointed) === target) return dir
+      const a = realOrNull(path.dirname(pointed))
+      const b = realOrNull(target)
+      if (a && b && a === b) return dir
+    } catch { /* not this one */ }
+  }
+  return null
+}
+
+// What a paused rebase or bisect reserves, read from the admin directory: { branch, refs } where
+// branch is the one it will restore ('' when none) and refs lists every other branch it will
+// move (rebase --update-refs); undefined when a state file exists but cannot be read or does not
+// parse, so the caller treats the worktree as unknown.
+function operationBranch(admin) {
+  const read = (rel) => {
+    try {
+      return fs.readFileSync(path.join(admin, rel), 'utf8')
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return ''
+      throw err
+    }
+  }
+  try {
+    let branch = ''
+    const refs = []
+    for (const rel of ['rebase-merge/head-name', 'rebase-apply/head-name']) {
+      const v = read(rel).trim()
+      if (v.startsWith('refs/heads/')) {
+        branch = v.slice('refs/heads/'.length)
+        break
+      }
+    }
+    if (!branch) branch = read('BISECT_START').split('\n')[0].trim()
+    if (branch) refs.push(branch)
+    // update-refs holds groups of three lines: ref name, SHA before, SHA after.
+    const lines = read('rebase-merge/update-refs').split('\n')
+    while (lines.length && lines[lines.length - 1] === '') lines.pop()
+    if (lines.length % 3 !== 0) return undefined
+    for (let i = 0; i < lines.length; i += 3) {
+      const name = lines[i].trim()
+      if (!name.startsWith('refs/')) return undefined
+      if (name.startsWith('refs/heads/')) refs.push(name.slice('refs/heads/'.length))
+    }
+    return { branch, refs: [...new Set(refs)] }
+  } catch {
+    return undefined
+  }
+}
+
+// Whether a worktree has the branch checked out or reserves it for a paused operation.
+function holdsBranch(w, branch) {
+  return w.branch === branch || Boolean(w.reserved && w.reserved.includes(branch))
 }
 
 // Removes one worktree, never with --force, so git itself refuses one that holds changes. It is
@@ -403,7 +502,7 @@ function survey(ctx, slug) {
   for (const wt of ctx.worktrees) {
     if (!wt.branch) continue
     const real = realOrNull(wt.path)
-    const own = recorded.has(wt.branch) && ctx.wtRootReal && real && inside(real, ctx.wtRootReal) &&
+    const own = !wt.paused && recorded.has(wt.branch) && ctx.wtRootReal && real && inside(real, ctx.wtRootReal) &&
       !protectedNames.has(wt.branch) && worktreeCreatedAt(wt.path) <= state.finishedAt
     if (own) ownWorktrees.set(wt.branch, wt.path)
     else liveCheckout.set(wt.branch, wt.path)
@@ -1013,6 +1112,7 @@ function recheck(ctx, slug, row, state) {
     } else if (!recordedBranches(state.dir).has(row.branch)) return 'not-created-by-dish'
     const wt = worktrees(ctx.root).find((w) => realOrNull(w.path) === real)
     if (!wt || wt.branch !== row.branch) return 'changed'
+    if (wt.paused) return 'checked-out'
     if (worktreeCreatedAt(row.path) > state.finishedAt) return 'checked-out'
     // A delivery branch counts as merged only once main holds it; an item branch may sit in
     // main or in the delivery branch.
@@ -1227,6 +1327,227 @@ function apply(ctx, slug, fromRows, manifest) {
   return report
 }
 
+// --- items-only mode ---------------------------------------------------------------------
+// The automatic cleanup at handoff. It does not wait for an acceptance verdict: each item branch
+// stands on its own proof. The branch is named by this dish's canonical cook report (status done,
+// wip/<deliverySlug>/<item>), exists now, is not a symbolic ref, and its tip is an ancestor of the
+// delivery branch's captured tip. A worktree holding it must be the item's own checkout under the
+// worktree root, not a symlink, and be clean; the branch goes only when no worktree holds it.
+// The delivery branch, main and everything else are never rows.
+
+// The item branches this dish's own cook reports vouch for, as a Map of branch to item slug. A
+// report counts only when it is a regular file named <item>-cook.md (no link, one name) inside a
+// real reports folder of this dish, says doc: report, status: done, this dish and this item, and
+// names exactly the branch the native execute workflow makes: wip/<deliverySlug>/<item>. A copied,
+// linked, renamed or foreign report never vouches for a branch.
+function landedBranches(dir, slug, deliverySlug) {
+  const out = new Map()
+  if (!deliverySlug || !SLUG.test(deliverySlug)) return out
+  const realDir = realOrNull(dir)
+  const reports = path.join(dir, 'reports')
+  if (!realDir || isSymlink(dir) || isSymlink(reports) || realOrNull(reports) !== path.join(realDir, 'reports')) return out
+  let names = []
+  try {
+    names = fs.readdirSync(reports)
+  } catch {
+    return out
+  }
+  for (const name of names) {
+    const m = /^(.+)-cook\.md$/.exec(name)
+    if (!m || !SLUG.test(m[1])) continue
+    const file = path.join(reports, name)
+    try {
+      const st = fs.lstatSync(file)
+      if (!st.isFile() || st.nlink !== 1) continue
+    } catch {
+      continue
+    }
+    if (realOrNull(file) !== path.join(realDir, 'reports', name)) continue
+    if (frontmatterValue(file, 'doc') !== 'report' || frontmatterValue(file, 'status') !== 'done') continue
+    if (frontmatterValue(file, 'dish') !== slug || frontmatterValue(file, 'item') !== m[1]) continue
+    const b = frontmatterValue(file, 'branch')
+    if (b === 'wip/' + deliverySlug + '/' + m[1]) out.set(b, m[1])
+  }
+  return out
+}
+
+// Looks at one branch against the items-only rules, from fresh git state. Returns
+// { rows, kept, refused }; rows are the worktree row (if any) and the branch row.
+function evalItem(ctx, slug, state, branch) {
+  const fresh = { ...ctx, branches: localBranches(ctx.root), worktrees: worktrees(ctx.root) }
+  const res = { rows: [], kept: [], refused: [] }
+  const ref = 'refs/heads/' + branch
+  const deliverySlug = state.delivery ? state.delivery.split('/').pop() : null
+  const protectedNames = [fresh.main, fresh.defaultBranch, state.delivery]
+  const item = landedBranches(state.dir, slug, deliverySlug).get(branch)
+  if (!item) {
+    res.kept.push({ path: ref, reason: 'not-created-by-dish' })
+    return res
+  }
+  if (!fresh.branches.has(branch)) return res
+  if (protectedNames.includes(branch)) {
+    res.kept.push({ path: ref, reason: 'protected' })
+    return res
+  }
+  if (!branch.split('/').some((seg) => seg === slug || (deliverySlug && seg === deliverySlug))) {
+    res.kept.push({ path: ref, reason: 'not-created-by-dish' })
+    return res
+  }
+  if (!state.delivery || !fresh.branches.has(state.delivery)) {
+    res.kept.push({ path: ref, reason: 'no-delivery-branch' })
+    return res
+  }
+  // A symbolic ref is an alias for some other branch, never an item branch of its own.
+  if (gitOk(fresh.root, ['symbolic-ref', '-q', ref]) || gitOk(fresh.root, ['symbolic-ref', '-q', 'refs/heads/' + state.delivery])) {
+    res.refused.push({ path: ref, reason: 'symbolic-ref' })
+    return res
+  }
+  // A registered detached worktree whose operation state cannot be read might hold any branch.
+  if (fresh.worktrees.some((w) => w.unknown)) {
+    res.kept.push({ path: ref, reason: 'checked-out' })
+    return res
+  }
+  const holders = fresh.worktrees.filter((w) => holdsBranch(w, branch))
+  // A paused rebase or bisect owns the branch: keep the ref and the checkout both.
+  if (holders.some((h) => h.paused)) {
+    res.kept.push({ path: ref, reason: 'checked-out' })
+    for (const h of holders) if (h.paused) res.kept.push({ path: h.path, reason: 'checked-out' })
+    return res
+  }
+  // The one place the native workflow puts this item's checkout.
+  const ownWt = fresh.wtRootReal ? path.join(fresh.wtRootReal, deliverySlug + '--' + item) : null
+  for (const h of holders) {
+    const real = realOrNull(h.path)
+    if (!real || !ownWt || real !== ownWt) {
+      res.refused.push({ path: ref, reason: 'checked-out' })
+      return res
+    }
+  }
+  if (holders.length > 1) {
+    res.refused.push({ path: ref, reason: 'checked-out' })
+    return res
+  }
+  const wt = holders.length > 0 ? holders[0].path : null
+  const check = isContained(wt, branch, { root: fresh.root, targets: [state.delivery] })
+  if (check.reason === 'not-contained') {
+    res.kept.push({ path: ref, reason: 'not-contained' })
+    if (wt) res.kept.push({ path: wt, reason: 'not-contained' })
+    return res
+  }
+  if (!check.contained) {
+    res.refused.push({ path: wt || ref, reason: check.reason })
+    if (wt) res.kept.push({ path: ref, reason: 'checked-out' })
+    return res
+  }
+  // Read both tips once and prove the item oid is inside that exact delivery oid. The delete
+  // below holds both old values in one transaction, so a move of either ref after the proof keeps
+  // the item branch.
+  let oid = ''
+  let doid = ''
+  try {
+    oid = git(fresh.root, ['rev-parse', '--verify', '--quiet', ref + '^{commit}'])
+    doid = git(fresh.root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + state.delivery + '^{commit}'])
+  } catch {
+    return res
+  }
+  if (!gitOk(fresh.root, ['merge-base', '--is-ancestor', oid, doid])) {
+    res.kept.push({ path: ref, reason: 'not-contained' })
+    if (wt) res.kept.push({ path: wt, reason: 'not-contained' })
+    return res
+  }
+  if (wt) res.rows.push({ kind: 'worktree', path: wt, branch, bytes: sizeOf(wt) })
+  res.rows.push({ kind: 'branch', path: ref, branch, bytes: 0 })
+  res.proof = { oid, doid }
+  return res
+}
+
+function surveyItems(ctx, slug) {
+  const report = emptyReport(slug, 'dry-run')
+  const state = dishState(ctx, slug)
+  if (isSymlink(state.dir)) {
+    report.refused.push({ path: state.dir, reason: 'symlink' })
+    return { report, state }
+  }
+  if (!fs.existsSync(state.dir)) die('no dish folder for ' + slug)
+  report.finished = Boolean(state.finished)
+  report.extra.scope = 'items-only'
+  const deliverySlug = state.delivery ? state.delivery.split('/').pop() : null
+  for (const branch of [...landedBranches(state.dir, slug, deliverySlug).keys()].sort()) {
+    const r = evalItem(ctx, slug, state, branch)
+    report.would_remove.push(...r.rows)
+    report.kept.push(...r.kept)
+    report.refused.push(...r.refused)
+  }
+  return { report, state }
+}
+
+// Acts only on rows the current survey still proposes, so a saved preview can narrow the set and
+// never widen it, and re-evaluates each row from fresh git state right before acting.
+function applyItems(ctx, slug, fromRows) {
+  const { report, state } = surveyItems(ctx, slug)
+  report.mode = 'apply'
+  const current = report.would_remove
+  report.would_remove = []
+  const key = (r) => r && [r.kind, r.path, r.branch].join('\0')
+  const allowed = new Set(current.map(key))
+  let rows = current
+  if (fromRows) {
+    rows = []
+    for (const r of fromRows) {
+      if (!r || (r.kind !== 'worktree' && r.kind !== 'branch')) continue
+      if (allowed.has(key(r))) rows.push(r)
+      else report.kept.push({ path: String(r.path), reason: 'changed-since-dry-run: not-a-candidate' })
+    }
+  }
+  const order = { worktree: 0, branch: 1 }
+  for (const row of [...rows].sort((a, b) => order[a.kind] - order[b.kind])) {
+    const fresh = evalItem(ctx, slug, state, row.branch)
+    const proven = fresh.rows.find((r) => key(r) === key(row))
+    if (!proven) {
+      report.kept.push({ path: row.path, reason: 'changed-since-dry-run: not-eligible' })
+      continue
+    }
+    const bytes = row.kind === 'branch' ? 0 : sizeOf(row.path)
+    try {
+      if (row.kind === 'branch') {
+        // Never delete a branch any worktree still has checked out (a removal that failed, or a
+        // saved preview that held only this row). update-ref does not check this itself, and git
+        // offers no lock against a checkout that starts after this read, so that window stays.
+        if (worktrees(ctx.root).some((w) => holdsBranch(w, row.branch) || w.unknown)) {
+          report.kept.push({ path: row.path, reason: 'checked-out' })
+          continue
+        }
+        // The branch is proven inside the delivery branch, which is not what HEAD points at, so
+        // "git branch -d" would refuse it. One transaction: the delivery ref must still hold the
+        // oid the proof used and the item ref the oid proven, or nothing is deleted. --no-deref
+        // means a ref that turned into an alias after the proof is replaced, never followed.
+        const delivery = 'refs/heads/' + state.delivery
+        git(ctx.root, ['update-ref', '--no-deref', '--stdin'], {
+          input: ['start', 'verify ' + delivery + ' ' + fresh.proof.doid, 'delete ' + row.path + ' ' + fresh.proof.oid, 'prepare', 'commit', ''].join('\n'),
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+      } else {
+        // The registered worktree must still own this item branch and be undisturbed right
+        // before git is asked to remove it (git's non-force remove still refuses a dirty one).
+        // A "git switch" run by someone else between this read and the removal cannot be
+        // excluded from Bash; that window is bounded to one process spawn and git's own
+        // dirty-tree refusal, and the existing coordination stays the guard against it.
+        const now = worktrees(ctx.root).find((w) => w.path === row.path)
+        if (!now || now.branch !== row.branch || now.paused || worktrees(ctx.root).some((w) => w.unknown)) {
+          report.kept.push({ path: row.path, reason: 'changed-since-dry-run: not-eligible' })
+          continue
+        }
+        act(ctx, slug, row, state)
+      }
+      report.removed.push({ kind: row.kind, path: row.path, bytes })
+      report.bytes_freed += bytes
+    } catch (err) {
+      report.kept.push({ path: row.path, reason: 'remove-failed: ' + gitError(err) })
+    }
+  }
+  return report
+}
+
 function yamlValue(v) {
   return JSON.stringify(v)
 }
@@ -1303,8 +1624,10 @@ function main(argv) {
   let doApply = false
   let doRecord = false
   let from = null
+  let fromGiven = false
   let envelope = false
   let manifestFile = null
+  let itemsOnly = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--dish') dish = argv[++i]
@@ -1312,8 +1635,12 @@ function main(argv) {
     else if (a === '--all') all = true
     else if (a === '--apply') doApply = true
     else if (a === '--record') doRecord = true
-    else if (a === '--from') from = argv[++i]
+    else if (a === '--from') {
+      fromGiven = true
+      from = argv[++i]
+    }
     else if (a === '--json') envelope = true
+    else if (a === '--items-only') itemsOnly = true
     else if (a === '--manifest') manifestFile = argv[++i]
     else die('unknown argument: ' + a)
   }
@@ -1322,10 +1649,12 @@ function main(argv) {
   if (all && manifestFile) die('--manifest goes with --dish <slug> or alone, not with --all')
   if (manifestFile === undefined) die('--manifest needs a file')
   if (dish !== null && (typeof dish !== 'string' || !SLUG.test(dish))) die('--dish must match ' + SLUG + ' (got ' + JSON.stringify(dish) + ')')
-  if (from && !doApply) die('--from only goes with --apply')
+  if (itemsOnly && manifestFile) die('--items-only does not go with --manifest')
+  if (fromGiven && (typeof from !== 'string' || from === '' || from.startsWith('-'))) die('--from needs a dry-run file (got ' + JSON.stringify(from === undefined ? null : from) + ')')
+  if (fromGiven && !doApply) die('--from only goes with --apply')
 
   let fromRows = null
-  if (from) {
+  if (fromGiven) {
     let saved
     try {
       saved = JSON.parse(fs.readFileSync(from, 'utf8'))
@@ -1343,14 +1672,15 @@ function main(argv) {
   if (doRecord && dish === null && !all) die('--record needs --dish <slug>; a manifest-only run has no dish folder to record in')
   const ctx = context()
   const slugs = all ? allDishes(ctx) : [dish]
-  const extra = budget(ctx)
+  const extra = itemsOnly ? {} : budget(ctx)
   const reports = []
   for (const slug of slugs) {
     let report
-    if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null, manifest)
+    if (itemsOnly) report = doApply ? applyItems(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null) : surveyItems(ctx, slug).report
+    else if (doApply) report = apply(ctx, slug, fromRows ? (fromRows.get(slug) || []) : null, manifest)
     else report = surveyAll(ctx, slug, manifest).report
     Object.assign(report.extra, extra)
-    if (storeExists(ctx) && report.extra.bytes_freed_store === undefined) report.extra.bytes_freed_store = 0
+    if (!itemsOnly && storeExists(ctx) && report.extra.bytes_freed_store === undefined) report.extra.bytes_freed_store = 0
     if (doRecord && slug !== null && fs.existsSync(path.join(ctx.dishesRoot, slug))) record(ctx, report)
     reports.push(report)
   }
