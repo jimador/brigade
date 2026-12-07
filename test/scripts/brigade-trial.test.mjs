@@ -34,6 +34,11 @@
 //   G6  plan and judge find a stand-in the plugin ships from any folder, and say where they looked
 //   G7  check fails an item whose builds report different totals
 //   G8  judge refuses a run whose stand-in item has no passing line in check.txt
+//   I1  plan refuses a replan that would drop a recorded run; adding confirm_setting never does
+//   I2  read refuses to rank when a recorded run is missing from plan.json
+//   I3  a confirmation holds only for a setting that beat setting 1 in the main runs and again here
+//   I4  judge refuses a plan.json over the 60-run cap when trial.md gives no cost.cap_reason
+//   I5  todo lists the planned runs still to build, cut off at the approval left
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -1019,4 +1024,156 @@ test('G8 judge refuses a run whose stand-in item has no passing line in check.tx
   const ok = run(['judge', trialDir, 'm-1-pair-1-sum-mid-1', build])
   assert.equal(ok.status, 0, ok.stdout + ok.stderr)
   assert.equal(readRows(trialDir).length, 1)
+})
+
+// ---- verdict integrity ----
+
+// Runs a command expecting a refusal: exit 1, nothing on stdout and exactly the given line on
+// stderr.
+function refusedWith(args, line) {
+  const r = run(args)
+  assert.equal(r.status, 1, args.join(' ') + ': ' + r.stdout + r.stderr)
+  assert.equal(r.stdout, '')
+  assert.equal(r.stderr, 'brigade-trial: ' + line + '\n')
+  return r
+}
+
+test('I1 plan refuses a replan that would drop recorded runs, and confirm_setting never does', () => {
+  // The scored trial has all 36 runs recorded with two repeats. Planning it again as it stands
+  // keeps every recorded run.
+  const dir = scoredDir()
+  const trial = path.join(dir, 'trial.md')
+  const planFile = path.join(dir, 'plan.json')
+  assert.equal(run(['plan', trial]).status, 0)
+  const kept = fs.readFileSync(planFile, 'utf8')
+  // Dropping to one repeat would take the 16 repeat-2 main runs out of the plan, and read would
+  // never see their scores again.
+  setKey(trial, 'repeats', '1')
+  refusedWith(['plan', trial], 'plan would drop 16 recorded runs (first: m-1-pair-1-sum-small-2); keep the factors, levels, stand-ins, models and repeats the recorded runs used')
+  assert.equal(fs.readFileSync(planFile, 'utf8'), kept, 'a refused plan must leave plan.json alone')
+  // Another model drops every main run but none of the pilot runs, which stay on small.
+  setKey(trial, 'repeats', '2')
+  setKey(trial, 'models', '[small, large]')
+  refusedWith(['plan', trial], 'plan would drop 16 recorded runs (first: m-1-pair-1-sum-mid-1); keep the factors, levels, stand-ins, models and repeats the recorded runs used')
+  assert.equal(fs.readFileSync(planFile, 'utf8'), kept)
+
+  // Naming the confirm setting only adds confirm runs, so it never drops a recorded one.
+  const demo = path.join(fixtures(), 'trials', 'demo', 'trial.md')
+  const demoDir = path.dirname(demo)
+  assert.equal(run(['plan', demo]).status, 0)
+  for (const r of readPlan(demo).runs.slice(0, 6)) recordRow(demoDir, 'packet-wording', r, 2)
+  setKey(demo, 'confirm_setting', '6')
+  const confirmed = run(['plan', demo])
+  assert.equal(confirmed.status, 0, confirmed.stdout + confirmed.stderr)
+  assert.equal(readPlan(demo).runs.filter((x) => x.phase === 'confirm').length, 8)
+})
+
+test('I2 read refuses to rank when a recorded run is missing from plan.json', () => {
+  // plan.json rewritten for one repeat by hand: the 16 scored repeat-2 main runs fall out, the
+  // 16 left are all scored, and a ranking from them would silently ignore half the evidence.
+  const dir = scoredDir()
+  replan(dir, (plan) => {
+    plan.runs = plan.runs.filter((r) => r.phase !== 'main' || r.repeat === 1)
+    // A recipe difference and a missing main run as well: the dropped run is reported first.
+    plan.runs.find((r) => r.id === 'p-1-pair-1-sum-small-1').model = 'mid'
+  })
+  dropRows(dir, /^m-4-pair-2-max-mid-1$/)
+  const line = 'run m-1-pair-1-sum-small-2 is recorded in runs.jsonl but missing from plan.json; plan.json changed after runs were judged, so no ranking'
+  refusedWith(['read', dir], line)
+  const j = run(['read', dir, '--json'])
+  assert.equal(j.status, 1, j.stdout + j.stderr)
+  assert.deepEqual(JSON.parse(j.stdout), { mismatch: { run: 'm-1-pair-1-sum-small-2', key: 'id', recorded: 'm-1-pair-1-sum-small-2', planned: null } })
+  assert.equal(j.stderr, 'brigade-trial: ' + line + '\n')
+})
+
+test('I3 a confirmation holds only for a setting that beat setting 1 in the main runs and again here', () => {
+  // Numbered wording now does worse in the main runs: setting 4 means 1/2 against setting 1's
+  // 5/6, so the main runs predict -33. The confirmation agrees, -33 with noise 21 as in R4, but a
+  // setting that loses twice is no improvement and must not hold.
+  const dir = scoredDir()
+  rescore(dir, (rc) => (rc.item === '1-sum' && rc.model === 'mid' ? 3 : rc.wording === 'numbered' ? rc.repeat : rc.repeat + 1))
+  addConfirm(dir, (run) => (run.setting === 4 ? run.repeat : run.repeat + 1))
+  const r = run(['read', dir])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(r.lines.at(-1), 'confirmation: setting 4 against setting 1: -33 points, noise +/-21: does not hold (setting 4 did not beat setting 1 in the main runs)')
+  const c = JSON.parse(run(['read', dir, '--json']).stdout).confirmation
+  assert.deepEqual(Object.keys(c), ['setting', 'diff', 'noise', 'n_a', 'n_b', 'predicted', 'holds'])
+  assert.deepEqual([c.setting, c.diff, c.predicted, c.holds], [4, -0.3333, -0.3333, false])
+
+  // A confirmation that comes out ahead still does not hold when the main runs had it losing.
+  const turned = scoredDir()
+  rescore(turned, (rc) => (rc.item === '1-sum' && rc.model === 'mid' ? 3 : rc.wording === 'numbered' ? rc.repeat : rc.repeat + 1))
+  addConfirm(turned, (run) => (run.setting === 4 ? run.repeat + 1 : run.repeat))
+  assert.equal(run(['read', turned]).lines.at(-1), 'confirmation: setting 4 against setting 1: +33 points, noise +/-21: does not hold (setting 4 did not beat setting 1 in the main runs)')
+
+  // With one run a side and a setting that lost in the main runs, the loss is the reason given,
+  // not the missing noise estimate.
+  const thin = thinDir()
+  rescore(thin, (rc) => (rc.phase === 'main' ? (rc.wording === 'numbered' ? 1 : 3) : undefined))
+  const t = run(['read', thin])
+  assert.equal(t.status, 0, t.stdout + t.stderr)
+  assert.equal(t.lines.at(-1), 'confirmation: setting 2 against setting 1: +67 points, noise n/a: does not hold (setting 2 did not beat setting 1 in the main runs)')
+  assert.equal(JSON.parse(run(['read', thin, '--json']).stdout).confirmation.holds, false)
+})
+
+// The demo trial with two repeats: 84 runs, over the 60-run cap. plan says so and exits 1, but
+// still writes plan.json, so the operator can see what it holds.
+function overCapDemo(cost) {
+  const dir = fixtures()
+  const trial = path.join(dir, 'trials', 'demo', 'trial.md')
+  setKey(trial, 'repeats', '2')
+  setKey(trial, 'cost', cost)
+  assert.equal(run(['plan', trial]).status, 1)
+  assert.equal(readPlan(trial).runs.length, 68)
+  return { dir, trial, trialDir: path.dirname(trial) }
+}
+const OVER_CAP = 'plan.json holds 84 runs, over the 60-run cap with no cost.cap_reason; give the reason in trial.md or split the trial'
+
+test('I4 judge refuses a plan.json over the 60-run cap when trial.md gives no cost.cap_reason', () => {
+  const { dir, trial, trialDir } = overCapDemo('{ tokens_per_run: 90000, approved_runs: 84, approved_at: 2026-12-06T15:00:00Z }')
+  writeCheck(dir, trialDir)
+  const build = buildPair(dir, { item: '1-sum', side: 'reference' })
+  refusedWith(['judge', trialDir, 'm-1-pair-1-sum-small-1', build], OVER_CAP)
+  assert.deepEqual(readRows(trialDir), [])
+  // Once trial.md gives the reason, the same plan.json can be judged.
+  setKey(trial, 'cost', '{ tokens_per_run: 90000, cap_reason: "two repeats to see the noise", approved_runs: 84, approved_at: 2026-12-06T15:00:00Z }')
+  const ok = run(['judge', trialDir, 'm-1-pair-1-sum-small-1', build])
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+  assert.equal(readRows(trialDir).length, 1)
+})
+
+test('I5 todo lists the planned runs still to build, cut off at the approval left', () => {
+  const { dir, trial, trialDir } = plannedOneFactor()
+  const ids = readPlan(trial).runs.map((x) => x.id)
+  const fresh = run(['todo', trialDir])
+  assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr)
+  assert.deepEqual(fresh.lines, [...ids, '8 to build, 8 approved runs left'])
+
+  // Two runs recorded and five approved: three approved runs left for the six still to build.
+  const plan = readPlan(trial)
+  recordRow(trialDir, 'one-factor', plan.runs[0], 3)
+  recordRow(trialDir, 'one-factor', plan.runs[5], 3)
+  setKey(trial, 'cost', '{ tokens_per_run: 90000, approved_runs: 5, approved_at: 2026-12-06T14:20:00Z }')
+  const cut = run(['todo', trialDir])
+  assert.equal(cut.status, 0, cut.stdout + cut.stderr)
+  assert.deepEqual(cut.lines, [ids[1], ids[2], ids[3], '3 to build, 3 approved runs left; 3 more need approval'])
+  const j = run(['todo', trialDir, '--json'])
+  assert.equal(j.status, 0, j.stderr)
+  assert.deepEqual(JSON.parse(j.stdout), { todo: [ids[1], ids[2], ids[3]], remaining: 3, unapproved: 3 })
+  // A line that does not parse still uses up an approved run, as judge counts it.
+  fs.appendFileSync(path.join(trialDir, 'runs.jsonl'), 'not json\n')
+  assert.deepEqual(run(['todo', trialDir]).lines, [ids[1], ids[2], '2 to build, 2 approved runs left; 4 more need approval'])
+
+  // todo refuses where judge would: no plan, no approval, or over the cap with no reason.
+  refusedWith(['todo', path.join(dir, 'trials', 'demo')], 'no plan.json in ' + path.join(dir, 'trials', 'demo') + ': run brigade-trial plan first')
+  setKey(trial, 'cost', '{ tokens_per_run: 90000 }')
+  refusedWith(['todo', trialDir], "trial.md has no cost.approved_runs: record the operator's yes before any run")
+  const over = overCapDemo('{ tokens_per_run: 90000, approved_runs: 84, approved_at: 2026-12-06T15:00:00Z }')
+  refusedWith(['todo', over.trialDir], OVER_CAP)
+
+  // It is in the usage, and without a trial folder it is a usage error.
+  assert.match(run(['--help']).stdout, /^       brigade-trial todo  <trial dir> \[--json\]$/m)
+  const bare = run(['todo'])
+  assert.equal(bare.status, 2, bare.stdout + bare.stderr)
+  assert.match(bare.stderr, /usage: brigade-trial check/)
 })

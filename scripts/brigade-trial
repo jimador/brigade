@@ -14,14 +14,18 @@
 //          when check.txt beside trial.md shows the run's stand-in item passing. The row is
 //          always written by brigade-ledger, so the ledger's own checks guard every row.
 //   read   says, for each factor, how far the score moved and whether that is more than the
-//          noise between runs. It refuses to rank anything while a main run is missing or a
-//          recorded run no longer matches plan.json, and makes no call without two runs a side.
+//          noise between runs. It refuses to rank anything while a main run is missing, a
+//          recorded run is gone from plan.json or no longer matches it, and makes no call
+//          without two runs a side.
+//   todo   lists the planned runs that have no row in runs.jsonl yet, in plan order, as many as
+//          the approval still covers, so the command knows which runs to build next.
 //
 // Usage:
 //   brigade-trial check <standin dir>... [--out <file>] [--json]
 //   brigade-trial plan  <trial.md> [--standins <dir>] [--json]
 //   brigade-trial judge <trial dir> <run id> <build folder> [--tokens <n>] [--standins <dir>]
 //   brigade-trial read  <trial dir> [--json]
+//   brigade-trial todo  <trial dir> [--json]
 //
 // Exit codes: 0 ok, 1 refused or a proof failed, 2 usage error or a broken stand-in.
 import fs from 'node:fs'
@@ -37,6 +41,7 @@ const USAGE = [
   '       brigade-trial plan  <trial.md> [--standins <dir>] [--json]',
   '       brigade-trial judge <trial dir> <run id> <build folder> [--tokens <n>] [--standins <dir>]',
   '       brigade-trial read  <trial dir> [--json]',
+  '       brigade-trial todo  <trial dir> [--json]',
 ].join('\n')
 
 // A usage mistake or an input the script cannot work with: say why, show the usage, exit 2.
@@ -497,6 +502,14 @@ function cmdPlan(args) {
   }
   if (!isObject(fm)) throw new UsageError(positional[0] + ' has no frontmatter to plan from')
   const result = buildPlan(fm, trialFile, flags.standins)
+  // Run ids join scores to the plan, so a recorded run whose id the new plan no longer has would
+  // drop out of every reading without a word. Check before plan.json is touched.
+  const planned = new Set(result.content.runs.map((r) => r.id))
+  const dropped = recordedIds(readRuns(path.dirname(trialFile)).rows).filter((id) => !planned.has(id))
+  if (dropped.length) {
+    throw new Refused('plan would drop ' + dropped.length + ' recorded runs (first: ' + dropped[0]
+      + '); keep the factors, levels, stand-ins, models and repeats the recorded runs used')
+  }
   // plan.json is written even when the plan is over the cap, so the operator can see what it holds.
   fs.writeFileSync(path.join(path.dirname(trialFile), 'plan.json'), JSON.stringify(result.content, null, 2) + '\n')
   if (flags.json) {
@@ -565,6 +578,26 @@ function readRuns(trialDir) {
     }
   }
   return { count: lines.length, rows }
+}
+
+// The run ids the ledger rows carry, each once, in the order they were recorded.
+const recordedIds = (rows) => [...new Set(rows.map((r) => r.id).filter((id) => typeof id === 'string'))]
+
+// How many runs plan.json holds, counted the way plan counts them: every pilot, main and confirm
+// run, plus the confirm runs still held back until read names the best setting.
+function planTotal(plan) {
+  const reserved = Number.isInteger(plan.reserved_confirm) && plan.reserved_confirm > 0 ? plan.reserved_confirm : 0
+  return plan.runs.length + reserved
+}
+
+// plan writes plan.json even when it is over the run cap, so the operator can see it. That must
+// not make it runnable: a plan over the cap is only built once trial.md says why.
+function checkCap(plan, fm) {
+  const total = planTotal(plan)
+  const reason = fm && isObject(fm.cost) ? fm.cost.cap_reason : undefined
+  if (total > RUN_CAP && !reason) {
+    throw new Refused('plan.json holds ' + total + ' runs, over the ' + RUN_CAP + '-run cap with no cost.cap_reason; give the reason in trial.md or split the trial')
+  }
 }
 
 // The number of runs the operator said yes to, from cost.approved_runs in trial.md.
@@ -653,6 +686,7 @@ function cmdJudge(args) {
   const run = plan.runs.find((r) => isObject(r) && r.id === id)
   if (!run) throw new Refused('run ' + id + ' is not in ' + path.join(trialDir, 'plan.json'))
   const fm = readTrialFm(trialDir)
+  checkCap(plan, fm)
   const runs = readRuns(trialDir)
   if (runs.rows.some((r) => r.id === id)) throw new Refused('run ' + id + ' is already recorded in runs.jsonl')
   const approved = approvedRuns(fm, trialDir)
@@ -816,9 +850,14 @@ function settingLine(s) {
   return head + 'mean ' + Math.round(s.mean * 100) + '%, worst ' + Math.round(s.worst * 100) + '% at ' + s.worst_at
 }
 
-// Compares the confirmation runs of the predicted best setting with those of setting 1. The
-// result holds only when it is big enough, clear of the noise, and points the way the main runs
-// said it would.
+// Whether a difference counts as one setting beating another, allowing for float error so a tie
+// that comes out as 1e-17 is still a tie.
+const beat = (x) => x !== null && x > EPS
+
+// Compares the confirmation runs of the chosen setting with those of setting 1. It holds only
+// when the chosen setting beat setting 1 in the main runs and beats it again here, by at least
+// the bar and by more than the noise. A setting that lost both times is no improvement, however
+// well the two losses agree.
 function confirmation(confirmRows, mainRows, minEffect) {
   if (!confirmRows.length) return null
   const setting = confirmRows.map((e) => e.run.setting).find((n) => n !== 1)
@@ -832,8 +871,7 @@ function confirmation(confirmRows, mainRows, minEffect) {
   if (!a.length || !b.length) return out
   out.diff = mean(scoresOf(a)) - mean(scoresOf(b))
   out.noise = noiseBetween(scoresOf(a), scoresOf(b))
-  const sameWay = out.predicted !== null && out.predicted !== 0 && Math.sign(out.diff) === Math.sign(out.predicted)
-  out.holds = out.noise !== null && sameWay && atLeast(Math.abs(out.diff), minEffect) && Math.abs(out.diff) >= out.noise
+  out.holds = beat(out.predicted) && out.diff > 0 && atLeast(out.diff, minEffect) && out.noise !== null && out.diff >= out.noise
   return out
 }
 
@@ -841,7 +879,10 @@ function confirmationLine(c) {
   if (c.complete === false) return 'confirmation: incomplete, ' + c.scored + ' of ' + c.planned + ' confirm runs scored'
   const head = 'confirmation: setting ' + c.setting + ' against setting 1: '
   if (c.diff === null) return head + 'no runs on one side yet'
-  const call = c.noise === null ? TOO_FEW : c.holds ? 'holds' : 'does not hold'
+  // When the main runs never had this setting ahead, that is the reason it cannot hold, whatever
+  // the noise says.
+  const call = !beat(c.predicted) ? 'does not hold (setting ' + c.setting + ' did not beat setting 1 in the main runs)'
+    : c.noise === null ? TOO_FEW : c.holds ? 'holds' : 'does not hold'
   return head + signedPoints(c.diff) + ' points, ' + noiseWords(c.noise) + ': ' + call
 }
 
@@ -887,7 +928,17 @@ function cmdRead(args) {
 
   // The first row for each run id is the one that counts, as the ledger refuses repeats anyway.
   const byId = new Map()
-  for (const row of readRuns(trialDir).rows) if (!byId.has(row.id)) byId.set(row.id, row)
+  const ledgerRows = readRuns(trialDir).rows
+  for (const row of ledgerRows) if (!byId.has(row.id)) byId.set(row.id, row)
+  // A scored run that plan.json no longer lists would quietly fall out of every number below, so
+  // it stops the reading before anything else does.
+  const plannedIds = new Set(plan.runs.filter(isObject).map((r) => r.id))
+  const gone = recordedIds(ledgerRows).find((rid) => !plannedIds.has(rid))
+  if (gone !== undefined) {
+    if (flags.json) process.stdout.write(JSON.stringify({ mismatch: { run: gone, key: 'id', recorded: gone, planned: null } }, null, 2) + '\n')
+    process.stderr.write('brigade-trial: run ' + gone + ' is recorded in runs.jsonl but missing from plan.json; plan.json changed after runs were judged, so no ranking\n')
+    return 1
+  }
   const stale = firstMismatch(plan, byId)
   if (stale) {
     const { shown: [recorded, planned], ...mismatch } = stale
@@ -953,8 +1004,37 @@ function cmdRead(args) {
   return 0
 }
 
+// ---- todo ----
+
+// Lists the planned runs with no row in runs.jsonl, in plan order, stopping where the approval
+// runs out, so whoever builds the runs never starts one judge would turn away. It refuses
+// wherever judge would: no plan, no approval, or a plan over the cap with no reason given.
+function cmdTodo(args) {
+  const { flags, positional } = parseArgs(args, { json: 'switch' })
+  if (positional.length !== 1) throw new UsageError('todo needs exactly one trial folder')
+  const trialDir = path.resolve(positional[0])
+  const plan = readPlanFile(trialDir)
+  const fm = readTrialFm(trialDir)
+  checkCap(plan, fm)
+  const approved = approvedRuns(fm, trialDir)
+  const runs = readRuns(trialDir)
+  const recorded = new Set(recordedIds(runs.rows))
+  const open = plan.runs.filter((r) => isObject(r) && !recorded.has(r.id)).map((r) => r.id)
+  // Every line in runs.jsonl uses up an approved run, the way judge counts them.
+  const remaining = Math.max(0, approved - runs.count)
+  const todo = open.slice(0, remaining)
+  const unapproved = open.length - todo.length
+  if (flags.json) {
+    process.stdout.write(JSON.stringify({ todo, remaining, unapproved }, null, 2) + '\n')
+  } else {
+    const tail = todo.length + ' to build, ' + remaining + ' approved runs left' + (unapproved ? '; ' + unapproved + ' more need approval' : '')
+    process.stdout.write([...todo, tail].join('\n') + '\n')
+  }
+  return 0
+}
+
 // Anything not in this table gets the usage.
-const COMMANDS = { check: cmdCheck, plan: cmdPlan, judge: cmdJudge, read: cmdRead }
+const COMMANDS = { check: cmdCheck, plan: cmdPlan, judge: cmdJudge, read: cmdRead, todo: cmdTodo }
 
 function main(argv) {
   const [cmd, ...rest] = argv
