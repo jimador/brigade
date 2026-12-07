@@ -959,12 +959,18 @@ counts it.
   that does not parse still counts as a run);
 - any verdict but `pending` whose `check.txt` has a line starting `FAIL`, or no line starting
   `ok` that names `<id>/` for some stand-in in `standins` (an empty file fails every stand-in);
+- a stand-in id listed twice in `standins`, at any verdict;
 - `verdict: keep` with fewer than three stand-ins marked `discriminates: yes`, with a property
-  id that fewer than two stand-ins list in `keeps`, without `plan.json`, or with a planned
-  `main` run left unscored (or none planned);
+  id that fewer than two stand-ins list in `keeps` (both count distinct ids, so a repeat adds
+  nothing), without `plan.json`, or with a planned `main` run left unscored (or none planned);
 - `verdict: keep` on a layout other than `full` unless `confirmation: held` and every planned
   `confirm` run is scored, with at least one planned; on `full`, unless `confirmation` is `held`
-  or `not_needed`.
+  or `not_needed`;
+- `verdict: keep` whose runs `brigade-trial read <trial dir> --json` (run from beside the
+  validator) will not back, once every planned run is scored: read refuses to rank them, on
+  `full` no factor's call is `holds` with a positive `diff`, or on another layout its
+  `confirmation.holds` is not `true`. The declared `confirmation` says what was run; read checks
+  the numbers behind it.
 
 Body sections, in order: `## Design under trial`, `## Stand-ins`, `## Layout and cost`,
 `## Results`, `## Strain`, `## Changed as a result`, `## Still open`, `## Verdict`.

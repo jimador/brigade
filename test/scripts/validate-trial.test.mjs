@@ -11,6 +11,11 @@
 //   T9  check.txt shows no failed check and a passing line for every stand-in
 //   T10 keep needs plan.json, every planned main run scored, and a confirmation that held
 //   T11 a dish folder holding only trials/ is still checked
+//   T12 a copy of the validator without lib/arrays.mjs says it cannot check the layout
+//   T13 a stand-in listed twice is refused and counts once toward the keep rules
+//   T14 a full-layout keep needs a factor whose improvement brigade-trial read says holds
+//   T15 an array-layout keep needs a confirmation that brigade-trial read says holds
+//   T16 a keep that brigade-trial read refuses to rank, or that read cannot be run for, fails
 // Run with `node --test test/scripts/*.test.mjs`.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const VALIDATE = path.join(ROOT, 'scripts', 'brigade-validate')
+const TRIAL = path.join(ROOT, 'scripts', 'brigade-trial')
 const scratch = []
 after(() => { for (const dir of scratch) fs.rmSync(dir, { recursive: true, force: true }) })
 
@@ -31,11 +37,12 @@ function tempDir() {
   return dir
 }
 
-// Runs the validator on one path and returns the parsed --json output.
-function validate(target, cwd) {
+// Runs the validator on one path and returns the parsed --json output. script picks another copy
+// of the validator, for the tests that take its neighbours away.
+function validate(target, cwd, script = VALIDATE) {
   const env = { ...process.env, BRIGADE_PROJECT_DIR: cwd, BRIGADE_HOME: cwd }
   for (const k of ['CLAUDE_PROJECT_DIR', 'CODEX_PROJECT_DIR']) delete env[k]
-  const r = spawnSync(process.execPath, [VALIDATE, target, '--json'], { encoding: 'utf8', env, cwd })
+  const r = spawnSync(process.execPath, [script, target, '--json'], { encoding: 'utf8', env, cwd })
   assert.ok(r.stdout.trim().startsWith('{'), `no JSON from brigade-validate:\n${r.stdout}${r.stderr}`)
   return JSON.parse(r.stdout)
 }
@@ -87,13 +94,14 @@ function withFields(fm, changes) {
   return out.replace(/\n$/, '')
 }
 
-// Writes trials/<name>/trial.md in a fresh dish with optional files beside it.
-function writeTrial(changes = {}, beside = {}) {
+// Writes trials/<name>/trial.md in a fresh dish with optional files beside it. extra is added to
+// the end of the frontmatter, for keys the fixture does not have.
+function writeTrial(changes = {}, beside = {}, extra = '') {
   const repo = tempDir()
   const dir = path.join(repo, '.brigade', 'dishes', 'sample', 'trials', 'override-fragments')
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, 'trial.md')
-  fs.writeFileSync(file, `---\n${withFields(TRIAL_FM, changes)}\n---\n\n${TRIAL_BODY}`)
+  fs.writeFileSync(file, `---\n${withFields(TRIAL_FM, changes)}${extra}\n---\n\n${TRIAL_BODY}`)
   for (const [name, text] of Object.entries(beside)) fs.writeFileSync(path.join(dir, name), text)
   return { repo, file }
 }
@@ -119,10 +127,64 @@ const KEEP = { verdict: 'keep', confirmation: 'held' }
 const CHECK_OK = ['light-show', 'home-plan', 'clip-render']
   .map((id) => `ok   ${id}/1-item   base 0/3 (valid), reference 3/3 (valid), weak 1/3 (valid)`).join('\n') + '\n'
 const RAN = { 'check.txt': CHECK_OK, 'runs.jsonl': runRows('pilot', 'main', 'main') }
-// A full-layout keep with its plan and every main run scored.
-const KEPT = { 'check.txt': CHECK_OK, 'plan.json': planJson('main-1', 'main-2'), 'runs.jsonl': scoredRows('main-1', 'main-2') }
-// An L8 keep with its main and confirmation runs all scored.
-const KEPT_L8 = { 'check.txt': CHECK_OK, 'plan.json': planJson('main-1', 'main-2', 'confirm-1'), 'runs.jsonl': scoredRows('main-1', 'main-2', 'confirm-1') }
+// A bare-bones full-layout plan with every main run scored. It holds only ids and phases, which is
+// enough for the run-count rules; brigade-trial read needs a real plan, so a keep on this alone fails.
+const COUNTED = { 'check.txt': CHECK_OK, 'plan.json': planJson('main-1', 'main-2'), 'runs.jsonl': scoredRows('main-1', 'main-2') }
+// The same for L8, with its one confirmation run scored too.
+const COUNTED_L8 = { 'check.txt': CHECK_OK, 'plan.json': planJson('main-1', 'main-2', 'confirm-1'), 'runs.jsonl': scoredRows('main-1', 'main-2', 'confirm-1') }
+
+const STANDIN_IDS = ['light-show', 'home-plan', 'clip-render']
+// Plans a trial with the real brigade-trial plan, against stand-in folders that hold one item
+// each, and returns the plan.json it wrote.
+function planTrial(repo, file) {
+  const standins = path.join(repo, 'standins')
+  for (const id of STANDIN_IDS) {
+    fs.mkdirSync(path.join(standins, id), { recursive: true })
+    fs.writeFileSync(path.join(standins, id, 'standin.md'), `---\nid: ${id}\nitems: [1-item]\n---\n`)
+  }
+  const r = spawnSync(process.execPath, [TRIAL, 'plan', file, '--standins', standins], { encoding: 'utf8', cwd: repo })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  return JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'plan.json'), 'utf8'))
+}
+
+// A ledger row for every main and confirm run in a plan, written the way brigade-trial judge
+// writes them, scored by score(run).
+const ledgerRows = (plan, score) => plan.runs.filter((run) => run.phase !== 'pilot').map((run) => JSON.stringify({
+  id: run.id,
+  experiment: plan.trial,
+  recipe: { ...run.levels, standin: run.standin, item: run.item, model: run.model, repeat: run.repeat, phase: run.phase, setting: run.setting },
+  metrics: { score: { value: score(run), unit: 'share' } },
+})).join('\n') + '\n'
+
+// Writes a trial, plans it with brigade-trial, and records a score for every main and confirm run.
+// rows can change the ledger text before it is written, and later swaps frontmatter entries in
+// trial.md after planning, for a record that says something the plan did not.
+function writeKept(changes, score, { extra = '', rows = (text) => text, later = null } = {}) {
+  const { repo, file } = writeTrial(changes, { 'check.txt': CHECK_OK }, extra)
+  const plan = planTrial(repo, file)
+  fs.writeFileSync(path.join(path.dirname(file), 'runs.jsonl'), rows(ledgerRows(plan, score)))
+  if (later) fs.writeFileSync(file, `---\n${withFields(TRIAL_FM, { ...changes, ...later })}${extra}\n---\n\n${TRIAL_BODY}`)
+  return { repo, file }
+}
+
+function keptResult(changes, score, opts) {
+  const { repo, file } = writeKept(changes, score, opts)
+  return validate(file, repo).results[0]
+}
+
+// Each stand-in nudges its scores a little, so runs vary the way real ones do and read can
+// estimate the noise.
+const nudge = (run) => STANDIN_IDS.indexOf(run.standin) * 0.05
+// On the full layout, setting 2 (the fragment level) scores lift above setting 1.
+const fullScore = (lift) => (run) => 0.4 + nudge(run) + (run.setting === 2 ? lift : 0)
+const GOOD_FULL = fullScore(0.4)
+// On L8, level y of factor a lifts the main runs by 0.3 and the confirmation runs by confirmLift.
+const l8Score = (confirmLift) => (run) => 0.4 + nudge(run) + (run.levels.a === 'y' ? (run.phase === 'confirm' ? confirmLift : 0.3) : 0)
+const GOOD_L8 = l8Score(0.3)
+// An L8 trial that confirms setting 8 (y on every factor) against setting 1. Its plan holds 36
+// runs, 30 of them main or confirm, so the approval covers them all.
+const L8_KEEP = { ...KEEP, ...L8, cost: '{ planned_runs: 36, tokens_per_run: 90000, approved_runs: 36, approved_at: 2026-12-06T14:20:00Z }' }
+const CONFIRM_8 = { extra: '\nconfirm_setting: 8' }
 
 test('T1 the SCHEMAS.md trial example passes with every section, and a bad enum fails', () => {
   const ran = trialResult({}, RAN)
@@ -181,10 +243,10 @@ test('T3 a revised trial needs check.txt, approved runs, and no more runs than a
 })
 
 test('T4 keep needs three discriminating stand-ins and each property kept twice', () => {
-  assert.deepEqual(trialResult(KEEP, KEPT).problems, [])
-  const two = trialResult({ ...KEEP, standins: '[{ id: light-show, keeps: [partial-change, human-step], discriminates: yes }, { id: home-plan, keeps: [partial-change, human-step], discriminates: yes }, { id: clip-render, keeps: [partial-change, human-step], discriminates: no }]' }, KEPT)
+  assert.deepEqual(keptResult(KEEP, GOOD_FULL).problems, [])
+  const two = keptResult({ ...KEEP, standins: '[{ id: light-show, keeps: [partial-change, human-step], discriminates: yes }, { id: home-plan, keeps: [partial-change, human-step], discriminates: yes }, { id: clip-render, keeps: [partial-change, human-step], discriminates: no }]' }, GOOD_FULL)
   assert.deepEqual(two.problems, ['keep needs at least three stand-ins that discriminate (found 2)'])
-  const once = trialResult({ ...KEEP, standins: '[{ id: light-show, keeps: [partial-change, human-step], discriminates: yes }, { id: home-plan, keeps: [partial-change], discriminates: yes }, { id: clip-render, keeps: [partial-change], discriminates: yes }]' }, KEPT)
+  const once = keptResult({ ...KEEP, standins: '[{ id: light-show, keeps: [partial-change, human-step], discriminates: yes }, { id: home-plan, keeps: [partial-change], discriminates: yes }, { id: clip-render, keeps: [partial-change], discriminates: yes }]' }, GOOD_FULL)
   assert.ok(once.problems.some((p) => p.includes('human-step') && p.includes('at least two stand-ins')), JSON.stringify(once.problems))
   assert.ok(!once.problems.some((p) => p.includes('partial-change')), JSON.stringify(once.problems))
   // A revise on L8 needs no plan, scores or confirmation; only keep does.
@@ -305,38 +367,38 @@ test('T9 a trial with a verdict needs a check.txt with no failure and a passing 
 })
 
 test('T10 keep needs plan.json, every planned run scored, and a confirmation that held', () => {
-  assert.deepEqual(trialResult(KEEP, KEPT).problems, [])
-  assert.deepEqual(trialResult({ ...KEEP, confirmation: 'not_needed' }, KEPT).problems, [])
-  assert.deepEqual(trialResult({ ...KEEP, ...L8 }, KEPT_L8).problems, [])
+  assert.deepEqual(keptResult(KEEP, GOOD_FULL).problems, [])
+  assert.deepEqual(keptResult({ ...KEEP, confirmation: 'not_needed' }, GOOD_FULL).problems, [])
+  assert.deepEqual(keptResult(L8_KEEP, GOOD_L8, CONFIRM_8).problems, [])
   // A full-layout keep with no plan and no runs at all.
   const bare = trialResult(KEEP, { 'check.txt': CHECK_OK })
   assert.deepEqual(bare.problems, ['keep needs plan.json beside trial.md'])
-  const broken = trialResult(KEEP, { ...KEPT, 'plan.json': '{ not json' })
+  const broken = trialResult(KEEP, { ...COUNTED, 'plan.json': '{ not json' })
   assert.ok(broken.problems.some((p) => p.startsWith('keep needs plan.json beside trial.md (')), JSON.stringify(broken.problems))
   // A planned main run with no row, and one whose row carries no score.
-  const short = trialResult(KEEP, { ...KEPT, 'runs.jsonl': scoredRows('main-1') })
+  const short = trialResult(KEEP, { ...COUNTED, 'runs.jsonl': scoredRows('main-1') })
   assert.deepEqual(short.problems, ['keep needs every planned main run scored (1 of 2)'])
-  const unscored = trialResult(KEEP, { ...KEPT, 'runs.jsonl': scoredRows('main-1') + JSON.stringify({ id: 'main-2', recipe: { phase: 'main' }, metrics: {} }) + '\n' })
+  const unscored = trialResult(KEEP, { ...COUNTED, 'runs.jsonl': scoredRows('main-1') + JSON.stringify({ id: 'main-2', recipe: { phase: 'main' }, metrics: {} }) + '\n' })
   assert.deepEqual(unscored.problems, ['keep needs every planned main run scored (1 of 2)'])
   // The first row for a run id is the one brigade-trial read uses, so a later score does not rescue it.
-  const later = trialResult(KEEP, { ...KEPT, 'runs.jsonl': JSON.stringify({ id: 'main-2', recipe: { phase: 'main' } }) + '\n' + scoredRows('main-1', 'main-2') })
+  const later = trialResult(KEEP, { ...COUNTED, 'runs.jsonl': JSON.stringify({ id: 'main-2', recipe: { phase: 'main' } }) + '\n' + scoredRows('main-1', 'main-2') })
   assert.deepEqual(later.problems, ['keep needs every planned main run scored (1 of 2)'])
-  const noMain = trialResult(KEEP, { ...KEPT, 'plan.json': planJson() })
+  const noMain = trialResult(KEEP, { ...COUNTED, 'plan.json': planJson() })
   assert.deepEqual(noMain.problems, ['keep needs every planned main run scored (0 of 0)'])
   // A full layout keeps only on a confirmation that held or was not needed.
   for (const value of ['pending', 'broke']) {
-    assert.deepEqual(trialResult({ ...KEEP, confirmation: value }, KEPT).problems, [`keep needs confirmation: held or not_needed (found ${value})`])
+    assert.deepEqual(keptResult({ ...KEEP, confirmation: value }, GOOD_FULL).problems, [`keep needs confirmation: held or not_needed (found ${value})`])
   }
   // On L8 the confirmation must have held, and every planned confirmation run must be scored.
   for (const value of ['broke', 'not_needed', 'pending']) {
-    assert.deepEqual(trialResult({ ...KEEP, ...L8, confirmation: value }, KEPT_L8).problems, [`keep on a L8 layout needs confirmation: held (found ${value})`])
+    assert.deepEqual(keptResult({ ...L8_KEEP, confirmation: value }, GOOD_L8, CONFIRM_8).problems, [`keep on a L8 layout needs confirmation: held (found ${value})`])
   }
-  const anyConfirmRow = { ...KEPT_L8, 'runs.jsonl': scoredRows('main-1', 'main-2') + runRows('confirm') }
+  const anyConfirmRow = { ...COUNTED_L8, 'runs.jsonl': scoredRows('main-1', 'main-2') + runRows('confirm') }
   assert.deepEqual(trialResult({ ...KEEP, ...L8 }, anyConfirmRow).problems, ['keep needs every planned confirmation run scored (0 of 1)'])
   const broke = trialResult({ ...KEEP, ...L8, confirmation: 'broke' }, anyConfirmRow)
   assert.deepEqual(broke.problems, ['keep on a L8 layout needs confirmation: held (found broke)', 'keep needs every planned confirmation run scored (0 of 1)'])
   // A plan with no confirmation runs cannot back a keep on an array layout.
-  const unplanned = { ...KEPT_L8, 'plan.json': planJson('main-1', 'main-2') }
+  const unplanned = { ...COUNTED_L8, 'plan.json': planJson('main-1', 'main-2') }
   assert.deepEqual(trialResult({ ...KEEP, ...L8 }, unplanned).problems, ['keep needs every planned confirmation run scored (0 of 0)'])
 })
 
@@ -370,4 +432,87 @@ test('T12 a copy of the validator without lib/arrays.mjs says it cannot check th
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.deepEqual(JSON.parse(r.stdout).results[0].problems,
     ['cannot check the trial layout: scripts/lib/arrays.mjs is missing beside brigade-validate'])
+})
+
+test('T13 a stand-in listed twice is refused and counts once toward the keep rules', () => {
+  // One stand-in listed three times used to pass as three discriminating stand-ins that keep
+  // every property twice over. The plan was made with three real stand-ins, so read still ranks.
+  const entry = '{ id: light-show, keeps: [partial-change, human-step], discriminates: yes }'
+  const thrice = keptResult(KEEP, GOOD_FULL, { later: { standins: `[${entry}, ${entry}, ${entry}]` } })
+  assert.deepEqual(thrice.problems, [
+    'standins: light-show is listed twice',
+    'keep needs at least three stand-ins that discriminate (found 1)',
+    'keep needs property partial-change kept by at least two stand-ins (found 1)',
+    'keep needs property human-step kept by at least two stand-ins (found 1)',
+  ])
+  // Two real stand-ins and a repeat: the repeat adds nothing to either count.
+  const repeated = keptResult(KEEP, GOOD_FULL, {
+    later: { standins: `[${entry}, { id: home-plan, keeps: [partial-change, human-step], discriminates: yes }, ${entry}]` },
+  })
+  assert.deepEqual(repeated.problems, ['standins: light-show is listed twice', 'keep needs at least three stand-ins that discriminate (found 2)'])
+  // A repeat is wrong in any trial, written as a bare name or not.
+  assert.deepEqual(trialResult({ verdict: 'pending', standins: '[light-show, home-plan, light-show]' }).problems,
+    ['standins: light-show is listed twice'])
+})
+
+test('T14 a full-layout keep needs a factor whose improvement brigade-trial read says holds', () => {
+  assert.deepEqual(keptResult(KEEP, GOOD_FULL).problems, [])
+  // Every run scored and the confirmation not needed, but the one factor moved the score by five
+  // points, under the trial's fifteen-point bar.
+  const flat = keptResult({ ...KEEP, confirmation: 'not_needed' }, fullScore(0.05))
+  assert.deepEqual(flat.problems, ['keep needs at least one factor whose improvement holds in brigade-trial read'])
+  // A difference that holds but made the score worse is no reason to keep.
+  const worse = keptResult(KEEP, fullScore(-0.3))
+  assert.deepEqual(worse.problems, ['keep needs at least one factor whose improvement holds in brigade-trial read'])
+})
+
+test('T15 an array-layout keep needs a confirmation that brigade-trial read says holds', () => {
+  assert.deepEqual(keptResult(L8_KEEP, GOOD_L8, CONFIRM_8).problems, [])
+  // Every run scored and confirmation: held, yet the confirm runs show setting 8 no better than setting 1.
+  const flat = keptResult(L8_KEEP, l8Score(0), CONFIRM_8)
+  assert.deepEqual(flat.problems, ['keep needs the confirmation runs to hold in brigade-trial read (it says: does not hold)'])
+  // Two stand-ins score zero on every main run, so read sets their cells aside, confirm runs
+  // included, and one run a side is left: too few to tell a difference from noise.
+  const thin = keptResult(L8_KEEP, (run) => (run.phase === 'main' && run.standin !== 'light-show' ? 0 : GOOD_L8(run)), CONFIRM_8)
+  assert.deepEqual(thin.problems, ['keep needs the confirmation runs to hold in brigade-trial read (it says: too few runs)'])
+})
+
+// A copy of the validator and its libraries in a fresh folder, with trialScript as its
+// brigade-trial, or none at all when trialScript is null.
+function validatorCopy(trialScript) {
+  const bin = path.join(tempDir(), 'bin')
+  fs.mkdirSync(path.join(bin, 'lib'), { recursive: true })
+  fs.copyFileSync(VALIDATE, path.join(bin, 'brigade-validate'))
+  for (const lib of ['plan.mjs', 'schemas.mjs', 'quality.mjs', 'arrays.mjs']) {
+    fs.copyFileSync(path.join(ROOT, 'scripts', 'lib', lib), path.join(bin, 'lib', lib))
+  }
+  if (trialScript !== null) fs.writeFileSync(path.join(bin, 'brigade-trial'), trialScript)
+  return path.join(bin, 'brigade-validate')
+}
+
+test('T16 a keep that brigade-trial read refuses to rank, or that read cannot be run for, fails', () => {
+  // A recorded run whose recipe no longer matches plan.json: read names the run and the key.
+  const moved = keptResult(KEEP, GOOD_FULL, { rows: (text) => text.replace('"model":"mid"', '"model":"big"') })
+  assert.deepEqual(moved.problems, ['keep needs brigade-trial read to rank the runs: run m-1-light-show-1-item-mid-1: model'])
+  // A scored run that plan.json does not list: read says so on stderr.
+  const stray = JSON.stringify({ id: 'm-9-light-show-1-item-mid-1', experiment: 'override-fragments', recipe: { phase: 'main' }, metrics: { score: { value: 0.9, unit: 'share' } } }) + '\n'
+  const gone = keptResult({ ...KEEP, cost: '{ planned_runs: 12, tokens_per_run: 90000, approved_runs: 7, approved_at: 2026-12-06T14:20:00Z }' }, GOOD_FULL,
+    { rows: (text) => text + stray })
+  assert.deepEqual(gone.problems, ['keep needs brigade-trial read to rank the runs: brigade-trial: run m-9-light-show-1-item-mid-1 is recorded in runs.jsonl but missing from plan.json; plan.json changed after runs were judged, so no ranking'])
+  // A bar read cannot use.
+  const noBar = keptResult({ ...KEEP, min_effect: 0 }, GOOD_FULL)
+  assert.deepEqual(noBar.problems, ['keep needs brigade-trial read to rank the runs: brigade-trial: min_effect in trial.md must be a positive number (got 0)'])
+  // A plan.json that only lists ids and phases passes the run counts, but read cannot rank it.
+  const counted = trialResult(KEEP, COUNTED)
+  assert.equal(counted.problems.length, 1, JSON.stringify(counted.problems))
+  assert.match(counted.problems[0], /^keep needs brigade-trial read to rank the runs: brigade-trial: .*plan\.json is missing its runs, factors or settings$/)
+
+  const { repo, file } = writeKept(KEEP, GOOD_FULL)
+  const missing = validate(file, repo, validatorCopy(null)).results[0]
+  assert.deepEqual(missing.problems, ['keep could not run brigade-trial read: brigade-trial is missing beside brigade-validate'])
+  const chatty = validate(file, repo, validatorCopy("process.stdout.write('ranked\\n')\n")).results[0]
+  assert.equal(chatty.problems.length, 1, JSON.stringify(chatty.problems))
+  assert.ok(chatty.problems[0].startsWith('keep could not run brigade-trial read: its output is not JSON'), JSON.stringify(chatty.problems))
+  // The same copy with the real brigade-trial beside it passes, so the copy itself is sound.
+  assert.deepEqual(validate(file, repo, validatorCopy(fs.readFileSync(TRIAL, 'utf8'))).results[0].problems, [])
 })

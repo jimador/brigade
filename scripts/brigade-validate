@@ -24,7 +24,7 @@
 // Writing checks on a plan's packets (`writing: <preset>`) only ever add warnings.
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
@@ -2227,12 +2227,72 @@ function scoredRunIds(runs) {
   return scored
 }
 
+// brigade-trial sits beside this script; a keep asks its read command to rank the runs.
+const TRIAL_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-trial')
+
+// The words for a confirmation that brigade-trial read did not call a hold, picked the way its
+// own confirmation line picks them.
+function confirmationWords(c) {
+  if (!isObject(c)) return 'does not hold'
+  if (c.complete === false) return 'incomplete'
+  if (typeof c.diff !== 'number') return 'too few runs'
+  if (!(typeof c.predicted === 'number' && c.predicted > 0)) return 'does not hold'
+  if (c.noise === null || c.noise === undefined) return 'too few runs'
+  return 'does not hold'
+}
+
+// The run-count rules only see that scores exist. This runs brigade-trial read on the same folder
+// and checks that the numbers behind those scores back the keep: on a full layout some factor must
+// hold as an improvement, and on an array layout the confirmation runs must hold.
+function checkTrialRead(dir, layout, problems) {
+  if (!fs.existsSync(TRIAL_SCRIPT)) {
+    problems.push('keep could not run brigade-trial read: brigade-trial is missing beside brigade-validate')
+    return
+  }
+  const r = spawnSync(process.execPath, [TRIAL_SCRIPT, 'read', dir, '--json'], { encoding: 'utf8', timeout: 60 * 1000 })
+  if (r.error) {
+    problems.push(`keep could not run brigade-trial read: ${r.error.message}`)
+    return
+  }
+  let reading
+  let notJson = null
+  try {
+    reading = JSON.parse(r.stdout)
+  } catch (err) {
+    notJson = err.message
+  }
+  if (r.status !== 0) {
+    // read says why on stderr, except for a changed plan, which it reports as a mismatch in its JSON.
+    const said = (r.stderr || '').split('\n').map((l) => l.trim()).find(Boolean)
+    const mismatch = isObject(reading) && isObject(reading.mismatch) ? `run ${reading.mismatch.run}: ${reading.mismatch.key}` : null
+    const missing = isObject(reading) && reading.missing > 0 ? `missing ${reading.missing} planned main runs` : null
+    problems.push(`keep needs brigade-trial read to rank the runs: ${said || mismatch || missing || `it exited ${r.status ?? r.signal}`}`)
+    return
+  }
+  if (notJson !== null) {
+    problems.push(`keep could not run brigade-trial read: its output is not JSON (${notJson})`)
+    return
+  }
+  if (!isObject(reading)) {
+    problems.push('keep could not run brigade-trial read: its output is not a JSON object')
+    return
+  }
+  if (layout === 'full') {
+    const factors = Array.isArray(reading.factors) ? reading.factors : []
+    // A difference that holds but went down is a reason to drop, not to keep.
+    const improves = factors.some((f) => isObject(f) && f.call === 'holds' && typeof f.diff === 'number' && f.diff > 0)
+    if (!improves) problems.push('keep needs at least one factor whose improvement holds in brigade-trial read')
+  } else if (!(isObject(reading.confirmation) && reading.confirmation.holds === true)) {
+    problems.push(`keep needs the confirmation runs to hold in brigade-trial read (it says: ${confirmationWords(reading.confirmation)})`)
+  }
+}
+
 // One design trial's record (trials/<name>/trial.md). The enums always apply, and the layout
 // and columns must be the ones the factors call for. Any verdict means the trial ran, so a
 // passing stand-in check and an approved run count must be on disk, and it may not have run more
 // than was approved. A keep also needs enough evidence: three stand-ins that tell the designs
-// apart, every property covered twice, a plan whose main runs were all scored, and a
-// confirmation that held (with its runs scored too, on an array layout).
+// apart, every property covered twice, a plan whose main runs were all scored, a confirmation
+// that held (with its runs scored too, on an array layout), and brigade-trial read agreeing.
 function checkTrial(file, text, problems) {
   if (!needQualityLib(problems, 'the trial')) return
   let fm
@@ -2272,10 +2332,20 @@ function checkTrial(file, text, problems) {
     }
   }
 
+  // A stand-in listed twice would count twice toward the keep rules below, and brigade-trial plan
+  // refuses it anyway, so it is wrong at any verdict.
+  const standins = Array.isArray(fm.standins) ? fm.standins : []
+  const seen = new Set()
+  const twice = new Set()
+  for (const id of standins.map(standinId).filter(Boolean)) {
+    if (seen.has(id)) twice.add(id)
+    seen.add(id)
+  }
+  for (const id of twice) problems.push(`standins: ${id} is listed twice`)
+
   const verdict = fm.verdict
   if (!TRIAL_VERDICTS.includes(verdict) || verdict === 'pending') return
   const dir = path.dirname(path.resolve(file))
-  const standins = Array.isArray(fm.standins) ? fm.standins : []
   let checkText = null
   try {
     checkText = fs.readFileSync(path.join(dir, 'check.txt'), 'utf8')
@@ -2292,12 +2362,14 @@ function checkTrial(file, text, problems) {
   }
   if (verdict !== 'keep') return
 
-  const telling = standins.filter(discriminates).length
+  // Each stand-in counts once however often it is listed, and an entry with no id counts for nothing.
+  const distinct = (pick) => new Set(standins.filter(pick).map(standinId).filter(Boolean)).size
+  const telling = distinct(discriminates)
   if (telling < 3) problems.push(`keep needs at least three stand-ins that discriminate (found ${telling})`)
   const properties = Array.isArray(fm.properties) ? fm.properties : []
   for (const p of properties) {
     const id = isObject(p) ? p.id : p
-    const keptBy = standins.filter((s) => isObject(s) && Array.isArray(s.keeps) && s.keeps.map(String).includes(String(id))).length
+    const keptBy = distinct((s) => isObject(s) && Array.isArray(s.keeps) && s.keeps.map(String).includes(String(id)))
     if (keptBy < 2) problems.push(`keep needs property ${id} kept by at least two stand-ins (found ${keptBy})`)
   }
 
@@ -2312,9 +2384,14 @@ function checkTrial(file, text, problems) {
     const want = planned.filter((r) => r.phase === phase)
     return { n: want.length, k: want.filter((r) => typeof r.id === 'string' && scored.has(r.id)).length }
   }
+  // Whether plan.json read and every run it plans was scored; only then is read worth asking.
+  let counted = Boolean(planned)
   if (planned) {
     const main = tally('main')
-    if (main.n === 0 || main.k < main.n) problems.push(`keep needs every planned main run scored (${main.k} of ${main.n})`)
+    if (main.n === 0 || main.k < main.n) {
+      problems.push(`keep needs every planned main run scored (${main.k} of ${main.n})`)
+      counted = false
+    }
   }
   const confirmation = fm.confirmation
   if (layout === 'full') {
@@ -2327,9 +2404,15 @@ function checkTrial(file, text, problems) {
     if (confirmation !== 'held') problems.push(`keep on a ${layout} layout needs confirmation: held (found ${confirmation ?? 'nothing'})`)
     if (planned) {
       const confirm = tally('confirm')
-      if (confirm.n === 0 || confirm.k < confirm.n) problems.push(`keep needs every planned confirmation run scored (${confirm.k} of ${confirm.n})`)
+      if (confirm.n === 0 || confirm.k < confirm.n) {
+        problems.push(`keep needs every planned confirmation run scored (${confirm.k} of ${confirm.n})`)
+        counted = false
+      }
     }
   }
+  // Counting scores is not the same as the scores backing the keep, so read ranks them. When the
+  // counts already failed, read would only repeat that, so it is not asked.
+  if (counted) checkTrialRead(dir, layout, problems)
 }
 
 // Everything under a folder whose name claude plugin eval would pick up as an eval case, as paths
