@@ -36,6 +36,28 @@ export function layoutFor(factors) {
   if (!Array.isArray(factors) || factors.length === 0) {
     throw new Error('no factors given: a trial needs at least one factor to vary');
   }
+  // Each factor needs its own id, since settings are keyed by id.
+  const seenIds = new Set();
+  factors.forEach((f, i) => {
+    if (!f || typeof f.id !== 'string' || f.id.length === 0) {
+      throw new Error('factor ' + (i + 1) + ' has no id');
+    }
+    if (seenIds.has(f.id)) {
+      throw new Error('factor id "' + f.id + '" appears twice');
+    }
+    seenIds.add(f.id);
+  });
+  // A repeated level would price two identical arms, so refuse it.
+  factors.forEach(f => {
+    const seen = new Set();
+    f.levels.forEach(level => {
+      const key = JSON.stringify(level);
+      if (seen.has(key)) {
+        throw new Error('factor "' + f.id + '" repeats the level ' + key);
+      }
+      seen.add(key);
+    });
+  });
   factors.forEach(f => {
     const count = f && Array.isArray(f.levels) ? f.levels.length : 0;
     if (count < 2 || count > 3) {

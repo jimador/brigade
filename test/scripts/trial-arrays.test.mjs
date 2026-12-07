@@ -42,6 +42,20 @@ test('R2: flipping any single cell of L8 makes it unbalanced', () => {
   }
 });
 
+test('packet: a factor with no id, or an empty id, throws with its position', () => {
+  assert.throws(() => layoutFor([{ levels: ['lo', 'hi'] }]), /^Error: factor 1 has no id$/);
+  assert.throws(() => layoutFor([{ id: 'A', levels: ['lo', 'hi'] }, { id: '', levels: ['lo', 'hi'] }]), /factor 2 has no id/);
+});
+
+test('packet: two factors sharing an id throw', () => {
+  assert.throws(() => layoutFor([{ id: 'A', levels: ['lo', 'hi'] }, { id: 'A', levels: ['lo', 'hi'] }]), /factor id "A" appears twice/);
+});
+
+test('packet: a factor that repeats a level throws, but 1 and "1" are different levels', () => {
+  assert.throws(() => layoutFor([{ id: 'A', levels: ['x', 'x'] }]), /factor "A" repeats the level "x"/);
+  assert.doesNotThrow(() => layoutFor([{ id: 'A', levels: [1, '1'] }]));
+});
+
 test('R1: no factors throws', () => {
   assert.throws(() => layoutFor([]), /no factors/);
 });
