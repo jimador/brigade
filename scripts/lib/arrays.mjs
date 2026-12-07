@@ -49,6 +49,7 @@ export function layoutFor(factors) {
   });
   // A repeated level would price two identical arms, so refuse it.
   factors.forEach(f => {
+    if (!f || !Array.isArray(f.levels)) return;
     const seen = new Set();
     f.levels.forEach(level => {
       const key = JSON.stringify(level);

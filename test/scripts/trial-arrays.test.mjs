@@ -53,6 +53,8 @@ test('packet: two factors sharing an id throw', () => {
 
 test('packet: a factor that repeats a level throws, but 1 and "1" are different levels', () => {
   assert.throws(() => layoutFor([{ id: 'A', levels: ['x', 'x'] }]), /factor "A" repeats the level "x"/);
+  // A factor with no levels list still gets the old level-count message, not a TypeError.
+  assert.throws(() => layoutFor([{ id: 'A' }, { id: 'B', levels: ['x', 'y'] }]), /factor A has 0 levels; each factor needs 2 or 3/);
   assert.doesNotThrow(() => layoutFor([{ id: 'A', levels: [1, '1'] }]));
 });
 
