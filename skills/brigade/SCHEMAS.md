@@ -27,6 +27,8 @@ conformance of the artifacts it reviews.
   - `plan_check`
   - `analyst`
   - `design_swag`
+  - `trial`
+  - `standin`
   - `design_language`
   - `roadmap`
   - `roadmap_node`
@@ -883,19 +885,143 @@ Body sections, in order: `## What this seems to be`, `## Likely shape of work`,
 `## Out of scope`, `## Risks & unknowns`, `## Readiness`, `## Original request`. Budget:
 ≤ 140 lines.
 
-Open-question line: `- **<name>** — \`research|grilling|prototype|task\` · AFK|HITL — <the
+Open-question line: `- **<name>** — \`research|grilling|prototype|task|trial\` · AFK|HITL — <the
 question>. Blocked by: <name>|none`
 Decision line: `- **<name>**: <one-line gist> — <pointer>` (pointer = board Activity
-timestamp, brief path, ADR path, or URL; the detail lives there, never restated here). Fog
-test: a question goes in `## Open questions` when it can be **stated precisely now** (even
+timestamp, brief path, ADR path, trial record path, or URL; the detail lives there, never
+restated here). Fog test: a question goes in `## Open questions` when it can be **stated precisely now** (even
 if unanswerable yet); in `## Not yet specified` when it can't be phrased that sharply.
 `## Out of scope` never graduates. Refer to questions by **name**, never by index. Types:
 `research` (AFK — scout), `grilling` (HITL — ask the operator), `prototype` (HITL —
-throwaway artifact linked from the question), `task` (manual precondition — checklist). A
+throwaway artifact linked from the question), `task` (manual precondition — checklist), `trial`
+(HITL: run the design-trial loop; pointer = the trial record's path). A
 `prototype` pointer may be a UI sample path produced by the Designer (`/brigade:ui`).
 
 Must **not** claim the ticket, set `worker`, create packets, or promote to `todo`. The
 ledger is an index: a decision lives where its pointer points, and the file only gists it.
+
+### `trial`: one design trial's declaration and record (`trials/<name>/trial.md`)
+
+Producer: Planner, when a design question is settled by trying it on stand-ins rather than by
+argument. Consumers: operator (approves the cost, reads the verdict), the design-swag ledger
+(an open question of type `trial` points here), later Planner. The same file is the declaration
+before any run and the record after the last one. It lives in
+`.brigade/dishes/<dish>/trials/<name>/`, and a dish scan checks every `trials/*/trial.md`.
+
+The envelope is the common one with `doc: trial` and `role: planner`. The trial's own keys:
+
+```
+trial: override-fragments          # kebab-case; also the folder name and the ledger's experiment id
+kind: interface                    # interface | prompt | process
+design: "A station override names only the fields it changes"
+design_ref: skills/brigade/STATIONS.md
+fails_when: "A station has to restate a field it does not change"
+properties:
+  - { id: partial-change, text: "one station changes one field of one kind" }
+  - { id: human-step, text: "the work ends in a step a person performs" }
+factors:                           # level 1 is always today's behaviour
+  - { id: set-shape, levels: [whole-kind, fragment] }
+layout: full                       # full | L4 | L8 | L9
+columns: []                        # array column for each factor, in order; empty for full
+standins:
+  - { id: light-show, keeps: [partial-change, human-step], drops: [storage], discriminates: yes }
+  - { id: home-plan, keeps: [partial-change, human-step], drops: [storage], discriminates: yes }
+  - { id: clip-render, keeps: [partial-change], drops: [human-step], discriminates: yes }
+models: [mid]
+repeats: 1
+judging: mechanical                # mechanical | compared
+min_effect: 0.15
+cost: { planned_runs: 6, tokens_per_run: 90000, approved_runs: 6, approved_at: 2026-12-06T14:20:00Z }
+verdict: revise                    # pending | keep | revise | drop
+confirmation: pending              # pending | held | broke | not_needed
+sources: [trials/override-fragments/runs.jsonl, trials/override-fragments/check.txt]
+```
+
+Required: `trial`, `kind`, `design`, `fails_when`, `properties`, `factors`, `layout`,
+`standins`, `models`, `repeats`, `judging`, `cost`, `verdict`, `confirmation`. Optional:
+`min_effect`, `design_ref`, `columns`, `sources`, `confirm_setting`. A fresh declaration may
+carry `cost: { tokens_per_run: 90000 }` only, because the trial is declared before it is planned.
+
+Files beside `trial.md`: `plan.json` (the planned runs, each with an `id` and a `phase`),
+`check.txt` (the stand-in check output, one `ok` or `FAIL` line per `<stand-in>/<item>`) and
+`runs.jsonl` (a recipe ledger, one JSON row per run; a row's `recipe.phase` is `pilot`, `main`
+or `confirm`, and a scored row carries the run's `id` and a number at `metrics.score.value`).
+A run counts as scored when the first row with its `id` has that number, as `brigade-trial read`
+counts it.
+
+`brigade-validate` fails:
+
+- a `kind`, `layout`, `judging`, `verdict` or `confirmation` outside the values above;
+- `factors` that `layoutFor` (`scripts/lib/arrays.mjs`) refuses, or a `layout` and `columns`
+  other than the ones it picks for them (`columns` may be left out for `full`);
+- any verdict but `pending` without `check.txt` beside the file, without a positive
+  `cost.approved_runs`, or with more non-empty `runs.jsonl` lines than were approved (a line
+  that does not parse still counts as a run);
+- any verdict but `pending` whose `check.txt` has a line starting `FAIL`, or no line starting
+  `ok` that names `<id>/` for some stand-in in `standins` (an empty file fails every stand-in);
+- a stand-in id listed twice in `standins`, at any verdict;
+- `verdict: keep` with fewer than three stand-ins marked `discriminates: yes`, with a property
+  id that fewer than two stand-ins list in `keeps` (both count distinct ids, so a repeat adds
+  nothing), without `plan.json`, or with a planned `main` run left unscored (or none planned);
+- `verdict: keep` on a layout other than `full` unless `confirmation: held` and every planned
+  `confirm` run is scored, with at least one planned; on `full`, unless `confirmation` is `held`
+  or `not_needed`;
+- `verdict: keep` whose runs `brigade-trial read <trial dir> --json` (run from beside the
+  validator) will not back, once every planned run is scored: read refuses to rank them, on
+  `full` no factor's call is `holds` with a positive `diff`, or on another layout its
+  `confirmation.holds` is not `true`. The declared `confirmation` says what was run; read checks
+  the numbers behind it.
+
+Body sections, in order: `## Design under trial`, `## Stand-ins`, `## Layout and cost`,
+`## Results`, `## Strain`, `## Changed as a result`, `## Still open`, `## Verdict`.
+Budget: ≤ 160 lines.
+
+### `standin`: a small made-up problem a trial builds on (`<standin dir>/standin.md`)
+
+Producer: Planner. Consumers: the trial that lists it, the builders it is shown to (never its
+hidden parts), the judge. A stand-in keeps the properties a design must cope with and drops the
+rest, so a trial can run it many times cheaply.
+
+The envelope is the common one with `doc: standin` and `role: planner`; a stand-in belongs to
+no single dish, so `dish` may be left out. Its own keys:
+
+```
+id: queue-on-disk
+summary: "A job queue that keeps its state in one JSON file"
+keeps:
+  - "state on disk that two calls both change"
+  - "a rule that only shows when two settings combine"
+drops:
+  - "network calls"
+  - "more than four source files"
+differs_on: "stateful library with persisted state"
+score: graded                      # graded | pass_fail
+items: [1-retry-budget, 2-resume-after-crash]
+```
+
+The folder:
+
+```text
+<standin dir>/
+  standin.md        frontmatter doc: standin and two body sections: "## What it is", "## How it is judged"
+  build.sh          run with an empty folder as the working folder: leaves a committed git repo whose own tests pass
+  judge.sh          judge.sh <item> <build folder>: prints exactly one line "<item> valid=<0|1> passed=<k> total=<n>";
+                    exit 0 unless the stand-in itself is broken, then exit 2
+  items/<n>-<slug>/
+    task.md         the facts of the task in neutral wording
+    hidden/         what the judge needs; never shown to a builder
+    reference/      files copied over a fresh build at the same relative paths; must score full marks
+    weak/           files copied the same way; a plausible hasty answer that must score lower than reference
+```
+
+`brigade-validate` fails a `score` other than `graded|pass_fail`; an empty `keeps`, `drops` or
+`items`; an item whose `items/<id>/` lacks `task.md`, `hidden/`, `reference/` or `weak/` (the
+problem names the item and what is missing); and anything under the stand-in folder named
+`case.yaml` or `prompt.md`, or a folder named `graders`. The plugin manifest points
+`claude plugin eval` at `./evals`, which finds cases by those names at any depth, so a stand-in
+kept there would be run as an eval case.
+
+Body sections, in order: `## What it is`, `## How it is judged`. Budget: ≤ 60 lines.
 
 ### `design_language` — the project's design system (external, impeccable-owned)
 

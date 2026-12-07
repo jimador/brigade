@@ -6677,6 +6677,33 @@ test_board_libraries() {
 }
 
 
+# Every stand-in judge runs node --test on its hidden test files, never on the folder
+# that holds them. Node 24 reads a bare folder as a module path and runs no test at all.
+check_standin_judges() {
+  local root="$1" judges=0 f
+  for f in "$root"/evals/standins/*/judge.sh; do
+    [ -f "$f" ] || continue
+    judges=$((judges + 1))
+    if grep -E 'node --test.*test-hidden/?([[:space:]]|\)|$)' "$f" >/dev/null; then
+      fail "stand-in judge hands node --test a folder: ${f#"$root"/}; pass the test files, Node 24 reads a bare folder as a module path"
+    fi
+  done
+  [ "$judges" -gt 0 ] || fail "no stand-in judges found in $root/evals/standins"
+}
+
+test_standin_judges() {
+  check_standin_judges "$ROOT"
+  # A judge that passes a folder must fail the check, or the check guards nothing.
+  mkdir -p "$TMP_ROOT/bad-judge/evals/standins/demo"
+  printf '%s\n' 'out=$(cd "$work" && node --test --test-reporter=tap test-hidden/ 2>/dev/null) || true' > "$TMP_ROOT/bad-judge/evals/standins/demo/judge.sh"
+  if (check_standin_judges "$TMP_ROOT/bad-judge") 2>/dev/null; then
+    fail "stand-in judge check passed a judge that hands node --test a folder"
+  fi
+  # The file-glob form is the one that works, so it must pass.
+  printf '%s\n' 'out=$(cd "$work" && node --test --test-reporter=tap test-hidden/*.test.js 2>/dev/null) || true' > "$TMP_ROOT/bad-judge/evals/standins/demo/judge.sh"
+  check_standin_judges "$TMP_ROOT/bad-judge" || fail "stand-in judge check rejected a judge that passes test files"
+}
+
 # Counts the tests this run calls, so the summary can say how many ran. Pin files in
 # test/regression.d call their tests through it too.
 REGRESSION_TESTS_RUN=0
@@ -6785,6 +6812,7 @@ if [ "${BRIGADE_REGRESSION_ONLY_D:-0}" != 1 ]; then
   run_test test_skill_surface_budgets
   run_test test_status_planner_ledger
   run_test test_board_libraries
+  run_test test_standin_judges
   run_test test_validate_plan_contract_fields
   run_test test_validate_plan_layouts
   run_test test_validate_plan_yaml_scalars

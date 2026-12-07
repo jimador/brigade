@@ -1,0 +1,1069 @@
+#!/usr/bin/env node
+// brigade-trial is the bookkeeping side of a design trial. It never calls a model and never
+// touches the network: it only runs the stand-ins' own build.sh and judge.sh and does arithmetic.
+//
+//   check  proves a set of stand-ins can tell a careful answer from a hasty one. For every item
+//          it builds the stand-in three times, leaves the first build alone, lays the item's
+//          reference answer over the second and its weak answer over the third, and asks the
+//          judge to score all three. The untouched build must fall short, the reference must
+//          score full marks, and the weak answer must score below the reference.
+//   plan   turns a trial declaration (trial.md) into the table of runs it would take, writes
+//          that table to plan.json beside the trial, and prints what it would cost.
+//   judge  scores one finished build of one planned run and records it in the trial's run
+//          ledger (runs.jsonl), never past the number of runs the operator approved, and only
+//          when check.txt beside trial.md shows the run's stand-in item passing. The row is
+//          always written by brigade-ledger, so the ledger's own checks guard every row.
+//   read   says, for each factor, how far the score moved and whether that is more than the
+//          noise between runs. It refuses to rank anything while a main run is missing, a
+//          recorded run is gone from plan.json or no longer matches it, and makes no call
+//          without two runs a side.
+//   todo   lists the planned runs that have no row in runs.jsonl yet, in plan order, as many as
+//          the approval still covers, so the command knows which runs to build next.
+//
+// Usage:
+//   brigade-trial check <standin dir>... [--out <file>] [--json]
+//   brigade-trial plan  <trial.md> [--standins <dir>] [--json]
+//   brigade-trial judge <trial dir> <run id> <build folder> [--tokens <n>] [--standins <dir>]
+//   brigade-trial read  <trial dir> [--json]
+//   brigade-trial todo  <trial dir> [--json]
+//
+// Exit codes: 0 ok, 1 refused or a proof failed, 2 usage error or a broken stand-in.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { TABLES, layoutFor, settings, mixingLines } from './lib/arrays.mjs'
+import { readDocFile } from './lib/quality.mjs'
+
+const USAGE = [
+  'usage: brigade-trial check <standin dir>... [--out <file>] [--json]',
+  '       brigade-trial plan  <trial.md> [--standins <dir>] [--json]',
+  '       brigade-trial judge <trial dir> <run id> <build folder> [--tokens <n>] [--standins <dir>]',
+  '       brigade-trial read  <trial dir> [--json]',
+  '       brigade-trial todo  <trial dir> [--json]',
+].join('\n')
+
+// A usage mistake or an input the script cannot work with: say why, show the usage, exit 2.
+class UsageError extends Error {}
+
+// A step the trial's own files do not allow, such as judging a run nobody planned or one more
+// run than was approved. The script says why in one line and exits 1.
+// A few failures outside the stand-in, such as brigade-ledger crashing, carry exit 2 instead.
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+// A stand-in that cannot be run as written, such as a judge that exits 2 or prints a line the
+// script cannot read. check reports it against the item and ends with exit 2.
+class BrokenStandin extends Error {}
+
+// Names a plugin eval run picks up as an eval case wherever it finds them, so a stand-in that
+// holds one would be run as an eval by mistake.
+const EVAL_CASE_FILES = ['case.yaml', 'prompt.md']
+const EVAL_CASE_FOLDERS = ['graders']
+
+const JUDGE_LINE = /^(\S+) valid=(0|1) passed=(\d+) total=(\d+)$/
+// The run ledger's rule for an experiment id, copied from brigade-ledger. The trial name becomes
+// that id, so a name the ledger would turn away is refused before any build is paid for.
+const EXPERIMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+// Every run carries these details next to its factor levels, in plan.json and in the ledger's
+// recipe, so a factor with one of these names would be overwritten by the run's own detail.
+const RESERVED_FACTOR_IDS = ['standin', 'item', 'model', 'repeat', 'phase', 'setting']
+// The folder this script lives in. The plugin ships its own stand-ins beside it, in ../evals/standins.
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url))
+const PILOT_CAP = 12
+const RUN_CAP = 60
+const DEFAULT_TOKENS_PER_RUN = 90000
+// A build or a judge that runs longer than this is treated as broken rather than waited on forever.
+const STEP_TIMEOUT_MS = 10 * 60 * 1000
+
+// Reads the flags a subcommand allows. Each flag is either a switch or takes the next argument;
+// anything else that starts with -- is a usage error, and the rest are positional arguments.
+function parseArgs(args, allowed) {
+  const flags = {}
+  const positional = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (!a.startsWith('--')) { positional.push(a); continue }
+    const name = a.slice(2)
+    if (!(name in allowed)) throw new UsageError('unknown option ' + a)
+    if (allowed[name] === 'value') {
+      if (i + 1 >= args.length || args[i + 1].startsWith('--')) throw new UsageError(a + ' needs a value')
+      flags[name] = args[++i]
+    } else {
+      flags[name] = true
+    }
+  }
+  return { flags, positional }
+}
+
+const isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } }
+const isFile = (p) => { try { return fs.statSync(p).isFile() } catch { return false } }
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+// ---- check ----
+
+// Everything under a stand-in folder that looks like an eval case, as paths inside the folder.
+// Symlinks are not followed and .git is skipped.
+function evalCaseLookalikes(root) {
+  const found = []
+  const walk = (dir) => {
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, e.name)
+      if (e.isDirectory()) {
+        if (e.name === '.git') continue
+        if (EVAL_CASE_FOLDERS.includes(e.name)) found.push(path.relative(root, full))
+        walk(full)
+      } else if (EVAL_CASE_FILES.includes(e.name)) {
+        found.push(path.relative(root, full))
+      }
+    }
+  }
+  walk(root)
+  return found
+}
+
+// Runs one of the stand-in's shell scripts as "sh <script> <args>", never through a shell
+// string, so folder names with spaces or quotes stay whole. The node running this script goes
+// first on PATH, so a judge that calls node gets the same one.
+function runScript(script, args, cwd) {
+  const env = { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || '') }
+  // When brigade-trial itself runs under node --test, this variable tells any node --test a judge
+  // starts to report back to that runner instead of printing its results, so the judge would
+  // count nothing. A stand-in's scripts never belong to the caller's test run.
+  delete env.NODE_TEST_CONTEXT
+  return spawnSync('sh', [script, ...args], { cwd, env, encoding: 'utf8', timeout: STEP_TIMEOUT_MS })
+}
+
+// The last line a failed step printed, to give a broken stand-in's report something to go on.
+function lastLine(r) {
+  const text = ((r.stderr || '') + (r.stdout || '')).trim()
+  return text ? ': ' + text.split('\n').pop() : ''
+}
+
+function exitWords(r) {
+  if (r.error && r.error.code === 'ETIMEDOUT') return 'ran past ' + STEP_TIMEOUT_MS / 60000 + ' minutes'
+  if (r.error) return 'could not start (' + r.error.message + ')'
+  if (r.status === null) return 'was stopped by signal ' + r.signal
+  return 'exited ' + r.status
+}
+
+// Builds the stand-in in a fresh folder, lays an answer over it when one is given, and asks the
+// judge for its score. Returns { valid, passed, total }.
+function scoreOne(standinDir, item, side, answerDir, folders) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'brigade-trial-'))
+  folders.push(work)
+  const build = runScript(path.join(standinDir, 'build.sh'), [], work)
+  if (build.status !== 0) throw new BrokenStandin('build.sh ' + exitWords(build) + ' in the ' + side + ' folder' + lastLine(build))
+  if (answerDir) fs.cpSync(answerDir, work, { recursive: true })
+  return judgeFolder(standinDir, item, work, 'the ' + side + ' folder')
+}
+
+// Asks a stand-in's judge to score one folder and reads its one line. "where" names the folder
+// in any complaint. A judge that fails, or prints anything but a sensible score line, means the
+// stand-in is broken. Returns { valid, passed, total }.
+function judgeFolder(standinDir, item, folder, where) {
+  const judge = runScript(path.join(standinDir, 'judge.sh'), [item, folder], standinDir)
+  if (judge.status !== 0) throw new BrokenStandin('judge.sh ' + exitWords(judge) + ' on ' + where + lastLine(judge))
+  const out = (judge.stdout || '').trim()
+  const m = out.match(JUDGE_LINE)
+  if (!m) throw new BrokenStandin('judge.sh printed "' + out.split('\n').join(' / ') + '" on ' + where + ', not one "<item> valid=<0|1> passed=<k> total=<n>" line')
+  if (m[1] !== item) throw new BrokenStandin('judge.sh scored item ' + m[1] + ' when asked for ' + item)
+  const score = { valid: Number(m[2]), passed: Number(m[3]), total: Number(m[4]) }
+  if (score.total === 0 || score.passed > score.total) {
+    throw new BrokenStandin('judge.sh gave ' + where + ' passed=' + score.passed + ' total=' + score.total + ', which is not a score')
+  }
+  return score
+}
+
+const marks = (s) => s.passed + '/' + s.total
+
+// Says why an item cannot tell careful from hasty, or null when it can.
+// Scores are compared as shares of the checks run, and only once all three builds ran the same
+// number of checks: otherwise 3 passed out of 6 would look better than 2 out of 2.
+function itemProblem(base, reference, weak) {
+  if (base.total !== reference.total || weak.total !== reference.total) {
+    return 'totals differ (base ' + base.total + ', reference ' + reference.total + ', weak ' + weak.total + '): the judge must run the same checks on every build'
+  }
+  const share = (s) => s.passed / s.total
+  if (share(base) >= 1) return 'base ' + marks(base) + ': the untouched stand-in already scores full marks'
+  if (reference.passed < reference.total) return 'reference ' + marks(reference) + ': the reference answer does not score full marks'
+  if (reference.valid !== 1) return 'reference ' + marks(reference) + ': the judge marks the reference answer not valid'
+  if (share(weak) >= share(reference)) {
+    if (share(weak) >= 1) return 'weak ' + marks(weak) + ': the weak answer scores full marks, so this item cannot tell careful from hasty'
+    return 'weak ' + marks(weak) + ': the weak answer scores as well as the reference, so this item cannot tell careful from hasty'
+  }
+  return null
+}
+
+// Proves one item. Temp folders are always removed, whatever happens on the way.
+function checkItem(standinDir, name, item) {
+  const result = { standin: name, item, base: null, reference: null, weak: null, ok: false, reason: null }
+  const itemDir = path.join(standinDir, 'items', item)
+  const folders = []
+  try {
+    if (item === '' || item === '.' || item === '..' || item.includes('/') || item.includes('\\')) {
+      throw new BrokenStandin('the item id is not a plain folder name under items/')
+    }
+    for (const sub of ['reference', 'weak']) {
+      if (!isDir(path.join(itemDir, sub))) throw new BrokenStandin('items/' + item + '/' + sub + '/ is missing')
+    }
+    result.base = scoreOne(standinDir, item, 'base', null, folders)
+    result.reference = scoreOne(standinDir, item, 'reference', path.join(itemDir, 'reference'), folders)
+    result.weak = scoreOne(standinDir, item, 'weak', path.join(itemDir, 'weak'), folders)
+    result.reason = itemProblem(result.base, result.reference, result.weak)
+    result.ok = result.reason === null
+  } catch (err) {
+    if (!(err instanceof BrokenStandin)) throw err
+    result.reason = 'broken stand-in: ' + err.message
+    result.broken = true
+  } finally {
+    for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true })
+  }
+  return result
+}
+
+// A result that is not about one item: the whole stand-in was refused or could not be read.
+function standinResult(name, reason, broken) {
+  return { standin: name, item: null, base: null, reference: null, weak: null, ok: false, reason, ...(broken ? { broken: true } : {}) }
+}
+
+// Checks every item of one stand-in folder, after refusing it outright if it holds anything a
+// plugin eval would mistake for an eval case.
+function checkStandin(dirArg) {
+  const dir = path.resolve(dirArg)
+  let name = path.basename(dir)
+  if (!isDir(dir)) return [standinResult(name, 'broken stand-in: ' + dirArg + ' is not a folder', true)]
+  let fm = null
+  let readError = null
+  try {
+    ;({ fm } = readDocFile(path.join(dir, 'standin.md')))
+    if (fm && typeof fm.id === 'string' && fm.id) name = fm.id
+  } catch (err) {
+    readError = err
+  }
+  const lookalikes = evalCaseLookalikes(dir)
+  if (lookalikes.length) {
+    return lookalikes.map((rel) => standinResult(name, rel + ': a plugin eval would read this as an eval case, so the stand-in is refused', false))
+  }
+  if (readError) return [standinResult(name, 'broken stand-in: standin.md does not read (' + readError.message + ')', true)]
+  if (!fm || !Array.isArray(fm.items) || fm.items.length === 0) {
+    return [standinResult(name, 'broken stand-in: standin.md lists no items', true)]
+  }
+  for (const script of ['build.sh', 'judge.sh']) {
+    if (!isFile(path.join(dir, script))) return [standinResult(name, 'broken stand-in: ' + script + ' is missing', true)]
+  }
+  return fm.items.map((item) => checkItem(dir, name, String(item)))
+}
+
+// "ok" and "FAIL" are padded to the same width so the item names line up.
+function checkLine(r) {
+  const label = r.item === null ? r.standin : r.standin + '/' + r.item
+  if (r.ok) return 'ok   ' + label + '   base ' + marks(r.base) + ', reference ' + marks(r.reference) + ', weak ' + marks(r.weak)
+  return 'FAIL ' + label + '   ' + r.reason
+}
+
+function cmdCheck(args) {
+  const { flags, positional } = parseArgs(args, { out: 'value', json: 'switch' })
+  if (!positional.length) throw new UsageError('check needs at least one stand-in folder')
+  const results = positional.flatMap(checkStandin)
+  const text = results.map(checkLine).join('\n') + '\n'
+  if (flags.out) fs.writeFileSync(flags.out, text)
+  if (flags.json) {
+    const rows = results.map(({ broken, ...row }) => row)
+    process.stdout.write(JSON.stringify(rows, null, 2) + '\n')
+  } else {
+    process.stdout.write(text)
+  }
+  if (results.some((r) => r.broken)) return 2
+  return results.every((r) => r.ok) ? 0 : 1
+}
+
+// ---- plan ----
+
+// Finds the folder a trial's stand-in lives in. plan and judge both call this, so they never
+// disagree about which stand-in a run used. It looks in four places and takes the first folder
+// that exists: the entry's own path (read from the trial's folder), <--standins>/<id> when that
+// flag is given, evals/standins/<id> under the working folder, and last the copy that ships with
+// the plugin, so a project with no stand-ins of its own can still use the plugin's.
+function findStandin(entry, id, trialDir, standinsFlag) {
+  const tried = []
+  if (isObject(entry) && entry.path) tried.push(path.resolve(trialDir, String(entry.path)))
+  if (standinsFlag) tried.push(path.resolve(standinsFlag, id))
+  tried.push(path.resolve('evals', 'standins', id))
+  tried.push(path.resolve(SELF_DIR, '..', 'evals', 'standins', id))
+  const found = tried.find(isDir)
+  if (!found) throw new Refused('stand-in ' + id + ' not found (looked in: ' + [...new Set(tried)].join(', ') + ')')
+  return found
+}
+
+// Reads the item ids a trial's stand-in declares, from the folder findStandin picks.
+function standinItems(entry, trialDir, standinsFlag) {
+  const id = typeof entry === 'string' ? entry : isObject(entry) ? entry.id : undefined
+  if (typeof id !== 'string' || !id) throw new UsageError('every stand-in in the trial needs an id')
+  const dir = findStandin(entry, id, trialDir, standinsFlag)
+  let fm
+  try {
+    ;({ fm } = readDocFile(path.join(dir, 'standin.md')))
+  } catch (err) {
+    throw new BrokenStandin('stand-in ' + id + ': cannot read ' + path.join(dir, 'standin.md') + ' (' + err.message + ')')
+  }
+  if (!fm || !Array.isArray(fm.items) || fm.items.length === 0) throw new BrokenStandin('stand-in ' + id + ': standin.md lists no items')
+  return { id, items: fm.items.map(String) }
+}
+
+function runRecord(prefix, phase, set, standin, item, model, repeat) {
+  return {
+    id: [prefix, set.setting, standin, item, model, repeat].join('-'),
+    phase, setting: set.setting, levels: set.levels, standin, item, model, repeat,
+  }
+}
+
+// Works the whole plan out from the trial's frontmatter. Returns the plan.json content, the run
+// counts, and the lines to print.
+// Refuses factor ids the trial cannot carry: one that a run detail already uses, or one given
+// twice, since each factor's level is stored under its id.
+function checkFactorIds(factors) {
+  if (!Array.isArray(factors)) return
+  const seen = new Set()
+  for (const f of factors) {
+    if (!isObject(f) || f.id === undefined || f.id === null) continue
+    const id = String(f.id)
+    if (RESERVED_FACTOR_IDS.includes(id)) throw new Refused('factor id "' + id + '" is reserved for run details; rename it')
+    if (seen.has(id)) throw new Refused('factor id "' + id + '" appears twice')
+    seen.add(id)
+  }
+}
+
+// Refuses a trial.md whose layout and columns are not the ones its factors need. The operator
+// approves a trial by reading trial.md, so the table plan runs has to be the one written there.
+function checkDeclaredLayout(fm, plan) {
+  const declared = fm.columns === undefined || fm.columns === null ? [] : fm.columns
+  const same = fm.layout === plan.layout && Array.isArray(declared) && declared.length === plan.columns.length
+    && declared.every((c, i) => String(c) === String(plan.columns[i]))
+  if (same) return
+  const declaredLayout = fm.layout === undefined || fm.layout === null ? 'no layout' : String(fm.layout)
+  const declaredColumns = Array.isArray(declared) ? declared.join(',') : String(declared)
+  throw new Refused('layout: trial.md declares ' + declaredLayout + ' with columns [' + declaredColumns + '] but these factors need '
+    + plan.layout + ' with columns [' + plan.columns.join(',') + ']; set both in trial.md')
+}
+
+// The first value that turns up a second time, or undefined when every value is different.
+function firstRepeat(values) {
+  const seen = new Set()
+  for (const v of values) {
+    if (seen.has(v)) return v
+    seen.add(v)
+  }
+  return undefined
+}
+
+function buildPlan(fm, trialFile, standinsFlag) {
+  if (typeof fm.trial !== 'string' || !fm.trial) throw new UsageError('the trial has no trial name')
+  if (!EXPERIMENT_ID.test(fm.trial)) {
+    throw new Refused('trial name "' + fm.trial + '" cannot be a ledger experiment id; use letters, digits, dots, dashes and underscores, starting with a letter or digit')
+  }
+  const factors = fm.factors
+  checkFactorIds(factors)
+  let plan
+  try {
+    plan = layoutFor(factors)
+  } catch (err) {
+    throw new UsageError(err.message)
+  }
+  if (plan.layout !== 'full' && !TABLES[plan.layout]) throw new UsageError('no table is known for layout ' + plan.layout)
+  checkDeclaredLayout(fm, plan)
+  if (!Array.isArray(fm.models) || fm.models.length === 0) throw new UsageError('the trial lists no models')
+  const models = fm.models.map(String)
+  const twiceModel = firstRepeat(models)
+  if (twiceModel !== undefined) throw new Refused('model "' + twiceModel + '" is listed twice')
+  const repeats = fm.repeats === undefined || fm.repeats === null ? 1 : fm.repeats
+  if (!Number.isInteger(repeats) || repeats < 1) throw new UsageError('repeats must be a whole number of at least 1 (got ' + repeats + ')')
+  if (!Array.isArray(fm.standins) || fm.standins.length === 0) throw new UsageError('the trial lists no stand-ins')
+  const cost = isObject(fm.cost) ? fm.cost : {}
+  const perRun = cost.tokens_per_run === undefined || cost.tokens_per_run === null ? DEFAULT_TOKENS_PER_RUN : cost.tokens_per_run
+  if (typeof perRun !== 'number' || !(perRun > 0)) throw new UsageError('cost.tokens_per_run must be a positive number (got ' + perRun + ')')
+
+  const sets = settings(factors, plan)
+  const confirmSetting = fm.confirm_setting === undefined || fm.confirm_setting === null ? null : fm.confirm_setting
+  if (confirmSetting !== null && (!Number.isInteger(confirmSetting) || confirmSetting < 2 || confirmSetting > sets.length)) {
+    throw new UsageError('confirm_setting must name a setting from 2 to ' + sets.length + ' (got ' + confirmSetting + ')')
+  }
+
+  const trialDir = path.dirname(trialFile)
+  const standins = fm.standins.map((s) => standinItems(s, trialDir, standinsFlag))
+  const items = standins.flatMap((s) => s.items.map((item) => ({ standin: s.id, item })))
+
+  // Pilot: setting 1 on the first model, every item once and then again, at most 12 runs.
+  const pilot = []
+  const first = sets[0]
+  for (const pass of [1, 2]) {
+    for (const it of items) {
+      if (pilot.length < PILOT_CAP) pilot.push(runRecord('p', 'pilot', first, it.standin, it.item, models[0], pass))
+    }
+  }
+  const pilotCapped = items.length * 2 > PILOT_CAP
+
+  const main = []
+  for (const set of sets) {
+    for (const it of items) {
+      for (const model of models) {
+        for (let r = 1; r <= repeats; r++) main.push(runRecord('m', 'main', set, it.standin, it.item, model, r))
+      }
+    }
+  }
+
+  // Confirmation runs check a fractional layout's predicted best setting against setting 1. Until
+  // read names that setting, the runs are only counted, so the cost line is honest from the start.
+  const confirm = []
+  let reserved = 0
+  if (plan.layout !== 'full') {
+    if (confirmSetting !== null) {
+      for (const n of [confirmSetting, 1]) {
+        const set = sets[n - 1]
+        for (const it of items) {
+          for (const model of models) {
+            for (let r = 1; r <= repeats; r++) confirm.push(runRecord('c', 'confirm', set, it.standin, it.item, model, r))
+          }
+        }
+      }
+    } else {
+      reserved = 2 * items.length * models.length * repeats
+    }
+  }
+
+  // Each run id names one row in the ledger, so two runs that join to the same id could never
+  // both be recorded. That happens when names run into each other, like stand-in pair with item
+  // 1-sum and stand-in pair-1 with item sum.
+  const twiceId = firstRepeat([...pilot, ...main, ...confirm].map((r) => r.id))
+  if (twiceId !== undefined) throw new Refused('run id ' + twiceId + ' appears twice; rename a model, stand-in or item so every run id is unique')
+
+  const total = pilot.length + main.length + confirm.length + reserved
+  const tokens = total * perRun
+  const content = {
+    trial: fm.trial,
+    layout: plan.layout,
+    columns: plan.columns,
+    factors,
+    settings: sets,
+    runs: [...pilot, ...main, ...confirm],
+    reserved_confirm: reserved,
+  }
+  const counts = { pilot: pilot.length, main: main.length, confirm: confirm.length, reserved_confirm: reserved, total }
+
+  const ids = factors.map((f) => f.id)
+  const lines = []
+  lines.push(plan.layout === 'full'
+    ? 'trial ' + fm.trial + ': ' + factors.length + ' factors on full'
+    : 'trial ' + fm.trial + ': ' + factors.length + ' factors on ' + plan.layout + ', columns ' + plan.columns.join(','))
+  // Each setting is written as the level number every factor takes, in factor order.
+  lines.push('settings: ' + sets.map((s) => s.setting + ':' + factors.map((f) => f.levels.indexOf(s.levels[f.id]) + 1).join('')).join(' '))
+  const mixing = mixingLines(ids, plan)
+  if (plan.layout !== 'full' && plan.layout !== 'L9') {
+    lines.push('this layout keeps single-factor effects clear of two-factor effects only as far as these lines say:')
+  }
+  for (const line of mixing) lines.push('  ' + line)
+  lines.push('conditions: ' + standins.length + ' stand-ins (' + items.length + ' items) x ' + models.length + ' models')
+  lines.push('pilot: ' + pilot.length + ' runs (setting 1 on ' + models[0] + ', each item twice' + (pilotCapped ? ', capped at ' + PILOT_CAP : '') + ')')
+  const levelCount = factors[0].levels.length
+  lines.push('main: ' + main.length + ' runs (' + sets.length + ' settings x ' + items.length + ' items x ' + models.length + ' models x ' + repeats + ' repeats), '
+    + main.length / levelCount + ' runs behind each level of each factor')
+  if (plan.layout === 'full') lines.push('confirmation: not needed (full layout)')
+  else if (confirmSetting !== null) lines.push('confirmation: ' + confirm.length + ' runs (setting ' + confirmSetting + ' against setting 1)')
+  else lines.push('confirmation: ' + reserved + ' runs reserved (best setting against setting 1)')
+  lines.push('total: ' + total + ' runs, about ' + (tokens / 1e6).toFixed(1) + 'M tokens at ' + Math.round(perRun / 100) / 10 + 'k a run (a guess until the pilot measures it)')
+  const overCap = total > RUN_CAP && !cost.cap_reason
+  if (overCap) lines.push('over the ' + RUN_CAP + '-run cap: give cost.cap_reason in trial.md or split the trial')
+  if (cost.approved_runs === undefined || cost.approved_runs === null) {
+    lines.push("not approved: record the operator's yes in trial.md (cost.approved_runs, cost.approved_at) before any run")
+  }
+  return { content, counts, tokens, lines, overCap }
+}
+
+function cmdPlan(args) {
+  const { flags, positional } = parseArgs(args, { standins: 'value', json: 'switch' })
+  if (positional.length !== 1) throw new UsageError('plan needs exactly one trial.md')
+  const trialFile = path.resolve(positional[0])
+  let fm
+  try {
+    ;({ fm } = readDocFile(trialFile))
+  } catch (err) {
+    throw new UsageError('cannot read ' + positional[0] + ': ' + err.message)
+  }
+  if (!isObject(fm)) throw new UsageError(positional[0] + ' has no frontmatter to plan from')
+  const result = buildPlan(fm, trialFile, flags.standins)
+  // Run ids join scores to the plan, so a recorded run whose id the new plan no longer has would
+  // drop out of every reading without a word. Check before plan.json is touched.
+  const planned = new Set(result.content.runs.map((r) => r.id))
+  const dropped = recordedIds(readRuns(path.dirname(trialFile)).rows).filter((id) => !planned.has(id))
+  if (dropped.length) {
+    throw new Refused('plan would drop ' + dropped.length + ' recorded runs (first: ' + dropped[0]
+      + '); keep the factors, levels, stand-ins, models and repeats the recorded runs used')
+  }
+  // plan.json is written even when the plan is over the cap, so the operator can see what it holds.
+  fs.writeFileSync(path.join(path.dirname(trialFile), 'plan.json'), JSON.stringify(result.content, null, 2) + '\n')
+  if (flags.json) {
+    process.stdout.write(JSON.stringify({ ...result.content, counts: result.counts, tokens: result.tokens }, null, 2) + '\n')
+  } else {
+    process.stdout.write(result.lines.join('\n') + '\n')
+  }
+  return result.overCap ? 1 : 0
+}
+
+// ---- judge ----
+
+const LEDGER_SCRIPT = path.join(SELF_DIR, 'brigade-ledger')
+// How long judge waits for another judge to finish writing its row before giving up.
+const LOCK_WAIT_MS = 10 * 1000
+
+// Reads the trial folder's plan.json, the table of runs plan wrote. Without it there is nothing
+// to judge or read against.
+function readPlanFile(trialDir) {
+  const file = path.join(trialDir, 'plan.json')
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    throw new Refused('no plan.json in ' + trialDir + ': run brigade-trial plan first')
+  }
+  let plan
+  try {
+    plan = JSON.parse(text)
+  } catch (err) {
+    throw new Refused(file + ' is not valid JSON (' + err.message + ')')
+  }
+  if (!isObject(plan) || !Array.isArray(plan.runs) || !Array.isArray(plan.factors) || !Array.isArray(plan.settings)) {
+    throw new Refused(file + ' is missing its runs, factors or settings')
+  }
+  return plan
+}
+
+// trial.md's frontmatter, or null when the file is not there or does not read.
+function readTrialFm(trialDir) {
+  try {
+    const { fm } = readDocFile(path.join(trialDir, 'trial.md'))
+    return isObject(fm) ? fm : null
+  } catch {
+    return null
+  }
+}
+
+// The trial's run ledger. Every non-empty line counts as a run, the way brigade-validate counts
+// them, even one that does not parse; rows holds the lines that do.
+function readRuns(trialDir) {
+  let text = ''
+  try {
+    text = fs.readFileSync(path.join(trialDir, 'runs.jsonl'), 'utf8')
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw new Refused('cannot read ' + path.join(trialDir, 'runs.jsonl') + ' (' + err.message + ')')
+  }
+  const lines = text.split('\n').filter((l) => l.trim() !== '')
+  const rows = []
+  for (const line of lines) {
+    try {
+      const row = JSON.parse(line)
+      if (isObject(row)) rows.push(row)
+    } catch {
+      // Still counted as a run above; brigade-ledger lint is the place to complain about it.
+    }
+  }
+  return { count: lines.length, rows }
+}
+
+// The run ids the ledger rows carry, each once, in the order they were recorded.
+const recordedIds = (rows) => [...new Set(rows.map((r) => r.id).filter((id) => typeof id === 'string'))]
+
+// How many runs plan.json holds, counted the way plan counts them: every pilot, main and confirm
+// run, plus the confirm runs still held back until read names the best setting.
+function planTotal(plan) {
+  const reserved = Number.isInteger(plan.reserved_confirm) && plan.reserved_confirm > 0 ? plan.reserved_confirm : 0
+  return plan.runs.length + reserved
+}
+
+// plan writes plan.json even when it is over the run cap, so the operator can see it. That must
+// not make it runnable: a plan over the cap is only built once trial.md says why.
+function checkCap(plan, fm) {
+  const total = planTotal(plan)
+  const reason = fm && isObject(fm.cost) ? fm.cost.cap_reason : undefined
+  if (total > RUN_CAP && !reason) {
+    throw new Refused('plan.json holds ' + total + ' runs, over the ' + RUN_CAP + '-run cap with no cost.cap_reason; give the reason in trial.md or split the trial')
+  }
+}
+
+// The number of runs the operator said yes to, from cost.approved_runs in trial.md.
+function approvedRuns(fm, trialDir) {
+  if (!fm) throw new Refused('no readable trial.md in ' + trialDir + ', so no run has been approved')
+  const n = isObject(fm.cost) ? fm.cost.approved_runs : undefined
+  if (n === undefined || n === null) {
+    throw new Refused("trial.md has no cost.approved_runs: record the operator's yes before any run")
+  }
+  if (!Number.isInteger(n) || n < 1) throw new Refused('cost.approved_runs must be a whole number of at least 1 (got ' + n + ')')
+  return n
+}
+
+// Refuses a run that is already recorded, or one more run than was approved.
+function checkRoom(runs, id, approved) {
+  if (runs.rows.some((r) => r.id === id)) throw new Refused('run ' + id + ' is already recorded in runs.jsonl')
+  if (runs.count >= approved) {
+    throw new Refused('runs.jsonl already holds ' + runs.count + ' runs and only ' + approved + ' were approved')
+  }
+}
+
+// Sleeps without a busy loop; judge is a short-lived script, so blocking here is fine.
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+// Runs fn while holding runs.jsonl.lock. Two judges finishing at the same moment would otherwise
+// both see room for the last approved run and both write a row. The lock is a file created only
+// if it is not there yet, so exactly one judge gets it.
+function withLedgerLock(trialDir, fn) {
+  const lock = path.join(trialDir, 'runs.jsonl.lock')
+  const until = Date.now() + LOCK_WAIT_MS
+  let fd
+  for (;;) {
+    try {
+      fd = fs.openSync(lock, 'wx')
+      break
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err
+      if (Date.now() > until) throw new Refused('another judge is still recording a run (' + lock + ' exists; remove it if no judge is running)')
+      pause(50)
+    }
+  }
+  try {
+    fs.writeSync(fd, process.pid + '\n')
+    return fn()
+  } finally {
+    fs.closeSync(fd)
+    fs.rmSync(lock, { force: true })
+  }
+}
+
+// A run is only worth scoring when check has shown its stand-in item can tell a careful answer
+// from a hasty one. check.txt is what "check --out" wrote beside trial.md: it has to hold an ok
+// line for this exact <standin>/<item>, as check prints it, and no FAIL line at all.
+function requirePassingCheck(trialDir, standin, item) {
+  const file = path.join(trialDir, 'check.txt')
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new Refused('no check.txt beside trial.md; run brigade-trial check <stand-in folders> --out ' + file + ' first')
+    throw new Refused('cannot read ' + file + ' (' + err.message + ')')
+  }
+  const label = standin + '/' + item
+  const lines = text.split(/\r?\n/)
+  const passing = lines.some((l) => l.startsWith('ok   ' + label + '   '))
+  if (!passing || lines.some((l) => l.startsWith('FAIL'))) {
+    throw new Refused('check.txt does not show ' + label + ' passing; rerun brigade-trial check before judging')
+  }
+}
+
+// Scores one build of one planned run and appends the row through brigade-ledger. Every
+// refusal comes before the judge runs, and the run count is checked again under the lock just
+// before the row is written, so the ledger never holds more runs than were approved.
+function cmdJudge(args) {
+  const { flags, positional } = parseArgs(args, { tokens: 'value', standins: 'value' })
+  if (positional.length !== 3) throw new UsageError('judge needs <trial dir> <run id> <build folder>')
+  const [trialArg, id, buildArg] = positional
+  let tokens
+  if (flags.tokens !== undefined) {
+    if (!/^\d+$/.test(flags.tokens)) throw new UsageError('--tokens must be a whole number (got ' + flags.tokens + ')')
+    tokens = Number(flags.tokens)
+  }
+  const trialDir = path.resolve(trialArg)
+
+  const plan = readPlanFile(trialDir)
+  const run = plan.runs.find((r) => isObject(r) && r.id === id)
+  if (!run) throw new Refused('run ' + id + ' is not in ' + path.join(trialDir, 'plan.json'))
+  const fm = readTrialFm(trialDir)
+  checkCap(plan, fm)
+  const runs = readRuns(trialDir)
+  if (runs.rows.some((r) => r.id === id)) throw new Refused('run ' + id + ' is already recorded in runs.jsonl')
+  const approved = approvedRuns(fm, trialDir)
+  checkRoom(runs, id, approved)
+
+  const build = path.resolve(buildArg)
+  if (!isDir(build)) throw new UsageError('build folder ' + buildArg + ' is not a folder')
+  requirePassingCheck(trialDir, run.standin, run.item)
+  const entry = (Array.isArray(fm.standins) ? fm.standins : [])
+    .find((s) => (typeof s === 'string' ? s : isObject(s) ? s.id : undefined) === run.standin)
+  const standinDir = findStandin(entry, run.standin, trialDir, flags.standins)
+  if (!isFile(path.join(standinDir, 'judge.sh'))) throw new BrokenStandin('stand-in ' + run.standin + ': no judge.sh in ' + standinDir)
+
+  const score = judgeFolder(standinDir, run.item, build, 'the build folder')
+
+  const recipe = { ...run.levels, standin: run.standin, item: run.item, model: run.model, repeat: run.repeat, phase: run.phase, setting: run.setting }
+  const tool = run.standin + '/judge.sh'
+  const metric = (value, unit) => ({ value, unit, tool, tool_version: '1' })
+  // The ledger takes numbers or strings only, so valid is 1 or 0 rather than true or false.
+  const metrics = {
+    score: metric(score.valid ? Math.round((score.passed / score.total) * 1e4) / 1e4 : 0, 'share'),
+    passed: metric(score.passed, 'checks'),
+    total: metric(score.total, 'checks'),
+    valid: metric(score.valid, 'flag'),
+  }
+  if (tokens !== undefined) metrics.tokens = metric(tokens, 'tokens')
+  const vary = plan.factors.map((f) => f.id).sort().join(',')
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brigade-trial-judge-'))
+  try {
+    const recipeFile = path.join(tmp, 'recipe.json')
+    const metricsFile = path.join(tmp, 'metrics.json')
+    fs.writeFileSync(recipeFile, JSON.stringify(recipe, null, 2) + '\n')
+    fs.writeFileSync(metricsFile, JSON.stringify(metrics, null, 2) + '\n')
+    withLedgerLock(trialDir, () => {
+      // Another judge may have written rows while this build was being judged.
+      checkRoom(readRuns(trialDir), id, approved)
+      const r = spawnSync(process.execPath, [LEDGER_SCRIPT, 'append', path.join(trialDir, 'runs.jsonl'), recipeFile,
+        '--experiment', String(plan.trial), '--id', id, '--vary', vary, '--metrics', metricsFile], { encoding: 'utf8' })
+      if (r.status !== 0) {
+        const why = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').pop() || exitWords(r)
+        throw new Refused('brigade-ledger did not record run ' + id + ': ' + why, r.status === 1 ? 1 : 2)
+      }
+    })
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  process.stdout.write('recorded ' + id + ': score ' + score.passed + '/' + score.total + '\n')
+  return 0
+}
+
+// ---- read ----
+
+const DEFAULT_MIN_EFFECT = 0.15
+// Scores are shares like 0.6 and 0.45, whose difference comes out as 0.15000000000000002 or
+// 0.14999999999999997. Comparisons against min_effect allow for that much float error, so a
+// difference of exactly the bar counts as reaching it.
+const EPS = 1e-9
+const atLeast = (x, bar) => x >= bar - EPS
+
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
+// Sample variance: divide by n - 1. Only called with two or more values.
+function sampleVariance(xs) {
+  const m = mean(xs)
+  return xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1)
+}
+// Two standard errors of the difference between two means: a rough line below which a
+// difference could be just run-to-run noise. One run on a side says nothing about how much runs
+// vary, so with fewer than two on either side there is no estimate and this gives null.
+function noiseBetween(a, b) {
+  if (a.length < 2 || b.length < 2) return null
+  return 2 * Math.sqrt(sampleVariance(a) / a.length + sampleVariance(b) / b.length)
+}
+const TOO_FEW = 'too few runs to estimate noise'
+const noiseWords = (noise) => (noise === null ? 'noise n/a' : 'noise +/-' + plainPoints(noise))
+
+// A share as whole points, signed. Rounding is done on the size and the sign put back, so +0.125
+// and -0.125 come out as +13 and -13, and anything that rounds to zero prints as +0.
+function signedPoints(x) {
+  const p = Math.round(Math.abs(x) * 100)
+  return p === 0 ? '+0' : (x < 0 ? '-' : '+') + p
+}
+const plainPoints = (x) => String(Math.round(Math.abs(x) * 100))
+// Numbers in --json keep four places, which is all a score has, and never show a negative zero.
+const four = (x) => (x === null ? null : Math.round(x * 1e4) / 1e4 || 0)
+
+// A row's score, or null when the row has none that read can use.
+function rowScore(row) {
+  const v = row && isObject(row.metrics) && isObject(row.metrics.score) ? row.metrics.score.value : undefined
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+// Splits entries into groups by a key, keeping the order each group first turns up in.
+function groupBy(entries, keyOf) {
+  const groups = new Map()
+  for (const e of entries) {
+    const k = keyOf(e)
+    if (!groups.has(k)) groups.set(k, [])
+    groups.get(k).push(e)
+  }
+  return groups
+}
+const uniq = (xs) => [...new Set(xs)]
+const scoresOf = (entries) => entries.map((e) => e.score)
+
+// The difference one level of a factor makes against level 1, overall and within each model and
+// each stand-in, with the call read makes about it.
+function factorEffect(factor, level, rows, minEffect) {
+  const atLevel = (e, l) => e.run.levels && e.run.levels[factor.id] === l
+  const a = rows.filter((e) => atLevel(e, level))
+  const b = rows.filter((e) => atLevel(e, factor.levels[0]))
+  const out = { id: factor.id, level, diff: null, noise: null, n_a: a.length, n_b: b.length, per: [], mixed: null, call: 'no runs left to compare' }
+  if (!a.length || !b.length) return out
+  out.diff = mean(scoresOf(a)) - mean(scoresOf(b))
+  out.noise = noiseBetween(scoresOf(a), scoresOf(b))
+  const conditions = [
+    ...uniq(rows.map((e) => e.run.model)).map((m) => ({ condition: m, has: (e) => e.run.model === m })),
+    ...uniq(rows.map((e) => e.run.standin)).map((s) => ({ condition: s, has: (e) => e.run.standin === s })),
+  ]
+  for (const c of conditions) {
+    const ca = a.filter(c.has)
+    const cb = b.filter(c.has)
+    if (ca.length && cb.length) out.per.push({ condition: c.condition, diff: mean(scoresOf(ca)) - mean(scoresOf(cb)) })
+  }
+  const up = out.per.filter((p) => atLeast(p.diff, minEffect)).map((p) => p.condition)
+  const down = out.per.filter((p) => atLeast(-p.diff, minEffect)).map((p) => p.condition)
+  if (up.length && down.length) out.mixed = { up, down }
+  const size = Math.abs(out.diff)
+  out.call = !atLeast(size, minEffect) ? 'below the bar' : out.noise === null ? TOO_FEW : size < out.noise ? 'over the bar but inside the noise' : 'holds'
+  return out
+}
+
+function factorLine(f, levelCount) {
+  const name = 'factor ' + f.id + (levelCount >= 3 ? ' ' + f.level : '')
+  if (f.diff === null) return name + ': ' + f.call
+  const per = f.per.map((p) => p.condition + ' ' + signedPoints(p.diff)).join(', ')
+  const mixed = f.mixed ? 'mixed direction (' + f.mixed.up.join(', ') + ' up; ' + f.mixed.down.join(', ') + ' down); ' : ''
+  return name + ': ' + signedPoints(f.diff) + ' points, ' + noiseWords(f.noise) + ' (' + f.n_a + ' against ' + f.n_b + ' runs) | ' + per + ' | ' + mixed + f.call
+}
+
+// One setting's mean over the rows left, and its weakest (stand-in, model) pair.
+function settingSummary(set, factors, rows) {
+  const digits = factors.map((f) => f.levels.indexOf(set.levels[f.id]) + 1).join('')
+  const mine = rows.filter((e) => e.run.setting === set.setting)
+  const out = { setting: set.setting, digits, mean: null, worst: null, worst_at: null }
+  if (!mine.length) return out
+  out.mean = mean(scoresOf(mine))
+  for (const [at, group] of groupBy(mine, (e) => e.run.standin + '/' + e.run.model)) {
+    const m = mean(scoresOf(group))
+    if (out.worst === null || m < out.worst) {
+      out.worst = m
+      out.worst_at = at
+    }
+  }
+  return out
+}
+
+function settingLine(s) {
+  const head = 'setting ' + s.setting + ' ' + s.digits + ': '
+  if (s.mean === null) return head + 'no runs left'
+  return head + 'mean ' + Math.round(s.mean * 100) + '%, worst ' + Math.round(s.worst * 100) + '% at ' + s.worst_at
+}
+
+// Whether a difference counts as one setting beating another, allowing for float error so a tie
+// that comes out as 1e-17 is still a tie.
+const beat = (x) => x !== null && x > EPS
+
+// Compares the confirmation runs of the chosen setting with those of setting 1. It holds only
+// when the chosen setting beat setting 1 in the main runs and beats it again here, by at least
+// the bar and by more than the noise. A setting that lost both times is no improvement, however
+// well the two losses agree.
+function confirmation(confirmRows, mainRows, minEffect) {
+  if (!confirmRows.length) return null
+  const setting = confirmRows.map((e) => e.run.setting).find((n) => n !== 1)
+  if (setting === undefined) return null
+  const a = confirmRows.filter((e) => e.run.setting === setting)
+  const b = confirmRows.filter((e) => e.run.setting === 1)
+  const out = { setting, diff: null, noise: null, n_a: a.length, n_b: b.length, predicted: null, holds: false }
+  const ma = mainRows.filter((e) => e.run.setting === setting)
+  const mb = mainRows.filter((e) => e.run.setting === 1)
+  if (ma.length && mb.length) out.predicted = mean(scoresOf(ma)) - mean(scoresOf(mb))
+  if (!a.length || !b.length) return out
+  out.diff = mean(scoresOf(a)) - mean(scoresOf(b))
+  out.noise = noiseBetween(scoresOf(a), scoresOf(b))
+  out.holds = beat(out.predicted) && out.diff > 0 && atLeast(out.diff, minEffect) && out.noise !== null && out.diff >= out.noise
+  return out
+}
+
+function confirmationLine(c) {
+  if (c.complete === false) return 'confirmation: incomplete, ' + c.scored + ' of ' + c.planned + ' confirm runs scored'
+  const head = 'confirmation: setting ' + c.setting + ' against setting 1: '
+  if (c.diff === null) return head + 'no runs on one side yet'
+  // When the main runs never had this setting ahead, that is the reason it cannot hold, whatever
+  // the noise says.
+  const call = !beat(c.predicted) ? 'does not hold (setting ' + c.setting + ' did not beat setting 1 in the main runs)'
+    : c.noise === null ? TOO_FEW : c.holds ? 'holds' : 'does not hold'
+  return head + signedPoints(c.diff) + ' points, ' + noiseWords(c.noise) + ': ' + call
+}
+
+// How a recorded value shows in the mismatch line: words as they are, nothing as "nothing", and
+// anything else as JSON so a number and a string that looks like it stay tellable apart.
+const shown = (v) => (v === undefined ? 'nothing' : typeof v === 'string' ? v : JSON.stringify(v))
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+// The first planned run whose ledger row was judged under a different plan: another experiment,
+// or a recipe whose factor levels or run details differ from what plan.json now says. Scores are
+// joined to the plan by run id alone, so a replanned trial would otherwise credit a score to a
+// setting that never produced it. Returns null when every recorded run matches.
+function firstMismatch(plan, byId) {
+  const factorIds = plan.factors.filter(isObject).map((f) => f.id)
+  for (const run of plan.runs) {
+    if (!isObject(run) || !byId.has(run.id)) continue
+    const row = byId.get(run.id)
+    const recipe = isObject(row.recipe) ? row.recipe : {}
+    const levels = isObject(run.levels) ? run.levels : {}
+    const pairs = [
+      ['experiment', row.experiment, plan.trial],
+      ...factorIds.map((id) => [id, recipe[id], levels[id]]),
+      ...['standin', 'item', 'model', 'repeat', 'phase', 'setting'].map((k) => [k, recipe[k], run[k]]),
+    ]
+    const hit = pairs.find(([, recorded, planned]) => !same(recorded, planned))
+    if (hit) return { run: run.id, key: hit[0], recorded: hit[1] === undefined ? null : hit[1], planned: hit[2] === undefined ? null : hit[2], shown: [shown(hit[1]), shown(hit[2])] }
+  }
+  return null
+}
+
+// Reads the trial's runs against its plan. Refuses to rank when a recorded run no longer matches
+// plan.json or while any main run is missing, sets
+// aside the cells every run aced or every run failed, then reports factors, settings and the
+// confirmation.
+function cmdRead(args) {
+  const { flags, positional } = parseArgs(args, { json: 'switch' })
+  if (positional.length !== 1) throw new UsageError('read needs exactly one trial folder')
+  const trialDir = path.resolve(positional[0])
+  const plan = readPlanFile(trialDir)
+  const fm = readTrialFm(trialDir)
+  const minEffect = fm && fm.min_effect !== undefined && fm.min_effect !== null ? fm.min_effect : DEFAULT_MIN_EFFECT
+  if (typeof minEffect !== 'number' || !(minEffect > 0)) throw new Refused('min_effect in trial.md must be a positive number (got ' + minEffect + ')')
+
+  // The first row for each run id is the one that counts, as the ledger refuses repeats anyway.
+  const byId = new Map()
+  const ledgerRows = readRuns(trialDir).rows
+  for (const row of ledgerRows) if (!byId.has(row.id)) byId.set(row.id, row)
+  // A scored run that plan.json no longer lists would quietly fall out of every number below, so
+  // it stops the reading before anything else does.
+  const plannedIds = new Set(plan.runs.filter(isObject).map((r) => r.id))
+  const gone = recordedIds(ledgerRows).find((rid) => !plannedIds.has(rid))
+  if (gone !== undefined) {
+    if (flags.json) process.stdout.write(JSON.stringify({ mismatch: { run: gone, key: 'id', recorded: gone, planned: null } }, null, 2) + '\n')
+    process.stderr.write('brigade-trial: run ' + gone + ' is recorded in runs.jsonl but missing from plan.json; plan.json changed after runs were judged, so no ranking\n')
+    return 1
+  }
+  const stale = firstMismatch(plan, byId)
+  if (stale) {
+    const { shown: [recorded, planned], ...mismatch } = stale
+    if (flags.json) process.stdout.write(JSON.stringify({ mismatch }, null, 2) + '\n')
+    else process.stdout.write('run ' + stale.run + ': recorded ' + stale.key + ' ' + recorded + ' but plan.json has ' + planned + '; plan.json changed after runs were judged, so no ranking\n')
+    return 1
+  }
+  const scored = (phase) => plan.runs
+    .filter((r) => isObject(r) && r.phase === phase)
+    .map((run) => ({ run, score: rowScore(byId.get(run.id)) }))
+  const main = scored('main')
+  const missing = main.filter((e) => e.score === null).length
+  const result = { missing, excluded: [], factors: [], settings: [], confirmation: null }
+  if (missing) {
+    if (flags.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+    else process.stdout.write('missing ' + missing + ' of ' + main.length + ' planned main runs; no ranking\n')
+    return 1
+  }
+
+  // A cell where every run scored the same extreme cannot move with any factor, so it would only
+  // water the differences down.
+  const cell = (e) => [e.run.standin, e.run.item, e.run.model].join('\u0000')
+  const out = new Set()
+  for (const [key, group] of groupBy(main, cell)) {
+    const every = group.every((e) => e.score === 1) ? 'full marks' : group.every((e) => e.score === 0) ? 'zero' : null
+    if (!every) continue
+    out.add(key)
+    const { standin, item, model } = group[0].run
+    result.excluded.push({ standin, item, model, every })
+  }
+  const rows = main.filter((e) => !out.has(cell(e)))
+  // A confirmation read off some of its runs can come out either way, so it waits for all of them.
+  const confirmPlanned = scored('confirm')
+  const confirmScored = confirmPlanned.filter((e) => e.score !== null)
+  const confirmRows = confirmScored.filter((e) => !out.has(cell(e)))
+
+  for (const factor of plan.factors) {
+    for (const level of factor.levels.slice(1)) result.factors.push({ ...factorEffect(factor, level, rows, minEffect), levelCount: factor.levels.length })
+  }
+  result.settings = plan.settings.map((set) => settingSummary(set, plan.factors, rows))
+  result.confirmation = confirmScored.length < confirmPlanned.length
+    ? { complete: false, scored: confirmScored.length, planned: confirmPlanned.length }
+    : confirmation(confirmRows, rows, minEffect)
+
+  const lines = [
+    ...result.excluded.map((x) => 'cannot show a difference: ' + x.standin + '/' + x.item + ' on ' + x.model + ' (every run scored ' + x.every + ')'),
+    ...result.factors.map((f) => factorLine(f, f.levelCount)),
+    ...result.settings.map(settingLine),
+    ...(result.confirmation ? [confirmationLine(result.confirmation)] : []),
+  ]
+  if (flags.json) {
+    const json = {
+      missing: 0,
+      excluded: result.excluded,
+      factors: result.factors.map(({ levelCount, ...f }) => ({ ...f, diff: four(f.diff), noise: four(f.noise), per: f.per.map((p) => ({ condition: p.condition, diff: four(p.diff) })) })),
+      settings: result.settings.map((st) => ({ ...st, mean: four(st.mean), worst: four(st.worst) })),
+      confirmation: result.confirmation && result.confirmation.complete === false ? result.confirmation : result.confirmation && { ...result.confirmation, diff: four(result.confirmation.diff), noise: four(result.confirmation.noise), predicted: four(result.confirmation.predicted) },
+    }
+    process.stdout.write(JSON.stringify(json, null, 2) + '\n')
+  } else {
+    process.stdout.write(lines.join('\n') + '\n')
+  }
+  return 0
+}
+
+// ---- todo ----
+
+// Lists the planned runs with no row in runs.jsonl, in plan order, stopping where the approval
+// runs out, so whoever builds the runs never starts one judge would turn away. It refuses
+// wherever judge would: no plan, no approval, or a plan over the cap with no reason given.
+function cmdTodo(args) {
+  const { flags, positional } = parseArgs(args, { json: 'switch' })
+  if (positional.length !== 1) throw new UsageError('todo needs exactly one trial folder')
+  const trialDir = path.resolve(positional[0])
+  const plan = readPlanFile(trialDir)
+  const fm = readTrialFm(trialDir)
+  checkCap(plan, fm)
+  const approved = approvedRuns(fm, trialDir)
+  const runs = readRuns(trialDir)
+  const recorded = new Set(recordedIds(runs.rows))
+  const open = plan.runs.filter((r) => isObject(r) && !recorded.has(r.id)).map((r) => r.id)
+  // Every line in runs.jsonl uses up an approved run, the way judge counts them.
+  const remaining = Math.max(0, approved - runs.count)
+  const todo = open.slice(0, remaining)
+  const unapproved = open.length - todo.length
+  if (flags.json) {
+    process.stdout.write(JSON.stringify({ todo, remaining, unapproved }, null, 2) + '\n')
+  } else {
+    const tail = todo.length + ' to build, ' + remaining + ' approved runs left' + (unapproved ? '; ' + unapproved + ' more need approval' : '')
+    process.stdout.write([...todo, tail].join('\n') + '\n')
+  }
+  return 0
+}
+
+// Anything not in this table gets the usage.
+const COMMANDS = { check: cmdCheck, plan: cmdPlan, judge: cmdJudge, read: cmdRead, todo: cmdTodo }
+
+function main(argv) {
+  const [cmd, ...rest] = argv
+  if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    process.stdout.write(USAGE + '\n')
+    return 0
+  }
+  const run = COMMANDS[cmd]
+  if (!run) {
+    process.stderr.write((cmd ? 'brigade-trial: unknown command ' + cmd + '\n' : '') + USAGE + '\n')
+    return 2
+  }
+  try {
+    return run(rest)
+  } catch (err) {
+    if (err instanceof UsageError) {
+      process.stderr.write('brigade-trial: ' + err.message + '\n' + USAGE + '\n')
+      return 2
+    }
+    if (err instanceof Refused) {
+      process.stderr.write('brigade-trial: ' + err.message + '\n')
+      return err.code
+    }
+    if (err instanceof BrokenStandin) {
+      process.stderr.write('brigade-trial: broken stand-in: ' + err.message + '\n')
+      return 2
+    }
+    throw err
+  }
+}
+
+process.exitCode = main(process.argv.slice(2))

@@ -12,8 +12,9 @@
 // Usage:
 //   brigade-validate                 # validate every dish and roadmap under .brigade/
 //   brigade-validate <path.md>...    # validate specific artifact files
-//   brigade-validate <dish-dir>      # validate one dish: PLAN.md, analyst.md, DESIGN.md and the
-//                                    # *.md files in briefs/ reports/ research/ state/ recipes/
+//   brigade-validate <dish-dir>      # validate one dish: PLAN.md, analyst.md, DESIGN.md, the
+//                                    # *.md files in briefs/ champions/ recipes/ reports/
+//                                    # research/ state/, and trials/<name>/trial.md
 //   brigade-validate <roadmap-dir>   # validate one roadmap: ROADMAP.md and the *.md files in
 //                                    # nodes/ batches/ briefs/
 //   brigade-validate <dir>           # any other directory: the *.md files directly inside it
@@ -23,7 +24,7 @@
 // Writing checks on a plan's packets (`writing: <preset>`) only ever add warnings.
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { parsePlan } from './lib/plan.mjs'
@@ -35,6 +36,16 @@ import { SEVERITIES, VERDICT_VALUES, VERDICT } from './lib/schemas.mjs'
 let qualityLib = null
 try {
   qualityLib = await import('./lib/quality.mjs')
+} catch (err) {
+  if (!err || err.code !== 'ERR_MODULE_NOT_FOUND') throw err
+}
+
+// A trial's layout is checked against layoutFor in scripts/lib/arrays.mjs. It loads the same
+// way as quality.mjs, so a copy of this script without that file still checks everything but
+// a trial's layout, and a trial then fails with a problem saying the file is missing.
+let arraysLib = null
+try {
+  arraysLib = await import('./lib/arrays.mjs')
 } catch (err) {
   if (!err || err.code !== 'ERR_MODULE_NOT_FOUND') throw err
 }
@@ -112,6 +123,10 @@ const TYPES = {
   // A job item's locked recipe; maxWallSec is camelCase, so checkRunRecipe checks it.
   run_recipe: { keys: ['tool', 'command', 'inputs', 'params', 'outputs', 'metrics', 'corrections'], budget: 40 },
   proxy_report: { keys: ['run_id', 'run_dir', 'status', 'state', 'recipe_sha256', 'metrics', 'corrections', 'artifacts', 'cost'], budget: 60 },
+  // One design trial's declaration and record; checkTrial reads its nested parts and the files beside it.
+  trial: { keys: ['trial', 'kind', 'design', 'fails_when', 'properties', 'factors', 'layout', 'standins', 'models', 'repeats', 'judging', 'cost', 'verdict', 'confirmation'], budget: 160 },
+  // A small made-up problem a trial builds on; checkStandin looks at its items folders.
+  standin: { keys: ['id', 'summary', 'keeps', 'drops', 'differs_on', 'score', 'items'], budget: 60 },
 }
 const ENVELOPE = ['doc', 'schema'] // hard-required; role/model/created are warnings
 const RECOMMENDED = ['role', 'model', 'created']
@@ -2124,6 +2139,352 @@ function checkProxyReport(fm, body, problems) {
   }
 }
 
+// ---- design trials and their stand-ins ----
+
+const TRIAL_KINDS = ['interface', 'prompt', 'process']
+const TRIAL_LAYOUTS = ['full', 'L4', 'L8', 'L9']
+const TRIAL_JUDGING = ['mechanical', 'compared']
+const TRIAL_VERDICTS = ['pending', 'keep', 'revise', 'drop']
+const TRIAL_CONFIRMATIONS = ['pending', 'held', 'broke', 'not_needed']
+const STANDIN_SCORES = ['graded', 'pass_fail']
+// Names claude plugin eval treats as an eval case wherever it finds them under ./evals.
+const EVAL_CASE_FILES = ['case.yaml', 'prompt.md']
+const EVAL_CASE_FOLDERS = ['graders']
+
+// Reads a runs.jsonl ledger beside a trial. Every non-empty line is one run, even one that does
+// not parse; rows holds the ones that did. Returns null when the file is not there.
+function readTrialRuns(file) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  const lines = text.split('\n').filter((l) => l.trim() !== '')
+  const rows = []
+  for (const line of lines) {
+    try {
+      rows.push(JSON.parse(line))
+    } catch {
+      // A broken row still counts as a run; brigade-trial owns the row format.
+    }
+  }
+  return { count: lines.length, rows }
+}
+
+// A stand-in "discriminates" when it was shown to tell the designs apart.
+const discriminates = (s) => isObject(s) && (s.discriminates === 'yes' || s.discriminates === true)
+
+// The id of one stand-in entry in a trial, whether it is written as a bare name or an object.
+const standinId = (s) => (typeof s === 'string' ? s : isObject(s) && typeof s.id === 'string' ? s.id : null)
+
+// Reads the stand-in check output beside a trial and says what is wrong with it: every line that
+// starts with FAIL, and every stand-in with no "ok" line naming one of its items as <id>/<item>.
+function checkTrialCheck(text, standins, problems) {
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''))
+  for (const line of lines) {
+    if (line.startsWith('FAIL')) problems.push(`check.txt records a failed stand-in check: ${line.trimEnd()}`)
+  }
+  // brigade-trial check writes "ok", some spaces, then the stand-in and item as one word, so the
+  // id has to start a word there; "my-home-plan/" does not count for home-plan.
+  const passing = lines.filter((l) => /^ok\s/.test(l))
+  for (const id of standins.map(standinId).filter(Boolean)) {
+    const named = new RegExp(`(^|\\s)${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)
+    if (!passing.some((l) => named.test(l))) problems.push(`check.txt has no passing line for stand-in ${id}`)
+  }
+}
+
+// Reads plan.json beside a trial. Returns { runs } when it holds a runs list, { error } when it
+// is there but unusable, and null when it is not there at all.
+function readTrialPlan(file) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  try {
+    const plan = JSON.parse(text)
+    if (!isObject(plan) || !Array.isArray(plan.runs)) return { error: 'it holds no runs list' }
+    return { runs: plan.runs.filter(isObject) }
+  } catch (err) {
+    return { error: `it does not parse: ${err.message}` }
+  }
+}
+
+// A run's score, read the way brigade-trial read does: the first row for an id is the one that
+// counts, and it needs a finite number at metrics.score.value.
+function scoredRunIds(runs) {
+  const first = new Map()
+  for (const row of runs ? runs.rows : []) {
+    if (isObject(row) && typeof row.id === 'string' && !first.has(row.id)) first.set(row.id, row)
+  }
+  const scored = new Set()
+  for (const [id, row] of first) {
+    const v = isObject(row.metrics) && isObject(row.metrics.score) ? row.metrics.score.value : undefined
+    if (typeof v === 'number' && Number.isFinite(v)) scored.add(id)
+  }
+  return scored
+}
+
+// brigade-trial sits beside this script; a keep asks its read command to rank the runs.
+const TRIAL_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'brigade-trial')
+
+// The words for a confirmation that brigade-trial read did not call a hold, picked the way its
+// own confirmation line picks them.
+function confirmationWords(c) {
+  if (!isObject(c)) return 'does not hold'
+  if (c.complete === false) return 'incomplete'
+  if (typeof c.diff !== 'number') return 'too few runs'
+  if (!(typeof c.predicted === 'number' && c.predicted > 0)) return 'does not hold'
+  if (c.noise === null || c.noise === undefined) return 'too few runs'
+  return 'does not hold'
+}
+
+// The run-count rules only see that scores exist. This runs brigade-trial read on the same folder
+// and checks that the numbers behind those scores back the keep: on a full layout some factor must
+// hold as an improvement, and on an array layout the confirmation runs must hold.
+function checkTrialRead(dir, layout, problems) {
+  if (!fs.existsSync(TRIAL_SCRIPT)) {
+    problems.push('keep could not run brigade-trial read: brigade-trial is missing beside brigade-validate')
+    return
+  }
+  const r = spawnSync(process.execPath, [TRIAL_SCRIPT, 'read', dir, '--json'], { encoding: 'utf8', timeout: 60 * 1000 })
+  if (r.error) {
+    problems.push(`keep could not run brigade-trial read: ${r.error.message}`)
+    return
+  }
+  let reading
+  let notJson = null
+  try {
+    reading = JSON.parse(r.stdout)
+  } catch (err) {
+    notJson = err.message
+  }
+  if (r.status !== 0) {
+    // read says why on stderr, except for a changed plan, which it reports as a mismatch in its JSON.
+    const said = (r.stderr || '').split('\n').map((l) => l.trim()).find(Boolean)
+    const mismatch = isObject(reading) && isObject(reading.mismatch) ? `run ${reading.mismatch.run}: ${reading.mismatch.key}` : null
+    const missing = isObject(reading) && reading.missing > 0 ? `missing ${reading.missing} planned main runs` : null
+    problems.push(`keep needs brigade-trial read to rank the runs: ${said || mismatch || missing || `it exited ${r.status ?? r.signal}`}`)
+    return
+  }
+  if (notJson !== null) {
+    problems.push(`keep could not run brigade-trial read: its output is not JSON (${notJson})`)
+    return
+  }
+  if (!isObject(reading)) {
+    problems.push('keep could not run brigade-trial read: its output is not a JSON object')
+    return
+  }
+  if (layout === 'full') {
+    const factors = Array.isArray(reading.factors) ? reading.factors : []
+    // A difference that holds but went down is a reason to drop, not to keep.
+    const improves = factors.some((f) => isObject(f) && f.call === 'holds' && typeof f.diff === 'number' && f.diff > 0)
+    if (!improves) problems.push('keep needs at least one factor whose improvement holds in brigade-trial read')
+  } else if (!(isObject(reading.confirmation) && reading.confirmation.holds === true)) {
+    problems.push(`keep needs the confirmation runs to hold in brigade-trial read (it says: ${confirmationWords(reading.confirmation)})`)
+  }
+}
+
+// One design trial's record (trials/<name>/trial.md). The enums always apply, and the layout
+// and columns must be the ones the factors call for. Any verdict means the trial ran, so a
+// passing stand-in check and an approved run count must be on disk, and it may not have run more
+// than was approved. A keep also needs enough evidence: three stand-ins that tell the designs
+// apart, every property covered twice, a plan whose main runs were all scored, a confirmation
+// that held (with its runs scored too, on an array layout), and brigade-trial read agreeing.
+function checkTrial(file, text, problems) {
+  if (!needQualityLib(problems, 'the trial')) return
+  let fm
+  try {
+    ;({ fm } = qualityLib.readDoc(text))
+  } catch (err) {
+    problems.push(`trial frontmatter does not parse: ${err.message}`)
+    return
+  }
+  const enums = [['kind', TRIAL_KINDS], ['layout', TRIAL_LAYOUTS], ['judging', TRIAL_JUDGING],
+    ['verdict', TRIAL_VERDICTS], ['confirmation', TRIAL_CONFIRMATIONS]]
+  for (const [key, allowed] of enums) {
+    if (fm[key] === undefined) continue // the missing key is already reported
+    if (!allowed.includes(fm[key])) problems.push(`invalid trial ${key}: ${fm[key]} (allowed: ${allowed.join('|')})`)
+  }
+
+  // The layout is not a free choice: layoutFor picks it from the factors, and brigade-trial plans
+  // with that answer, so a declared layout that differs would describe runs that never happened.
+  const layout = fm.layout
+  if (fm.factors !== undefined && !arraysLib) {
+    problems.push('cannot check the trial layout: scripts/lib/arrays.mjs is missing beside brigade-validate')
+  } else if (fm.factors !== undefined) {
+    let want = null
+    try {
+      want = arraysLib.layoutFor(fm.factors)
+    } catch (err) {
+      problems.push(`factors: ${err.message}`)
+    }
+    if (want && layout !== undefined) {
+      // columns is optional, and a full layout has none.
+      const declared = fm.columns === undefined || fm.columns === null ? [] : Array.isArray(fm.columns) ? fm.columns : [fm.columns]
+      const same = layout === want.layout && declared.length === want.columns.length &&
+        declared.every((c, i) => String(c) === String(want.columns[i]))
+      if (!same) {
+        problems.push(`layout: ${layout} with columns [${declared.join(', ')}] does not match the factors, which need ${want.layout} with columns [${want.columns.join(', ')}]`)
+      }
+    }
+  }
+
+  // A stand-in listed twice would count twice toward the keep rules below, and brigade-trial plan
+  // refuses it anyway, so it is wrong at any verdict.
+  const standins = Array.isArray(fm.standins) ? fm.standins : []
+  const seen = new Set()
+  const twice = new Set()
+  for (const id of standins.map(standinId).filter(Boolean)) {
+    if (seen.has(id)) twice.add(id)
+    seen.add(id)
+  }
+  for (const id of twice) problems.push(`standins: ${id} is listed twice`)
+
+  const verdict = fm.verdict
+  if (!TRIAL_VERDICTS.includes(verdict) || verdict === 'pending') return
+  const dir = path.dirname(path.resolve(file))
+  let checkText = null
+  try {
+    checkText = fs.readFileSync(path.join(dir, 'check.txt'), 'utf8')
+  } catch {
+    problems.push(`trial verdict ${verdict} needs check.txt (the stand-in check output) beside the trial`)
+  }
+  if (checkText !== null) checkTrialCheck(checkText, standins, problems)
+  const approved = isObject(fm.cost) ? fm.cost.approved_runs : undefined
+  const approvedOk = typeof approved === 'number' && approved > 0
+  if (!approvedOk) problems.push(`trial verdict ${verdict} needs cost.approved_runs, a positive number (got ${approved ?? 'nothing'})`)
+  const runs = readTrialRuns(path.join(dir, 'runs.jsonl'))
+  if (runs && approvedOk && runs.count > approved) {
+    problems.push(`runs.jsonl holds ${runs.count} runs but only ${approved} were approved`)
+  }
+  if (verdict !== 'keep') return
+
+  // Each stand-in counts once however often it is listed, and an entry with no id counts for nothing.
+  const distinct = (pick) => new Set(standins.filter(pick).map(standinId).filter(Boolean)).size
+  const telling = distinct(discriminates)
+  if (telling < 3) problems.push(`keep needs at least three stand-ins that discriminate (found ${telling})`)
+  const properties = Array.isArray(fm.properties) ? fm.properties : []
+  for (const p of properties) {
+    const id = isObject(p) ? p.id : p
+    const keptBy = distinct((s) => isObject(s) && Array.isArray(s.keeps) && s.keeps.map(String).includes(String(id)))
+    if (keptBy < 2) problems.push(`keep needs property ${id} kept by at least two stand-ins (found ${keptBy})`)
+  }
+
+  // Every run the plan asked for must have been judged, or the verdict rests on missing results.
+  // A plan with no main runs at all has nothing to back a keep, so it fails too.
+  const plan = readTrialPlan(path.join(dir, 'plan.json'))
+  if (plan === null) problems.push('keep needs plan.json beside trial.md')
+  else if (plan.error) problems.push(`keep needs plan.json beside trial.md (${plan.error})`)
+  const planned = plan && plan.runs ? plan.runs : null
+  const scored = scoredRunIds(runs)
+  const tally = (phase) => {
+    const want = planned.filter((r) => r.phase === phase)
+    return { n: want.length, k: want.filter((r) => typeof r.id === 'string' && scored.has(r.id)).length }
+  }
+  // Whether plan.json read and every run it plans was scored; only then is read worth asking.
+  let counted = Boolean(planned)
+  if (planned) {
+    const main = tally('main')
+    if (main.n === 0 || main.k < main.n) {
+      problems.push(`keep needs every planned main run scored (${main.k} of ${main.n})`)
+      counted = false
+    }
+  }
+  const confirmation = fm.confirmation
+  if (layout === 'full') {
+    // Running every combination leaves nothing to confirm, but a confirmation that was run must have held.
+    if (confirmation !== 'held' && confirmation !== 'not_needed') {
+      problems.push(`keep needs confirmation: held or not_needed (found ${confirmation ?? 'nothing'})`)
+    }
+  } else {
+    // An array layout only predicts the best setting, so a keep needs that prediction run and held.
+    if (confirmation !== 'held') problems.push(`keep on a ${layout} layout needs confirmation: held (found ${confirmation ?? 'nothing'})`)
+    if (planned) {
+      const confirm = tally('confirm')
+      if (confirm.n === 0 || confirm.k < confirm.n) {
+        problems.push(`keep needs every planned confirmation run scored (${confirm.k} of ${confirm.n})`)
+        counted = false
+      }
+    }
+  }
+  // Counting scores is not the same as the scores backing the keep, so read ranks them. When the
+  // counts already failed, read would only repeat that, so it is not asked.
+  if (counted) checkTrialRead(dir, layout, problems)
+}
+
+// Everything under a folder whose name claude plugin eval would pick up as an eval case, as paths
+// relative to that folder. Symlinks are not followed and .git is skipped.
+function evalCaseLookalikes(root) {
+  const found = []
+  const walk = (dir) => {
+    let entries
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, e.name)
+      if (e.isDirectory()) {
+        if (e.name === '.git') continue
+        if (EVAL_CASE_FOLDERS.includes(e.name)) found.push(path.relative(root, full))
+        walk(full)
+      } else if (EVAL_CASE_FILES.includes(e.name)) {
+        found.push(path.relative(root, full))
+      }
+    }
+  }
+  walk(root)
+  return found
+}
+
+const isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } }
+const isFile = (p) => { try { return fs.statSync(p).isFile() } catch { return false } }
+
+// A stand-in's declaration (standin.md at the top of its folder). Each listed item needs its task
+// and the hidden, reference and weak folders the judge and the stand-in check use. Nothing in the
+// folder may look like an eval case, because the plugin's eval runner searches ./evals
+// recursively and would try to run it.
+function checkStandin(file, text, problems) {
+  if (!needQualityLib(problems, 'the stand-in')) return
+  let fm
+  try {
+    ;({ fm } = qualityLib.readDoc(text))
+  } catch (err) {
+    problems.push(`standin frontmatter does not parse: ${err.message}`)
+    return
+  }
+  if (fm.score !== undefined && !STANDIN_SCORES.includes(fm.score)) {
+    problems.push(`invalid standin score: ${fm.score} (allowed: ${STANDIN_SCORES.join('|')})`)
+  }
+  for (const key of ['keeps', 'drops', 'items']) {
+    if (fm[key] === undefined) continue // the missing key is already reported
+    if (!Array.isArray(fm[key]) || fm[key].length === 0) problems.push(`standin ${key} must be a non-empty list`)
+  }
+  const dir = path.dirname(path.resolve(file))
+  for (const raw of Array.isArray(fm.items) ? fm.items : []) {
+    const id = String(raw)
+    // An item id is a folder name under items/; anything that climbs out of it is refused.
+    if (id === '' || id === '.' || id === '..' || id.includes('/') || id.includes('\\')) {
+      problems.push(`standin item ${id}: an item id must be a plain folder name under items/`)
+      continue
+    }
+    const itemDir = path.join(dir, 'items', id)
+    if (!isDir(itemDir)) {
+      problems.push(`standin item ${id}: items/${id}/ is missing`)
+      continue
+    }
+    const missing = []
+    if (!isFile(path.join(itemDir, 'task.md'))) missing.push('task.md')
+    for (const sub of ['hidden', 'reference', 'weak']) if (!isDir(path.join(itemDir, sub))) missing.push(sub + '/')
+    if (missing.length) problems.push(`standin item ${id}: items/${id}/ is missing ${missing.join(', ')}`)
+  }
+  for (const rel of evalCaseLookalikes(dir)) problems.push(`${rel}: a plugin eval would read this as an eval case`)
+}
+
 // The job fields a plan item may carry beside the recipe and resources checked above: the run
 // folder of a launched job and the ladder rung to launch next. A running item is a launched
 // job, so it must say where its run folder is.
@@ -2233,6 +2594,9 @@ function validateFile(file, ticketPath = null) {
     review_report: ['## Scope', '## Findings', '## Context disclosure', '## Evidence'],
     red_team: ['## Find pass', '## Verify pass', '## Findings'],
     proxy_report: ['## Summary', '## Evidence'],
+    trial: ['## Design under trial', '## Stand-ins', '## Layout and cost', '## Results', '## Strain',
+      '## Changed as a result', '## Still open', '## Verdict'],
+    standin: ['## What it is', '## How it is judged'],
   }
   const required = REQUIRED_SECTIONS[doc]
   if (required) {
@@ -2595,6 +2959,12 @@ function validateFile(file, ticketPath = null) {
     case 'quality_bar':
       checkQualityBar(file, text, problems, warnings)
       break
+    case 'trial':
+      checkTrial(file, text, problems)
+      break
+    case 'standin':
+      checkStandin(file, text, problems)
+      break
     default:
       break
   }
@@ -2602,8 +2972,8 @@ function validateFile(file, ticketPath = null) {
   return { file, problems, warnings, doc }
 }
 
-// The artifacts of one dish: its top-level documents and the markdown files directly
-// inside its four artifact folders.
+// The artifacts of one dish: its top-level documents, the markdown files directly inside its
+// artifact folders, and the trial.md of each design trial under trials/.
 function collectDishTargets(dir) {
   const targets = []
   for (const rel of ['PLAN.md', 'analyst.md', 'DESIGN.md']) {
@@ -2614,6 +2984,13 @@ function collectDishTargets(dir) {
     const d = path.join(dir, sub)
     if (!fs.existsSync(d)) continue
     for (const f of fs.readdirSync(d)) if (f.endsWith('.md')) targets.push(path.join(d, f))
+  }
+  const trials = path.join(dir, 'trials')
+  if (isDir(trials)) {
+    for (const name of fs.readdirSync(trials).sort()) {
+      const f = path.join(trials, name, 'trial.md')
+      if (isFile(f)) targets.push(f)
+    }
   }
   return targets
 }
@@ -2654,12 +3031,12 @@ function isRoadmapDir(dir) {
 }
 
 // A directory argument becomes the files inside it. A roadmap directory expands to its
-// files, a dish directory (it has PLAN.md or one of the artifact folders) to its artifacts,
+// files, a dish directory (it has PLAN.md, one of the artifact folders, or trials/) to its artifacts,
 // and any other directory to the *.md files directly inside it. Plain file arguments pass
 // through unchanged.
 function isDishDir(dir) {
   return fs.existsSync(path.join(dir, 'PLAN.md')) ||
-    ['briefs', 'reports', 'research', 'state', 'recipes'].some((sub) => fs.existsSync(path.join(dir, sub)))
+    ['briefs', 'reports', 'research', 'state', 'recipes', 'trials'].some((sub) => fs.existsSync(path.join(dir, sub)))
 }
 
 function expandArg(arg) {

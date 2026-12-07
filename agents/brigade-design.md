@@ -44,7 +44,9 @@ offer to cook.
 3. Resolve by type — `research`: dispatch a `brigade-scout`, pointer = the brief path;
    `grilling`: ask the operator one question at a time, never answer for them, pointer =
    the board Activity timestamp of the answer; `prototype`: build a throwaway artifact
-   under `.brigade/dishes/<slug>/prototypes/`, pointer = its path; `task`: do it if you
+   under `.brigade/dishes/<slug>/prototypes/`, pointer = its path;
+   `trial`: run the design-trial loop (`/brigade:trial`) after the operator approves its cost;
+   pointer = the trial record's path; `task`: do it if you
    can (AFK), else hand the operator a precise checklist and stop — pointer = what was
    done and any resulting facts later questions depend on.
 4. Record: remove the question from `## Open questions`, append its decision line to

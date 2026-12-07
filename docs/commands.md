@@ -17,6 +17,7 @@ This page lists every slash command the plugin ships and the phrases that start 
 | `/brigade:upgrade` | Brings open tickets and dishes up to the installed version's rules | none | yes, after one confirmation |
 | `/brigade:busser` | Dry-run sweep of finished dishes' leftovers; applies only after you say yes | none | yes, after your yes |
 | `/brigade:design` | Design swag: writes or revisits a ticket's decision ledger | `[ticket-id] [question-name]` | `DESIGN.md` only |
+| `/brigade:trial` | Runs one design trial: checks the stand-ins, prices the runs, and records the verdict | `[ticket-id] [trial-name]` | yes: the trial folder (`trial.md`, `check.txt`, `plan.json`, `runs.jsonl`, notes and diffs), `DESIGN.md` and `docs/experiments.md`; builds only after your yes |
 | `/brigade:ui` | Live UI design loop for a front-end ticket | `[ticket-id] [state-name]` | prototypes and the ticket's UI samples |
 | `/brigade:roadmap` | Breaks an initiative into a roadmap of epics down to ready tickets | `[slug] [resume\|refresh]` | the roadmap folder and published tickets |
 | `/brigade:review` | Advisory review of a branch, range or PR | `[branch\|range\|PR] [--tier star]` | a review report |
@@ -135,6 +136,18 @@ Arguments: `[ticket-id]` (asks if missing) and an optional `[question-name]`.
 ```
 
 Never does: claim the ticket, set `worker`, decompose, or dispatch cooks.
+
+## /brigade:trial
+
+Runs one design trial on a ticket: it builds a design several times on small stand-in problems, so you can see where it holds and where it strains before the real work starts. It takes the dish lease, makes the trial folder under the dish's `trials/`, and declares the trial in `trial.md`. It proves the stand-ins with `brigade-trial check` (any FAIL stops the trial; the output is kept as `check.txt` beside `trial.md`, and judge refuses a run whose stand-in item has no passing line there), then lays out and prices the runs with `brigade-trial plan` and stops for your yes, which it records in `trial.md`. Plan refuses a trial whose declared layout, factor ids or factor levels it cannot use, a model listed twice, a trial name or run ids it cannot use, and a plan that would drop a run already recorded, all before any build is paid for. After the yes it builds the runs that `brigade-trial todo` prints, in the order it prints them, pilot runs first, so a restarted trial never pays twice for a run already in `runs.jsonl`; when the last line says runs need approval, it stops and asks you again. Each run is built with a plain agent (not a brigade cook) on the run's `model` from `plan.json`, in a fresh folder outside the repo, and the agent's notes and diff are kept in the trial folder. If the pilot runs more than a quarter over the token estimate, it asks you again. It judges each build and reads the results. On an array layout it then sets `confirm_setting` to the best setting, plans again, builds and judges only the confirmation runs that plan reserved, and reads again; it asks you again only when the new total exceeds `cost.approved_runs`. When setting 1 has the highest mean, or no cell shows a difference, it skips that confirmation and goes on with a verdict of revise or drop. Then it records the verdict (keep, revise or drop) and the strain in `trial.md`, validates `trial.md` with `brigade-validate` before anything is published, and only when that passes adds a decision line to `DESIGN.md` and an entry to `docs/experiments.md`. A keep validates only when `brigade-trial read` agrees: some factor must hold as an improvement, and on an array layout the confirmation must hold too; a keep that does not validate becomes revise. It prints the verdict, the call for each factor, and the path to `trial.md`. The helper it runs is [brigade-trial](scripts.md#brigade-trial).
+
+Arguments: `[ticket-id] [trial-name]` (asks if missing).
+
+```text
+/brigade:trial ACME-42 storage-format
+```
+
+Never does: claim or cook the ticket, write an approval you did not give, or build a run before you say yes.
 
 ## /brigade:ui
 

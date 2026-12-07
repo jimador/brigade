@@ -76,6 +76,25 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.57.0
+
+- touches: none
+- what (design trials): a design can be built several times on small stand-in problems before
+  it is trusted. `/brigade:trial` runs the loop, `brigade-trial` checks the stand-ins, lays the
+  runs out and prices them, judges each build and reads the results beside a noise line, and
+  `brigade-validate` knows the `trial` and `standin` artifacts. `brigade-trial todo` lists the
+  runs still to build within the approval, and `/brigade:trial` builds from it, so a restart
+  never pays for a run twice. `plan` refuses a replan that would drop recorded runs. A
+  confirmation holds only when the chosen setting beat today's behaviour, in the main runs and
+  again in the confirmation runs. `brigade-validate` accepts a keep only when `brigade-trial read`
+  on the same evidence agrees, and refuses a keep without scored main runs, a held confirmation on
+  an array layout, or a passing stand-in check. A design swag can ask a `trial` question. The first
+  stand-in, `evals/standins/queue-on-disk`, ships with the plugin.
+- what (busser): a dish's `trials/` folder is part of its kept record. The handoff cleanup
+  runs `brigade-busser --items-only`, which the script now accepts: it removes only landed item
+  worktrees and branches the delivery branch contains, and applies exactly the saved dry run.
+- Procedure only. Open work needs no edit.
+
 ### 0.56.2
 
 - touches: none

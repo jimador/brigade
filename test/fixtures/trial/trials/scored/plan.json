@@ -1,0 +1,522 @@
+{
+  "trial": "scored",
+  "layout": "full",
+  "columns": [],
+  "factors": [
+    {
+      "id": "wording",
+      "levels": [
+        "plain",
+        "numbered"
+      ]
+    },
+    {
+      "id": "tone",
+      "levels": [
+        "calm",
+        "urgent"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      }
+    },
+    {
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      }
+    },
+    {
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      }
+    },
+    {
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      }
+    }
+  ],
+  "runs": [
+    {
+      "id": "p-1-pair-1-sum-small-1",
+      "phase": "pilot",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "p-1-pair-2-max-small-1",
+      "phase": "pilot",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "p-1-pair-1-sum-small-2",
+      "phase": "pilot",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "p-1-pair-2-max-small-2",
+      "phase": "pilot",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-1-pair-1-sum-small-1",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-1-pair-1-sum-small-2",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-1-pair-1-sum-mid-1",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-1-pair-1-sum-mid-2",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 2
+    },
+    {
+      "id": "m-1-pair-2-max-small-1",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-1-pair-2-max-small-2",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-1-pair-2-max-mid-1",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-1-pair-2-max-mid-2",
+      "phase": "main",
+      "setting": 1,
+      "levels": {
+        "wording": "plain",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 2
+    },
+    {
+      "id": "m-2-pair-1-sum-small-1",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-2-pair-1-sum-small-2",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-2-pair-1-sum-mid-1",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-2-pair-1-sum-mid-2",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 2
+    },
+    {
+      "id": "m-2-pair-2-max-small-1",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-2-pair-2-max-small-2",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-2-pair-2-max-mid-1",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-2-pair-2-max-mid-2",
+      "phase": "main",
+      "setting": 2,
+      "levels": {
+        "wording": "plain",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 2
+    },
+    {
+      "id": "m-3-pair-1-sum-small-1",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-3-pair-1-sum-small-2",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-3-pair-1-sum-mid-1",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-3-pair-1-sum-mid-2",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 2
+    },
+    {
+      "id": "m-3-pair-2-max-small-1",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-3-pair-2-max-small-2",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-3-pair-2-max-mid-1",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-3-pair-2-max-mid-2",
+      "phase": "main",
+      "setting": 3,
+      "levels": {
+        "wording": "numbered",
+        "tone": "calm"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 2
+    },
+    {
+      "id": "m-4-pair-1-sum-small-1",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-4-pair-1-sum-small-2",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-4-pair-1-sum-mid-1",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-4-pair-1-sum-mid-2",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "1-sum",
+      "model": "mid",
+      "repeat": 2
+    },
+    {
+      "id": "m-4-pair-2-max-small-1",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 1
+    },
+    {
+      "id": "m-4-pair-2-max-small-2",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "small",
+      "repeat": 2
+    },
+    {
+      "id": "m-4-pair-2-max-mid-1",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 1
+    },
+    {
+      "id": "m-4-pair-2-max-mid-2",
+      "phase": "main",
+      "setting": 4,
+      "levels": {
+        "wording": "numbered",
+        "tone": "urgent"
+      },
+      "standin": "pair",
+      "item": "2-max",
+      "model": "mid",
+      "repeat": 2
+    }
+  ],
+  "reserved_confirm": 0
+}

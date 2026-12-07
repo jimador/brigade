@@ -352,8 +352,9 @@ ticket…", `/brigade:design`. Load `agents/brigade-design.md`.
 
 No `DESIGN.md` yet: **First pass** writes it (`doc: design_swag`) — grounding, then a ledger:
 `## Decisions so far` (gist and pointer), typed `## Open questions` (research/grilling/
-prototype/task), `## Not yet specified`, `## Out of scope`. `DESIGN.md` exists: **Revisit**
-resolves one named (or first unblocked) question, records the decision, re-scores readiness.
+prototype/trial/task), `## Not yet specified`, `## Out of scope`. `DESIGN.md` exists: **Revisit**
+resolves one named (or first unblocked) question, records the decision, re-scores readiness. A `trial` question builds the design several times on small stand-in
+problems through `/brigade:trial`.
 
 **Do not claim, set worker, or dispatch cooks.** Acquire the dish slug before writing and
 release it before stopping for human curation.

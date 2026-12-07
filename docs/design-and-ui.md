@@ -25,7 +25,7 @@ With no `DESIGN.md` for the ticket yet, the design agent:
 2. Sends a few scouts to ground the swag (where does this live, which contracts, which tests), capped by your tier.
 3. Writes `.brigade/dishes/<dish-slug>/DESIGN.md` as a ledger:
    - `## Decisions so far`: one line per decision with a pointer to its evidence (empty on the first pass).
-   - `## Open questions`: each one named and typed as `research`, `grilling`, `prototype` or `task`.
+   - `## Open questions`: each one named and typed as `research`, `grilling`, `prototype`, `task` or `trial`.
    - `## Not yet specified`: gaps too foggy to state as a precise question yet.
    - `## Out of scope`.
 4. Posts a plain-language comment on the board and leaves the ticket in `design` (or `scoping` when only product questions are open).
@@ -42,6 +42,7 @@ Each later run resolves **one** question: the one you name, or else the first wi
 | `grilling` | You are asked, one question at a time. The agent never answers for you |
 | `prototype` | A throwaway artifact under the dish's `prototypes/` folder |
 | `task` | Done directly when it can be, or handed to you as a precise checklist |
+| `trial` | The design built several times on small stand-in problems through `/brigade:trial`, after the operator approves its cost; the pointer is the trial record |
 
 The answer moves from Open questions to Decisions so far, sharper gaps graduate into new questions, and readiness is re-scored.
 
