@@ -76,6 +76,16 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.57.1
+
+- touches: none
+- what (execute): a list an agent returns in the wrong shape no longer crashes the run. The
+  landing steward's `reconstructed`, a cook's `filesChanged` and an inspector's `findings` are
+  read as lists whether they arrive as an array, a comma-separated string or nothing, and text
+  findings become finding objects so a rework cook still reads them. The steward's return schema
+  now declares `reconstructed` as a list of strings.
+- Procedure only. Open work needs no edit.
+
 ### 0.57.0
 
 - touches: none
