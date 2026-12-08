@@ -196,6 +196,34 @@ function expandPluginRoot(command, root) {
 const BADGE = { planner: '✦', scout: '⌕', cook: '♨', inspector: '✓', analyst: '∴', steward: '⚑', busser: '⌫', landed: '➤', blocked: '⊘' }
 const blog = (role, msg) => log(`${BADGE[role] || '·'} ${msg}`)
 
+// Agents don't always follow their return schema: a list can come back as an array, a
+// comma-separated string, or nothing. These read it the way the workflow expects, so one
+// odd return can't crash a run halfway through its items.
+function asList(value) {
+  if (Array.isArray(value)) return value.filter((v) => v !== null && v !== undefined && v !== '').map(String)
+  if (typeof value === 'string') return value.split(/,\s*/).map((v) => v.trim()).filter(Boolean)
+  return []
+}
+
+// The same for an inspector's findings. Text that should have been a finding object becomes
+// one, so a rework cook still gets to read what the inspector said.
+const FINDING_SEVERITIES = ['blocking', 'high', 'medium', 'low']
+function asFindings(value) {
+  const raw = Array.isArray(value) ? value : (typeof value === 'string' && value.trim() ? [value] : [])
+  return raw
+    .filter((f) => (f && typeof f === 'object') || (typeof f === 'string' && f.trim()))
+    .map((f, n) => {
+      const finding = typeof f === 'string' ? { summary: f.trim() } : f
+      return {
+        ...finding,
+        id: finding.id ? String(finding.id) : `F${n + 1}`,
+        severity: FINDING_SEVERITIES.includes(finding.severity) ? finding.severity : 'medium',
+        location: finding.location ? String(finding.location) : 'unknown',
+        summary: finding.summary ? String(finding.summary) : '(no summary given)',
+      }
+    })
+}
+
 // Prompt overrides resolved by `brigade-config prompt <name>` arrive as an ordered
 // array of text fragments and are appended to the shipped prompt, in layer order.
 function withPromptOverrides(basePrompt, fragments) {
@@ -328,7 +356,7 @@ const SCHEMA_VERDICT_RETURN = { type: 'object', required: ['verdict', 'verdictPa
 // judges those itself), the steward's own reading, and one line on what it saw.
 const SCHEMA_VERDICT_PROBE = { type: 'object', required: ['exists', 'valid', 'detail', 'frontmatter', 'validatorOutput'], properties: { exists: { type: 'boolean' }, valid: { type: 'boolean' }, detail: { type: 'string' }, frontmatter: { type: 'string' }, validatorOutput: { type: 'string' } } }
 
-const SCHEMA_STEWARD_RETURN = { type: 'object', required: ['ok', 'detail'], properties: { ok: { type: 'boolean' }, detail: { type: 'string' }, landedRange: { type: 'string' }, contamination: { type: 'boolean' } } }
+const SCHEMA_STEWARD_RETURN = { type: 'object', required: ['ok', 'detail'], properties: { ok: { type: 'boolean' }, detail: { type: 'string' }, landedRange: { type: 'string' }, contamination: { type: 'boolean' }, reconstructed: { type: 'array', items: { type: 'string' } } } }
 
 // What research's brief probe and review's report probe return: whether the file is on disk,
 // and one line on what the probe saw.

@@ -1516,6 +1516,7 @@ async function runItem(item, promises) {
     } finally {
       releaseCookSlot()
     }
+    if (cookResult) cookResult = { ...cookResult, filesChanged: asList(cookResult.filesChanged) }
     await giveBackResources(item, taken, cookResult, agentType, i)
 
     if (!cookResult) {
@@ -1552,6 +1553,7 @@ async function runItem(item, promises) {
 
     // One inspector dispatch. The redo variant is a fresh inspector with the same prompt plus
     // one sentence telling it the previous inspector's verdict file never reached disk.
+    // Findings are read through asFindings so an inspector that returns them as text can't crash the run.
     const inspect = (label, extra) => guarded(label, () => structuredAgent(
       withWritingRules(
         withPromptOverrides(
@@ -1567,7 +1569,7 @@ async function runItem(item, promises) {
         schema: SCHEMA_VERDICT_RETURN,
         agentType: inspector,
       },
-    ))
+    )).then((r) => (r ? { ...r, findings: asFindings(r.findings) } : r))
 
     // Asks a steward for the raw output of reading the verdict file and validating it, and
     // judges that output here. Anything short of a clear hit is a miss of some kind.
@@ -1691,7 +1693,7 @@ async function runItem(item, promises) {
       break
     }
 
-    reconstructed = landResult.reconstructed || []
+    reconstructed = asList(landResult.reconstructed)
     if (transcribed && !reconstructed.includes(verdictPath)) reconstructed = [...reconstructed, verdictPath]
     if (reconstructed.length) {
       blog('steward', `self-healed missing or invalid artifact(s) for ${item.slug}: ${reconstructed.join(', ')}`)
@@ -1935,7 +1937,7 @@ async function resumeProxyJob(item, ladder, rung, agentType, runDir) {
   // The job passed its numbers; the inspector still gates the item.
   const verdict = await stewardAgent('inspect:' + item.slug + ':proxy', 'Inspect',
     withPromptOverrides(proxyInspectorPrompt(item, runDir, reportPath, verdictPath), extrasFor(item).inspector), SCHEMA_VERDICT_RETURN, routeFor(item).inspector, null)
-  const findings = verdict && verdict.findings ? verdict.findings : []
+  const findings = asFindings(verdict && verdict.findings)
   emit('verdict', { role: 'inspector', item: item.slug, attempt: rung + 1, station: stationOf(item), kind: item.kind, status: verdict ? verdict.verdict : 'none', artifactPath: verdictPath })
   if (!verdict) return proxyEntry(item, 'blocked', { runDir, runState: 'done', reportPath, verdictPath, blockedReason: 'inspector returned no verdict on the proxy report' })
   if (verdict.verdict === 'FAIL' && !verdict.trivialOnly) {
