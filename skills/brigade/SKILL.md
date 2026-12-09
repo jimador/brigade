@@ -86,9 +86,10 @@ Protect the expensive tokens — you, the Planner, are the most expensive compon
   Keep your own ledger (`state/planner.md`, per `MEMORY.md`) current after every wave so a
   resumed or compacted session inherits verified facts instead of re-deriving them. Batch board
   I/O per phase.
-- Resume a subagent that stopped with no deliverable on disk with one message naming the file it
-  must write, never a fresh dispatch; end long dispatch prompts with "Do not stop before <path>
-  exists". Six stopped agents in one dish all finished after one nudge.
+- When a subagent stops with no deliverable, check disk first. If you hold its handle, resume it
+  with one message naming the file it must write; a workflow scout has none, so re-dispatch it
+  once with that file named. End long dispatch prompts with "Do not stop before <path> exists".
+  Six stopped agents in one dish all finished after one nudge.
 
 Claim only what an artifact proves:
 
