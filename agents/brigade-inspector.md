@@ -141,8 +141,8 @@ lives. Order is mandatory:
    `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-rehearse" <PLAN.md>` and paste its output into
    `## Comparison`; each finding it prints is a finding of yours with its own id. Then compare:
    - **Coverage** — what each version addresses that the other missed (acceptance criteria
-     with no owning item are Blocking, and so is a D14 shared-key row or `## Dish` ruling no
-     packet line owns).
+     with no owning item are Blocking, and so is a D14 shared-key row or `## Dish` ruling
+     with no owner; at `level: contracts` a provisional owner, a later item's id, is enough).
    - **Disjointness** — same-wave items sharing files, contract owners whose consumers
      aren't accounted for, false parallelism.
    - **Granularity** — items that will blow the stated size bar or hide multiple
