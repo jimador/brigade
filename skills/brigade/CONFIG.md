@@ -139,7 +139,7 @@ it does not use, and never follows rules meant for another artifact.
 ## Turn budgets
 
 The `budgets` block drives `hooks/turn-budget.mjs`, a PostToolUse hook that warns a running
-brigade subagent as it nears the `maxTurns` in its agent file. It goes in any JSON layer;
+brigade subagent as it nears the `maxTurns` in its agent file. On the agent's first tool call it also sends a `Turns available:` notice naming the budget and both warning points, so the agent can plan around the real limit. It goes in any JSON layer;
 keys merge one by one.
 
 ```json
@@ -148,10 +148,10 @@ keys merge one by one.
 
 `softFraction` (above 0, below 1) sets the wrap-up warning at `ceil(maxTurns * softFraction)`
 tool calls; `finalReserve` (integer, at least 1) sets the final warning at `maxTurns -
-finalReserve`; `enabled: false` silences both. Each fires once per agent. The budget counts
+finalReserve`; `enabled: false` silences the notice and both warnings. Each fires once per agent. The budget counts
 tool calls, which are at least the turns, so a warning never comes late. It is Claude Code
 only: Codex hook parity is unverified. Each warning also appends a line to
-`.brigade/state/turn-budget.jsonl` when `.brigade/` exists. `doctor` rejects out-of-range values.
+`.brigade/state/turn-budget.jsonl` when `.brigade/` exists. The first-call notice is not logged. `doctor` rejects out-of-range values.
 
 ## Red team and PR template
 

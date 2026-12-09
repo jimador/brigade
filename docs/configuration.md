@@ -298,11 +298,12 @@ Raise them only when you know the suite itself is flaky.
 { "budgets": { "enabled": true, "softFraction": 0.75, "finalReserve": 3 } }
 ```
 
-A PostToolUse hook (`hooks/turn-budget.mjs`) warns a running Brigade subagent twice as it
-nears the `maxTurns` in its agent file, so it wraps up and reports instead of stopping
-mid-task. `softFraction` (above 0, below 1) sets the wrap-up warning at that share of
-`maxTurns`. `finalReserve` (an integer of at least 1) sets the final warning that many tool
-calls before the cap. `enabled: false` silences both. This hook is Claude Code only.
+A PostToolUse hook (`hooks/turn-budget.mjs`) tells a running Brigade subagent its turn budget
+on its first tool call, then warns it twice as it nears the `maxTurns` in its agent file, so
+it can plan around the real limit and wraps up and reports instead of stopping mid-task.
+`softFraction` (above 0, below 1) sets the wrap-up warning at that share of `maxTurns`.
+`finalReserve` (an integer of at least 1) sets the final warning that many tool calls before
+the cap. `enabled: false` silences the notice and both warnings. This hook is Claude Code only.
 
 ## Graphite
 
