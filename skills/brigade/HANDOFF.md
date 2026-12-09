@@ -41,10 +41,13 @@ it out, fix the record, never the evidence, and never delete the `.invalid` orig
 text names the rebuilt items and cites the inspector's re-run for them, never the rebuilt file.
 
 Also run a whole-feature adversarial review of the assembled behavior when the dish built
-one feature incrementally across items, contains a heavy data-correctness item, or —
-regardless of tier — has one item write a config or data value another consumes: per-item
-reviews are blind to properties that span sibling diffs, proven twice and twice more at the
-writer/consumer boundary. Its dispatch prompt demands the section 2 evidence table.
+one feature incrementally across items, contains a heavy data-correctness item, or,
+regardless of tier, has one item write a config or data value another consumes, adds a
+protocol surface (a server, a wire format, a client-facing API) or handles credentials:
+per-item reviews are blind to properties that span sibling diffs, proven twice and twice more at
+the writer/consumer boundary, and on protocol and credential dishes this review and the red team
+found disjoint defect classes, so neither stands in for the other. Re-measure a measured claim
+after each round's fixes. Its dispatch prompt demands the section 2 evidence table.
 
 ## 2. The acceptance pass
 
@@ -64,12 +67,18 @@ reworked items (`reports/<item>-verdict-<n>.md`), and the output path
 - When the deliverable runs — a service, a pack, a pipeline — the pass is a live fire: boot
   from the documented empty state, drive the runbook, and watch the runtime path actually
   resolve and fire, writing a conforming report into `reports/`. Compile-and-install suites
-  prove nothing about the runtime path; one live fire caught three demo-blocking defects.
+  prove nothing about the runtime path; one live fire caught three demo-blocking defects. The
+  run first proves its installed packages match the lockfile and any locally published build
+  is from the branch's commit, and the verdict names the install it rests on: stale installs
+  sank two end-to-end runs, one after every unit test passed.
 - Re-check every Blocking or High finding in an earlier verdict against the assembled dish: a
   rework fixed it on its own branch, and a later item can undo the fix.
 - Re-read every deferral the intake or plan recorded against the diff the dish actually
   landed: a deferral judged reachability under the old code. A fix that made the deferred
   bug reachable, likelier, or worse makes it undeferrable — fold it in or block on it.
+- Judge each criterion against the ticket's own words and the operator's recorded decisions,
+  never a decision entry the fleet wrote: a view cut down by review fixes passed checks that
+  compared it with an edited decision.
 
 Read the verdict: every NOT VERIFIED criterion is a finding to fix — a cook dispatch, then
 re-run the pass — before any handoff text. Attach the evidence to the ticket.
@@ -101,12 +110,27 @@ template).
    Each pass is its own process with its own context. Never stand in for a pass with your
    own reading of the diff, and never let a cook that wrote the code run one.
 3. Fix what survives. Each `error`, and each `warning` not recorded as a decision in the PR,
-   becomes a rework item through `brigade-execute`: its first step is a test that fails on
-   the reviewed head, then the fix makes it pass, then the Inspector gates it. A defect no
-   test can show names the command or trace that proves the fix. Re-prove the gate (§ 1).
+   becomes a rework item appended to PLAN.md and validated as in § 8 step 7, then cooked through
+   `brigade-execute`: its first step is a test that fails on the reviewed head, then the fix
+   makes it pass, then the Inspector gates it. A defect no test can show names the command or
+   trace that proves the fix. Re-prove the gate (§ 1). Dismiss a finding only on evidence: its
+   premise checked against the operator's recorded decisions, any reference it cites run on its
+   exact case. Never cut or narrow a feature the ticket requires to clear a finding: fix the leak
+   and keep the feature, or put the cut to the operator. A fix cooked with no plan item left no
+   dispatch or landed event, a dismissal by argument came back reversed a round later, and a
+   feature cut finding by finding reached production.
 4. A new head makes the review stale. Review the range again at the new head and record it.
    After two rounds that still leave an `error`, stop and ask the operator one
-   decision-ready question; the PR stays a draft.
+   decision-ready question; the PR stays a draft. A finding that is a new form of one an earlier
+   round fixed means the technique is wrong, not the patch: name the invariant and make the
+   rework one class-level item (records that must agree bound at one commit point, a scanner in
+   place of a patched regex), or descope it to a ticket and say so. When rounds keep finding
+   finer forms of one shape, the operator question states the model in three sentences (who owns
+   each piece of state, which writer can erase another's write, what caller-controlled content
+   reaches storage) for the next reviewer to attack. A round that finds only forms the schema
+   or contract never prescribes ends the loop: file them as one ticket. Four findings over three
+   rounds were forms of one invariant, a regex regressed four times before a scanner replaced it,
+   and thirteen rounds hardened a merge model that was itself the defect.
 5. Record every round in `reports/red-team-<head7>.md` (`red_team` in `SCHEMAS.md`) and run
    `brigade-validate` on it. `verdict: clean` only when no `error` and no undecided
    `warning` survives on that head.
@@ -163,12 +187,14 @@ red-team record.
 
 With `graphite_platform: true` in the repo config this step becomes `gt sync` +
 `gt submit --stack`, one PR per item; see `GRAPHITE.md`. Each PR in the stack carries the
-red-team review of its own layer's range and passes `check --pr`. With `remote_pr: false`
-in `.brigade/config.md`, or an operator directive to land without a PR: rebase onto the
-latest main, prove the gate and run the red team on the tip, fast-forward push (never
-`--force`), and say so in the handoff with the red-team verdict; the ticket then moves on
-the human's review of the pushed branch. When the session start listed writing rules, the
-PR body follows the preset's rule text and every `pr_body` rule.
+red-team review of its own layer's range and passes `check --pr`. Route each red-team fix to
+the layer whose diff added the cited lines (`git log -S`), cook it there and restack upward; a
+fix no lower layer owns opens its own layer. Fixes on the wrong layer cost a redo and a restack.
+With `remote_pr: false` in `.brigade/config.md`, or an operator directive to land without a PR:
+rebase onto the latest main, prove the gate and run the red team on the tip, fast-forward push
+(never `--force`), and say so in the handoff with the red-team verdict; the ticket then moves on
+the human's review of the pushed branch. When the session start listed writing rules, the PR
+body follows the preset's rule text and every `pr_body` rule.
 
 **Station handoff.** A station profile names what the human reviews at handoff
 (`handoff.review`) and may name one apply step (`handoff.apply`: a `dryRun` command, the

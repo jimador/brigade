@@ -27,9 +27,17 @@ Then run `brigade-coord hot-files` and take a path lease on every hot file the p
 `brigade-coord path-acquire <dish-slug> <owner> <paths…>`. Exit 3 is a pre-flight collision:
 report the other dish and stop. `release` at handoff drops the path leases with the dish lease.
 
-Branches become PRs and history: name them for what they deliver, in the repo's own
-convention, never for the process that made them (no "brigade" in any branch or worktree
-name). Pick a short delivery slug at plan time and record it in PLAN.md frontmatter as
+Before the first dispatch, prove the landing path. `git status --porcelain` in the main
+checkout shows nothing outside `.brigade/`, or the stand-down check refuses every landing and no
+prompt override can pre-approve it: ask the operator to commit, stash or exclude it, or plan to
+land each item by hand. Run the repo's commit and push hooks once in the delivery worktree, and
+give every worktree the fleet creates what they need, gitignored env files included. When the
+repo signs commits, make one throwaway signature just before each wave and each hand landing.
+Five passed items once refused to land, a pre-push build burned four push attempts on missing
+env files, and a locked signing agent stopped landings halfway four times.
+
+Name branches and worktrees for what they deliver, never for the process (no "brigade" in
+either). Pick a short delivery slug at plan time and record it in PLAN.md frontmatter as
 `delivery_branch:` — e.g. `feat/config-users`, `fix/async-401`, `docs/everyday-setup` —
 matching the prefix convention the repo already uses (check `git log` and existing
 branches). Cut it from the repo's main line and create the standing delivery worktree once,
@@ -41,8 +49,9 @@ git worktree add <worktreeRoot>/<delivery-slug> -b <delivery-branch> <main-line>
 
 Set every item about to be dispatched to its dispatched-equivalent PLAN.md status. On the
 first dispatch of the dish, move the source ticket to in-progress and post a short
-human-facing comment (plain language, no jargon, no local paths). Then build the execute
-args from `.brigade/config.md`'s gate commands and the plan's item list.
+human-facing comment (plain language, no jargon, no local paths). Then generate the execute
+args with a script that reads `.brigade/config.md`'s gate commands and the plan's item list
+and prints the JSON; never hand-escape packet text into args, which failed to parse twice.
 
 ## Invoke brigade-execute
 
@@ -187,7 +196,12 @@ records `reason: slip | framework-semantics | other`.
 A `blocked-missing-fact` is answered, not escalated. Answer the cook's question from the
 briefs on disk, or dispatch one scout when they do not hold it; put the answer into the
 packet, and re-dispatch the item on the same rung with `trigger: answer-retry`. Never move
-up to a stronger model for a missing fact.
+up to a stronger model for a missing fact. In the same turn, write an answer that widens the
+item's files or changes a contract value into PLAN.md, which the inspector and `brigade-scope`
+judge against, and patch every undispatched packet with the same gap. Never edit a packet
+while its item is dispatched; the change goes into the next attempt. A shared-file edit on an
+unrecorded instruction was correctly failed, a fact filed only in LEARNINGS.md was paid for
+twice, and editing a live packet cost a rework twice.
 
 ### Keep the plan page current
 
