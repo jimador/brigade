@@ -36,6 +36,10 @@ groomed ticket's `## Proposed breakdown` is a **hint, not a contract**: check ea
 against the scout briefs and the rules below, keep what holds, split or merge what doesn't,
 and note material deviations in `PLAN.md` so the ticket author can see why the shape changed.
 
+Edit PLAN.md and packets only by exact-match edits that assert their old text occurs once, and
+generate packet files from one source instead of editing them in place: a status update once
+silently did nothing, and a script that opened files before reading them truncated four packets.
+
 ## Writing the packet text
 
 Resolve the writing settings once, at decomposition: run `brigade-config writing --json`,
@@ -61,6 +65,12 @@ scout claim is an inference to re-derive, not a fact to paste.
 
 - **P1 (code) — Source-level reads.** Quote the real library signature, the precedent's real calls,
   the query builder's WHERE/label clause, or the primary doc, never one you only read *about*.
+  When a consumed spec entry carries no shape, quote the producing handler or a captured live
+  response, casing included. A mandated framework ordering or precedence (order annotations,
+  before or after hints, advice order) cites the source line that proves it and states the order
+  on both sides, an unannotated default included, or the packet's first step is a test that
+  fails under the wrong order. Mocks written from a shapeless spec shipped a dead feature behind
+  87 green tests, and two dishes blocked on an ordering the plan only reasoned about.
 - **P2 (universal) — Dry-run every gate, and classify what it proves.** Run each distinct gate command
   and self-check grep on the base branch before dispatch, then classify them, because a green
   exit says nothing about scope on its own:
@@ -70,11 +80,31 @@ scout claim is an inference to re-derive, not a fact to paste.
   A `targeted` result proves one file or one package, not the repo, and a suite narrowed by
   `--filter`, `--project`, `-k`, or a path argument exits 0 exactly like the full suite, so
   record each gate's `scope` in the Verify block for the cook, the inspector, and Phase 6.
+  Dry-run in a scratch worktree, copy every worktree-only gate flag `LEARNINGS.md` records into
+  each packet's gate, and name a fallback for any packet file the gate's own skip rules (a size
+  limit, ignore globs) pass over. When the base carries a commit that landed on a targeted gate
+  only, run the full gate on base as wave 0. A linter's size limit skipped three of five edited
+  sites while exiting 0, a recorded flag left out cost four runs, and a subset-gated hotfix hid a
+  defect under three dependent items.
 - **P3 (universal) — Exhaustiveness claims are re-derived.** "All call sites" comes from your own grep at
-  packet-write time, never from a brief or review — every copied list so far has been short.
+  packet-write time, never from a brief or review: grep the bare identifier case-insensitively
+  and paste every hit with a keep or change ruling; the plan check runs its own search. Every hit
+  belongs to some item's files: the declaration site of what a packet extends, each reader of a
+  changed format, each hit of a whole-tree Verify grep, and each test that pins what the item
+  changes (an enumerated set it widens or narrows, an assertion it reverses), listed with the one
+  edit allowed there. Re-run the scans before each later wave, since landed items add readers.
+  Every copied list so far has been short, a literal-case grep missed a lower-cased call site,
+  and unowned hits, pins included, blocked three of four cooks in one dish.
 - **P4 (universal) — Parity claims are checked against base.** Verify "matches today's behavior" against
   the base branch itself; sibling artifacts written alongside the change (docs, tests,
-  comments) validate each other circularly and prove nothing.
+  comments) validate each other circularly and prove nothing. The oracle is the old code path at
+  the commit the item was cut from, never a live deployed object, a sibling of the new code, or
+  the same source re-queried with the same predicate: paste base input-to-output pairs as tests
+  or freeze a reference from a pinned commit, with a non-vacuity check and a result for each
+  branch of a multi-branch object (each arm of a union, each case the brief lists). A pinned live
+  value carries its capture time and re-capture command. Sibling-checked, re-derived and
+  one-branch references each passed while hiding defects, and a parity-with-live gate could never
+  pass on a wave-2 base.
 - **P5 (universal) — Coverage claims carry proof.** "Existing tests already cover X" cites the covering
   test's name and line, or the grep output that proves it — two sibling packets in one dish
   repeated the same unverified coverage claim that a one-line grep disproved.
@@ -94,12 +124,33 @@ scout claim is an inference to re-derive, not a fact to paste.
   least one packet's acceptance criteria, and never drop one or make it optional without the
   operator's words. On a markdown board, run `brigade-validate --ticket <ticket file> <PLAN.md>`;
   it fails when the counts differ. The author's test plan is what the human will check.
+- **P9 (code): A copied rule carries its source's guards.** When an item reuses a rule another
+  code path implements, or a UI states what a server computes, import the source's predicate;
+  failing that, list each guard the source applies (filters, partitions, window bounds, the data
+  it reads) as a numbered failing-first test the plan check maps to the source's file and line.
+  Three of four late defects in one dish were guards the reference already had, and a client
+  copy of a server rule took six fix packets.
+- **P10 (code): An excluded path is proven unreachable.** For each path a brief names that the
+  plan leaves out, PLAN.md carries one line: the request, each backend it can take (the real
+  store, mock or demo repositories, re-validating adapters) and the trace or probe output showing
+  it cannot reach the path; with no line, the path goes into a packet. Two excluded paths reached
+  through a demo backend came back as red-team rework.
+- **P11 (universal): A performance premise carries a measurement.** A plan that fixes a
+  performance-relevant runtime setting (a compiler tier, a collector, a heap or pool size) states
+  a measured before and after on the product's own hot path; a flag pinned to save 1.18x memory
+  ran the hot path 6.9x slower and took five rework steps to undo.
 
 ## D — Shape the DAG
 
 - **D1 (universal) — Disjointness is the spine.** Two items in one wave must not touch the same files,
   docs included; genuine overlap gets a dependency edge, not parallel dispatch. A later merge
   conflict means the decomposition was wrong: note it in `LEARNINGS.md`, sequence next time.
+  Disjoint files are not disjoint behavior: never drop a declared edge for file-disjointness; an
+  item that changes a signature or load-time rule a sibling's new code or tests use gets an edge
+  to it, or both items' tests run on the combined tree before the wave closes; and a docs,
+  command or upgrade-note item depends on every item that builds a script, flag or step it
+  names. Thirteen end-to-end tests failed on a combined tree after both items passed alone, and
+  docs written before their code took three attempts and two FAILs.
 - **D2 (universal) — A rewrite invalidates a verdict.** Any rewrite of a file that already carries an
   inspector PASS needs a re-verdict covering the new content before merge.
 - **D3 (code) — Shared contracts own their blast radius.** An item that edits a shared type, schema,
@@ -110,8 +161,7 @@ scout claim is an inference to re-derive, not a fact to paste.
   interface; the decision record. Implementation items depend on it, run the suite in Verify,
   and never list its files; `brigade-scope` flags a contract-owned path in an implementation
   diff. Changing a merged contract is a new contract item, never an edit from an
-  implementation item; when one is needed after `level: implementation` opened, the dish
-  returns to `level: contracts` for it and takes the contract checkpoint again (D8).
+  implementation item (D8).
 - **D4 (code) — Ownership runs the whole call chain.** An item adding a leaf API, callback, or flag
   names each hop the real consumer walks (leaf → panel → section → host; producer → resolver →
   policy) and verifies at the consumer end, not the producer — "the mechanism exists" is not
@@ -123,7 +173,10 @@ scout claim is an inference to re-derive, not a fact to paste.
 - **D6 (code) — Cross-dish shared artifacts get a tracked bridge.** When another in-flight dish also
   compiles against a shared artifact, widen it behind a temporary backward-compatible
   overload so their branches keep building, and record removing that scaffolding as an
-  explicit cleanup item in PLAN.md — an untracked bridge becomes permanent API.
+  explicit cleanup item in PLAN.md: an untracked bridge becomes permanent API. When the two
+  branches will merge, build their union in a scratch worktree after each branch's first rework
+  wave and run the full gate there; a union-only failure becomes an item with an owning branch.
+  Four defects lived only in the union, past 28 green per-branch gates.
 - **D7 (universal) — A wave-boundary gate is pasted into a packet.** A gate the plan schedules at a wave
   boundary goes verbatim into the Verify block of the packet that closes that wave; a gate
   that lives only in plan prose is a gate nobody runs — a promised post-wave production build
@@ -156,6 +209,20 @@ scout claim is an inference to re-derive, not a fact to paste.
   sequence, make them one heavy item under the haiku bar's file cap, or split the file so each
   item owns one. A five-item chain on one shared schema file in one dish deadlocked the scope
   check and serialized the whole contract level.
+- **D14 (code): Shared values and promises have an owning row.** When two or more items write
+  or read one key, marker, terminal state or config value, or one item promises to keep a set a
+  sibling caps or filters, `## Dish` carries a `### Shared keys` table: one row per value, every
+  writer and reader, a real sample per writer, what each producer does on each terminal state,
+  and the promise pasted into the capping packet with a test at the smallest size. Every
+  `## Dish` ruling ends with the packet and acceptance line that own it; the plan check traces
+  each row and ruling, and an orphan is Blocking. Sixteen items passed review alone while two
+  writers keyed one session two ways, and a cap dropped the one ticket a sibling promised to keep.
+- **D15 (code): Size PR layers before dispatch.** Forecast each item's changed lines with its
+  tests, sum them per PR or stack layer, and split any over the repo's PR size limit into stacked
+  layers along contract seams before the first cook. Each layer leaves main coherent if the stack
+  merged only up to it, so items that keep one feature consistent share a layer as separate
+  commits; re-forecast after each fix round and open a new layer rather than overfill one. One
+  unforecast PR reached 3,589 lines, and one-item-per-layer stacks shipped mismatched layers.
 
 ## The haiku bar
 
@@ -169,8 +236,7 @@ these limits are a backstop, not where the seams go):
   cheap cook lands in one attempt. A bigger item is fine when it is still one behavior inside
   the file cap and is flagged `heavy: true`; split it when it spans behaviors. The file cap is
   the hard bar because size by files, not lines, predicts rework: in 0.29.0 four of seven items
-  ran 1.6–3.2x over 150 lines and passed with zero findings, while across 455 dishes rework
-  rose from 21% at 0–1 files to 39% at 11+.
+  ran 1.6 to 3.2x over 150 lines and passed with zero findings.
 - (universal) **One behavior** — describable in one sentence without "and".
 - (universal) **Zero exploration required** — every contract, snippet, and convention the Cook needs is
   *in the packet*; a hedge like "look around for…" means unfinished research or splitting.
@@ -188,8 +254,9 @@ to the heavy Cook from the start, at any tier. Hard means one of:
   soundness or under-approximation proofs; verbatim external signatures or citations; literal
   placeholder text; byte-faithful extraction or mirroring; exact alignment.
 - **A named-but-self-enforced hazard** — a packet that names a data-structure alignment,
-  ordering, or drop-semantics hazard for the cook to hold in mind, with no gate enforcing it
-  mechanically; cheap cooks went 0/4 across this class and same-model retries fixed nothing.
+  ordering, drop-semantics, input-validation, quoting or escaping hazard for the cook to hold in
+  mind, with no gate enforcing it mechanically; cheap cooks went 0/4 on the first three and 0/4
+  on input hazards (heavy 1/1), and same-model retries fixed nothing.
 - **An exact-message assertion** — a test packet asserting an exact error or output string;
   haiku fabricates or case-swaps it rather than report the mismatch; a prose ban has not held.
 - **A station kind's own triggers.** A station kind with `heavy: true` starts every item of
@@ -206,8 +273,11 @@ forces `heavy: true` in the item's frontmatter entry **as a plain value** — ne
 `#` comment in the flow mapping, or `brigade-validate`'s manual parser breaks — and records
 the matching categories in the packet header line (`**heavy:** true — table: auth`).
 
-Table flags are add-only: judgment may add heavy flags, never remove one the table set. Over
-~1 in 5 heavy (judgment flags only; table flags exempt) means the decomposition is too coarse.
+Table flags are add-only: judgment may add heavy flags, never remove one the table set. Apply a
+plan-check call to flag an item heavy or split it before dispatch, at every tier: twice a
+flagged item ran light and drew the dish's only FAIL or finding. Over ~1 in 5 heavy (judgment
+flags only; table flags exempt; computed, as 1/4 = 25%, never eyeballed) means the
+decomposition is too coarse.
 
 ## Research dishes
 
@@ -216,7 +286,7 @@ budget regardless of tier: `light` (haiku, ≤ 150 lines, repo-first), `medium` 
 ≤ 250 lines, one candidate/area with web sourcing), `heavy` (opus, ≤ 400 lines,
 decision-grade surveys and rubric scoring). Dispatch in waves like cooks (≤ 4 at a
 time; a rubric-producing item goes in a wave before the siblings that score against it)
-and write the synthesis yourself. Two rules:
+and write the synthesis yourself to these rules:
 
 - A build-vs-buy or tool-choice rubric carries a weighted **governance/longevity** criterion
   (maintenance activity, bus factor, single-vendor rot risk) alongside the technical-fit
@@ -224,6 +294,13 @@ and write the synthesis yourself. Two rules:
 - Convergence between researchers is independent validation only when the reports did not
   share the inputs that explain it — same rubric, grounding briefs, or source docs; say what
   they shared and call material overlap "consistent with shared grounding", not confirmation.
+- A rubric's worked example scores a synthetic candidate, never one a later item will score, and
+  every scoring item re-derives its own facts: a published calibration score anchored a sibling
+  24 points high until it re-derived the candidate.
+- A synthesis built on executed runs tags each claim measured (with the run or file),
+  source-read (with file and line), inferred or untested, and states each headline number with
+  the conditions that produced it; one without the tags failed review on an unconditioned
+  headline and source reads stated as measurements.
 
 ## Resources and budgets
 
@@ -258,9 +335,8 @@ which version is stronger at each divergence and why, and concrete merge recomme
 
 It **executes** rather than reads the packet's pasted Verify commands and premise-probes
 against the real tree — every executing plan check so far caught a defect a reading pass
-would have shipped: an invalid-JSON repro payload, a second bug under the stated one, a
-hard-FAIL that would brick a complete historical dish, a Verify command dying on shell shims.
-Three things the check resolves rather than reports:
+would have shipped, from an invalid-JSON repro payload to a Verify command dying on shell
+shims. What the check resolves rather than reports:
 
 - When siblings assert the same runtime string or output, or embed a scout-brief payload, the
   check runs that case **once** and pastes the captured output into each such packet — never
@@ -271,20 +347,32 @@ Three things the check resolves rather than reports:
 - When another active dish shares this delivery branch, paste that dish's item file lists
   into the plan-check packet with an explicit overlap instruction — a file both plans touch
   is a blocking coordination point, not something commit ordering can be trusted to sort out.
+- When a packet pastes a regex, glob or parser rule as the implementation, the check probes
+  the pattern itself with hostile inputs (operators, quoting, prefixes, unspaced forms), not
+  only the packet's fixture; a guard regex passed the check and fell to an unspaced operator.
 
 Before anything else the check runs
 `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-rehearse" <PLAN.md>` and pastes its output: it runs
 the validator, a premise check of every packet's file list against the base branch, each
 packet's `premise:` lines on the base branch, contract ownership, overlap between independent
-items, chains of 3+ items on one file, and the risk table. It also warns when a test outside an
-item's files pins behavior the item changes, and flags Verify lines that cannot run on the
-base. Every finding it prints needs a disposition row like any plan-check finding.
+items, chains of 3+ items on one file, and the risk table. It flags Verify lines that cannot run
+on the base, and warns when a file under `test/regression.sh`, `test/scripts` or `test/board`
+(this plugin's own test layout) mentions a file an item edits but does not list; it searches no
+other test folder, so elsewhere the P3 grep is the pin check. Every finding it prints needs a
+disposition row like any plan-check finding.
 
 **Premise lines.** A packet that depends on a fact about the tree (a file says X, a script reads
 key Y) states it as a runnable check under its header lines:
-``- **premise:** `<command>` ``. The command exits 0 when the fact holds. `brigade-rehearse`
-runs every premise on the base branch before dispatch; a failing premise is a packet defect —
-fix the packet, never dispatch it and hope the cook notices.
+``- **premise:** `<command>` ``, exiting 0 when the fact holds. A premise that fails on base is a
+packet defect: fix the packet, never dispatch it and hope the cook notices.
+
+**Anything added after the check is unchecked.** Text folded into a packet after the check ran
+(a fix from a finding, a reviewer's replacement assertion, a new fixture or gate expression) and
+every item added later (a rework, an escape fix, an acceptance finding) get `brigade-rehearse`
+again and a short check before dispatch: run the new text against the built change and paste
+its output, check the file list against the anchors and test seams it needs, and confirm each
+demanded red run can happen. In three dishes rework traced to text folded in after the last
+check, and the one BLOCKED item of a dish was among the four no check had seen.
 
 You fold in what's right. You own the plan; the check is information, not instruction. But
 every finding gets a written ruling: add a `## Plan-check dispositions` row (`SCHEMAS.md`
@@ -303,6 +391,10 @@ set `level: implementation`, write the implementation packets, and take one more
 (item titles, DAG edges, wave layout, heavy flags, plan check verdict if any). A dish with no
 contract item has one level and one checkpoint.
 The plan summary lists the plan's budgets, recipes (path and hash) and disposable caches when it has any.
+
+For a visual deliverable, get a mock approved before decomposing: real size, beside today's
+render, sizes in numbers; hold any item whose look waits on the operator's pending answer. Two
+dishes built, showed and replaced frames and sprite sizes that had passed every written criterion.
 
 When the station scores outputs against a quality bar, write the bar (`quality_bar` in
 `SCHEMAS.md`) before the plan is approved, and record its path and hash in the plan's `bar` and
