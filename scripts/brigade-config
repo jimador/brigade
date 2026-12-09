@@ -64,7 +64,7 @@ let stationFlag = null
 // Writing settings: extra sentences for each kind of artifact brigade writes, plus
 // checks a script can run on them. A preset is a named bundle of rule text and
 // check defaults.
-const WRITING_PRESETS = ['none', 'ste-80']
+const WRITING_PRESETS = ['none', 'ste-80', 'humanizer']
 const WRITING_ARTIFACTS = ['packet', 'plan', 'brief', 'report', 'verdict', 'ticket_comment', 'pr_body']
 const isCount = (v) => Number.isInteger(v) && v >= 0
 const isBoolean = (v) => typeof v === 'boolean'
@@ -89,6 +89,24 @@ const PRESET_CHECKS = {
   none: {},
   'ste-80': {
     packet: { maxStepWords: 20, maxDescriptionWords: 25, oneInstructionPerStep: true, vendorNeutral: true },
+  },
+  humanizer: {},
+}
+// A preset's own rule sentences, for agents that never open the preset file. They go in
+// front of every layer's sentences, so a team's own rules come after them and read as
+// refinements. They apply only while that preset is the resolved one: a later layer that
+// sets another preset drops them. A preset with no entry here adds no sentences.
+const HUMANIZER_PLAIN_PASS =
+  'Write it in one plain drafting pass: state the fact, the evidence or the decision, and cut any sentence that adds nothing the reader did not already have.'
+const HUMANIZER_TELLS =
+  'Leave out the usual machine-writing tells: not-X-but-Y contrasts, one-line closers, staged openers such as "Here is the thing", forced groups of three, em dashes, inflated or sales words such as crucial, robust, seamless or pivotal, a bold label on every bullet, and chat leftovers such as "Great question" or "I hope this helps".'
+const HUMANIZER_FULL_PASS =
+  "When your change writes a README, a docs page or code comments, give that prose the full pass the packet's conventions describe: draft it, check the draft against every pattern, then rewrite."
+const PRESET_RULES = {
+  humanizer: {
+    report: [HUMANIZER_PLAIN_PASS, HUMANIZER_TELLS, HUMANIZER_FULL_PASS],
+    verdict: [HUMANIZER_PLAIN_PASS, HUMANIZER_TELLS],
+    brief: [HUMANIZER_PLAIN_PASS, HUMANIZER_TELLS],
   },
 }
 
@@ -1296,7 +1314,8 @@ function mergeWriting(current, incoming, provenance, layerName) {
   return out
 }
 
-// Put the preset's check defaults underneath the layers and settle the final shape.
+// Put the preset's check defaults underneath the layers, put its rule sentences in front
+// of the layers' sentences, and settle the final shape.
 // A check key still marked 'defaults' was set by no layer, so the preset fills it;
 // anything a layer set, including an explicit 0 or false, wins over the preset.
 // `presetOverride` is `writing --preset <name>`: resolve as if a layer had set it.
@@ -1304,6 +1323,7 @@ function finishWriting(merged, provenance, presetOverride) {
   const preset = presetOverride || merged.preset
   if (presetOverride) provenance['writing.preset'] = '--preset'
   const presetChecks = PRESET_CHECKS[preset] || {}
+  const presetRules = PRESET_RULES[preset] || {}
   const checks = {}
   for (const [artifact, known] of Object.entries(WRITING_CHECKS)) {
     checks[artifact] = {}
@@ -1322,7 +1342,10 @@ function finishWriting(merged, provenance, presetOverride) {
     preset,
     // The file may not exist yet; doctor reports that, nothing here fails on it.
     presetFile: preset === 'none' ? null : path.join(PLUGIN_ROOT, 'skills', 'brigade', 'writing', `${preset}.md`),
-    rules: Object.fromEntries(WRITING_ARTIFACTS.map((artifact) => [artifact, merged.rules[artifact] || []])),
+    rules: Object.fromEntries(WRITING_ARTIFACTS.map((artifact) => [
+      artifact,
+      [...(presetRules[artifact] || []), ...(merged.rules[artifact] || [])],
+    ])),
     checks,
   }
 }
