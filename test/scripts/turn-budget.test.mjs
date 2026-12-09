@@ -40,6 +40,7 @@
 //   C16 config comes from the checkout the agent runs in, so a linked worktree's own config can switch budgets off
 //   C17 a maxTurns line with a trailing YAML comment still sizes the clone
 //   C18 checkout paths are kept exactly as git prints them, so a worktree folder ending in a space is found
+//   C19 with stations in two config locations, the first by name wins, not the first brigade-config lists
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -625,6 +626,20 @@ test('C18 a worktree path ending in a space still finds its own agent file', () 
   const r = fire(env, { ...clone('wt-space'), cwd: worktree })
   assert.equal(r.status, 0)
   assert.match(context(r.out), /^Turns available: this run has 33 turns\./)
+})
+
+test('C19 the first station by name sizes a clone even when it lives in a later config location', () => {
+  // brigade-config lists the team location's stations before the local one's, so it lists zeta
+  // first. The hook walks stations in name order, so alpha, the local one, is the station that counts.
+  const env = setup()
+  fs.writeFileSync(path.join(env.project, 'brigade.config-zeta.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { enabled: false } }))
+  fs.writeFileSync(path.join(env.project, '.brigade', 'config.local-alpha.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { finalReserve: 5 } }))
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const spoke = run(env, clone('st-order'), 20)
+  assert.match(context(spoke[1]), /^Turns available: this run has 20 turns. A final warning comes at turn 15./)
+  assert.deepEqual(Object.keys(spoke), ['1', '15'])
 })
 
 test('doctor rejects out-of-range budgets', () => {

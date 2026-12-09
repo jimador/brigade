@@ -109,9 +109,10 @@ function brigadeConfig(args, project, deadline = Date.now() + 5000) {
 const CLONE_LOOKUP_MS = 10000
 
 // Which models map names this agent for a role: null when none does, { station: null } when the
-// default answer does, or { station: id } for the first station, in the order brigade-config
-// lists them, whose map does. The operator may have set the clone up for the default station or
-// only for one other station, and the caller needs to know which, because that same station's
+// default answer does, or { station: id } for the first station, in name order, whose map does.
+// brigade-config sorts station names only within each config location, so the hook sorts them
+// again: without that, a station in an earlier location would win over one whose name comes first.
+// The operator may have set the clone up for the default station or only for one other station, and the caller needs to know which, because that same station's
 // budgets size the clone. Any failure counts as not named, so an agent we can't be sure about
 // stays silent.
 function namedInModels(name, project, deadline = Date.now() + CLONE_LOOKUP_MS) {
@@ -119,8 +120,8 @@ function namedInModels(name, project, deadline = Date.now() + CLONE_LOOKUP_MS) {
   try {
     if (names(brigadeConfig(['get', 'models'], project, deadline).value)) return { station: null }
     const { stations } = brigadeConfig(['stations'], project, deadline)
-    for (const { id } of stations) {
-      if (typeof id !== 'string') continue
+    const ids = stations.map((s) => s && s.id).filter((id) => typeof id === 'string').sort()
+    for (const id of ids) {
       if (names(brigadeConfig(['get', 'models', '--station', id], project, deadline).value)) return { station: id }
     }
   } catch { /* silent */ }
