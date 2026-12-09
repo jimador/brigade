@@ -160,16 +160,16 @@ function* markdownFiles(dir, depth = 0) {
 // setting there still covers worktrees. Each ask gets its own CLONE_LOOKUP_MS, so a slow checkout
 // config can't use up the time the fallback needs. That makes the whole check at most twice
 // CLONE_LOOKUP_MS plus git's 2 seconds, well inside the 60 seconds Claude Code gives the hook.
-// Claude Code knows an agent by the name in its front matter, wherever the
-// file sits under an agents folder, so that is how its file is found. The session's own checkout comes first, since that is the
-// project Claude Code runs in even when it is a worktree, then the main checkout, then the user's
-// folder. The first match is the definition Claude Code runs, so its maxTurns is the answer even
-// when it has none; a definition it hides is never used.
+// Claude Code knows an agent by the name in its front matter, wherever the file sits under an
+// agents folder, so that is how its file is found. The session's own checkout comes first, since
+// that is the project Claude Code runs in even when it is a worktree, then the main checkout, then
+// the user's folder. The first match is the definition Claude Code runs, so its maxTurns is the
+// answer even when it has none; a definition it hides is never used.
 function cloneMaxTurns(name, { project, checkout }) {
-  // The fallback's deadline is set when it starts, not shared with the checkout's ask.
   let configDir = checkout
   let named = namedInModels(name, checkout, Date.now() + CLONE_LOOKUP_MS)
   if (!named && project !== checkout) {
+    // The fallback gets a fresh deadline of its own, set only now.
     configDir = project
     named = namedInModels(name, project, Date.now() + CLONE_LOOKUP_MS)
   }

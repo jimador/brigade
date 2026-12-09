@@ -213,14 +213,14 @@ scout claim is an inference to re-derive, not a fact to paste.
   or read one key, marker, terminal state or config value, or one item promises to keep a set a
   sibling caps or filters, `## Dish` carries a `### Shared keys` table: one row per value, every
   writer and reader, a real sample per writer, what each producer does on each terminal state,
-  and the promise pasted into the capping packet with a test at the smallest size. Every
-  row and `## Dish` ruling names its owner. At `level: implementation` the owner is a packet
-  and its acceptance line. At `level: contracts`, where D8 allows no implementation packet yet, a row or ruling that a later
-  item will own names that item's id as a provisional owner, and its packet and acceptance line
-  are due when `level: implementation` opens. The plan check traces each row and ruling; an orphan
-  is Blocking, meaning one with no owner at all, or at `level: implementation` one no packet line
-  owns. Sixteen items passed review alone while two
-  writers keyed one session two ways, and a cap dropped the one ticket a sibling promised to keep.
+  and the promise pasted into the capping packet with a test at the smallest size. Every row
+  and `## Dish` ruling names its owner. At `level: implementation` the owner is a packet and its
+  acceptance line. At `level: contracts`, where D8 allows no implementation packet yet, a row or
+  ruling that a later item will own names that item's id as a provisional owner, and its packet
+  and acceptance line are due when `level: implementation` opens. The plan check traces each row
+  and ruling; an orphan is Blocking, meaning one with no owner at all, or one no packet line owns
+  at `level: implementation`. Sixteen items passed review alone while two writers keyed one
+  session two ways, and a cap dropped the one ticket a sibling promised to keep.
 - **D15 (code): Size PR layers before dispatch.** Forecast each item's changed lines with its
   tests, sum them per PR or stack layer, and split any over the repo's PR size limit into stacked
   layers along contract seams before the first cook. Each layer leaves main coherent if the stack

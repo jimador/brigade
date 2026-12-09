@@ -292,11 +292,11 @@ adjacent bugs to leave alone (report them instead).
   flags and with fixtures shaped as current main leaves them; a test skipped for a missing
   fixture has not run. It builds clean (`clean test` or the toolchain's equivalent) when the
   item changes a signature other code constructs or calls, or the checkout last built another
-  branch. Never `cmd | tail; echo $?`: pipe status masks the build's code. Leave the repo-wide suite
-  out of Verify: it runs once on the delivery branch (`../HANDOFF.md` § 1), and when the repo's
-  configured cook gate names it, the workflow already adds it to every cook's Verify. Hand-picked
-  tests sent dozens of red assertions to CI, per-cook full gates spent about 500 of 669 cook minutes
-  queued, and three landings failed on stale builds and passed on a clean rerun.
+  branch. Never `cmd | tail; echo $?`: pipe status masks the build's code. Leave the repo-wide
+  suite out of Verify: it runs once on the delivery branch (`../HANDOFF.md` § 1), and when the
+  repo's configured cook gate names it, the workflow already adds it to every cook's Verify.
+  Hand-picked tests sent dozens of red assertions to CI, per-cook full gates spent about 500 of
+  669 cook minutes queued, and three landings failed on stale builds and passed on a clean rerun.
 - Can each test see what it claims? A gate built on `git diff` sees only tracked files: before
   the commit, gate on `git diff --cached <base>` after `git add`; after it, on
   `git diff <base>...HEAD`. An expected value is a literal written from the contract, never the case's own input,
