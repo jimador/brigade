@@ -105,8 +105,10 @@ function brigadeConfig(args, project, deadline = Date.now() + 5000) {
   return JSON.parse(raw)
 }
 
-// How long the whole clone check may take, across every config call it makes.
-const CLONE_LOOKUP_MS = 10000
+// How long the clone check may spend asking one config location, across every config call it
+// makes there. BRIGADE_TURN_BUDGET_TEST_LOOKUP_MS exists only for tests, like the reclaim pause:
+// it lets a test shrink the wait so a slow config is quick to fake. Real runs never set it.
+const CLONE_LOOKUP_MS = Number(process.env.BRIGADE_TURN_BUDGET_TEST_LOOKUP_MS) || 10000
 
 // Which models map names this agent for a role: null when none does, { station: null } when the
 // default answer does, or { station: id } for the first station, in name order, whose map does.
@@ -128,14 +130,24 @@ function namedInModels(name, project, deadline = Date.now() + CLONE_LOOKUP_MS) {
   return null
 }
 
+// True when a folder entry is a plain file, or a symlink that points at one. A broken link or one
+// we can't stat doesn't count.
+function isRegularFile(dir, e) {
+  if (e.isFile()) return true
+  if (!e.isSymbolicLink()) return false
+  try { return fs.statSync(path.join(dir, e.name)).isFile() } catch { return false }
+}
+
 // Every markdown file under dir, this folder's files first and then each subfolder, all in name
-// order, so the same tree always gives the same answer. Symlinked folders are skipped so a loop
-// can't trap the hook, and the depth is capped for the same reason.
+// order, so the same tree always gives the same answer. Only regular files count: a FIFO or other
+// special file named *.md is skipped, because reading a FIFO waits for a writer and would hang the
+// hook. Symlinked folders are skipped so a loop can't trap the hook, and the depth is capped for
+// the same reason.
 function* markdownFiles(dir, depth = 0) {
   let entries
   try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
   entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  for (const e of entries) if (!e.isDirectory() && e.name.endsWith('.md')) yield path.join(dir, e.name)
+  for (const e of entries) if (e.name.endsWith('.md') && isRegularFile(dir, e)) yield path.join(dir, e.name)
   if (depth >= 8) return
   for (const e of entries) if (e.isDirectory()) yield* markdownFiles(path.join(dir, e.name), depth + 1)
 }
@@ -145,19 +157,21 @@ function* markdownFiles(dir, depth = 0) {
 // for some role, so any other agent (a general-purpose helper, another plugin's agent) stays
 // silent. The checkout's own config is asked first. Only when it doesn't name the clone, and the
 // main checkout is a different folder, is the main checkout's config asked, so a local-only
-// setting there still covers worktrees. Both asks share one deadline, so the whole check still
-// fits in CLONE_LOOKUP_MS. Claude Code knows an agent by the name in its front matter, wherever the
+// setting there still covers worktrees. Each ask gets its own CLONE_LOOKUP_MS, so a slow checkout
+// config can't use up the time the fallback needs. That makes the whole check at most twice
+// CLONE_LOOKUP_MS plus git's 2 seconds, well inside the 60 seconds Claude Code gives the hook.
+// Claude Code knows an agent by the name in its front matter, wherever the
 // file sits under an agents folder, so that is how its file is found. The session's own checkout comes first, since that is the
 // project Claude Code runs in even when it is a worktree, then the main checkout, then the user's
 // folder. The first match is the definition Claude Code runs, so its maxTurns is the answer even
 // when it has none; a definition it hides is never used.
 function cloneMaxTurns(name, { project, checkout }) {
-  const deadline = Date.now() + CLONE_LOOKUP_MS
+  // The fallback's deadline is set when it starts, not shared with the checkout's ask.
   let configDir = checkout
-  let named = namedInModels(name, checkout, deadline)
+  let named = namedInModels(name, checkout, Date.now() + CLONE_LOOKUP_MS)
   if (!named && project !== checkout) {
     configDir = project
-    named = namedInModels(name, project, deadline)
+    named = namedInModels(name, project, Date.now() + CLONE_LOOKUP_MS)
   }
   if (!named) return null
   const userDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')

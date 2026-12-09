@@ -41,6 +41,8 @@
 //   C17 a maxTurns line with a trailing YAML comment still sizes the clone
 //   C18 checkout paths are kept exactly as git prints them, so a worktree folder ending in a space is found
 //   C19 with stations in two config locations, the first by name wins, not the first brigade-config lists
+//   C20 a FIFO named like an agent file is skipped, not read, so the hook can't hang on it
+//   C21 a slow checkout config still leaves the main-checkout fallback its own time
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -63,10 +65,11 @@ function setup({ config = null, brigadeDir = true } = {}) {
   return { project, home, data: path.join(base, 'data'), base }
 }
 
-function fire(env, input, { raw = null, pluginRoot = ROOT, extraEnv = {} } = {}) {
+function fire(env, input, { raw = null, pluginRoot = ROOT, extraEnv = {}, timeout } = {}) {
   const r = spawnSync(process.execPath, [HOOK], {
     input: raw ?? JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', cwd: env.project, ...input }),
     encoding: 'utf8',
+    timeout,
     env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_DATA: env.data, ...extraEnv },
   })
   return { status: r.status, out: r.stdout, err: r.stderr }
@@ -640,6 +643,51 @@ test('C19 the first station by name sizes a clone even when it lives in a later 
   const spoke = run(env, clone('st-order'), 20)
   assert.match(context(spoke[1]), /^Turns available: this run has 20 turns. A final warning comes at turn 15./)
   assert.deepEqual(Object.keys(spoke), ['1', '15'])
+})
+
+test('C20 a FIFO named like an agent file is skipped, not read', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  // The project folder is searched first, and aaa.md sorts first in it. Reading it would wait
+  // forever for a writer, so the hook only gets through if it never opens it.
+  const agents = path.join(env.project, '.claude', 'agents')
+  fs.mkdirSync(agents, { recursive: true })
+  const made = spawnSync('mkfifo', [path.join(agents, 'aaa.md')], { encoding: 'utf8' })
+  assert.equal(made.status, 0, made.stderr)
+  const r = fire(env, clone('fifo1'), { timeout: 15000 })
+  assert.equal(r.status, 0, 'the hook finished instead of hanging on the FIFO')
+  assert.match(context(r.out), /^Turns available: this run has 20 turns\./)
+})
+
+test('C21 a slow checkout config still leaves the fallback its own time', () => {
+  const env = setup()
+  const worktree = repoWithWorktree(env, 'worktree')
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  // A stub brigade-config that takes 1.5 seconds and names nothing when asked about the worktree,
+  // and names the clone at once when asked about the main checkout. Git may print the folders
+  // through a symlinked temp path, so both sides are compared by their real paths.
+  const root = path.join(env.base, 'slow-plugin')
+  fs.mkdirSync(path.join(root, 'scripts'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'scripts', 'brigade-config'), `const fs = require('node:fs')
+const asked = fs.realpathSync(process.env.BRIGADE_PROJECT_DIR)
+const [cmd, key] = process.argv.slice(2)
+let answer = { value: null }
+if (asked === fs.realpathSync(${JSON.stringify(worktree)})) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)
+  if (cmd === 'stations') answer = { stations: [] }
+} else if (cmd === 'get' && key === 'models' && !process.argv.includes('--station')) {
+  answer = { value: { scout: 'acme-scout-clone' } }
+} else if (cmd === 'stations') {
+  answer = { stations: [] }
+}
+process.stdout.write(JSON.stringify(answer))
+`)
+  // Each config location gets one second here, so the worktree's ask runs out and the main
+  // checkout's ask still needs time of its own to name the clone.
+  const r = fire(env, { ...clone('slow1'), cwd: worktree }, { pluginRoot: root, extraEnv: { BRIGADE_TURN_BUDGET_TEST_LOOKUP_MS: '1000' } })
+  assert.equal(r.status, 0)
+  assert.notEqual(r.out, '', 'the hook stayed silent, so the fallback never got to ask')
+  assert.match(context(r.out), /^Turns available: this run has 20 turns\./)
 })
 
 test('doctor rejects out-of-range budgets', () => {
