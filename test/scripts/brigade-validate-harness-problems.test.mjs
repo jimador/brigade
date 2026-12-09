@@ -9,6 +9,11 @@
 //       gets no new problem. Blank lines don't count, and counting stops at the next `## ` heading.
 //   I2  only the exact heading counts: lines under a different heading that starts with the same
 //       words are not checked.
+//   E2  the section starts only at a line that is exactly `## Harness problems` once trailing
+//       spaces are trimmed, and never inside a fenced code block. A longer heading or a heading
+//       quoted in a fence is not the section.
+//   E3  the attribution line a workflow adds when it writes a file out for an agent is not
+//       counted, but it can't hide a ninth line either.
 //
 // Each test writes a throwaway document and runs the real validator on it.
 // Run with `node --test test/scripts/*.test.mjs`.
@@ -152,4 +157,37 @@ test('I2: lines under a different heading that starts the same way are not count
   const r = run(report(harness(9, '\n', '## Harness problem notes')))
   assert.equal(r.code, 0, r.out)
   assert.doesNotMatch(r.out, /"## Harness problems" has/)
+})
+
+// The line a workflow appends, as the last line of the file, when it writes out an agent's
+// return because the agent's own write was refused.
+const ATTRIBUTION = "Transcribed verbatim by the workflow from the agent's return; the agent's own write was refused."
+
+test('E3 a transcribed report with 8 harness lines passes', () => {
+  const r = run(report(harness(8) + ATTRIBUTION + '\n'))
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /Harness problems/)
+})
+
+test('E3 the attribution line does not hide a ninth line', () => {
+  const r = run(report(harness(9) + ATTRIBUTION + '\n'))
+  assert.equal(r.code, 1, r.out)
+  assert.ok(r.out.includes('report "## Harness problems" has 9 non-empty lines; budget is 8'), r.out)
+})
+
+test('E2 a longer heading is not the section', () => {
+  const r = run(report(harness(9, '\n', '## Harness problems in the source system')))
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /"## Harness problems" has/)
+})
+
+test('E2 the heading inside a code fence is not the section', () => {
+  // The fence sits in the evidence section, where a report may quote anything it likes.
+  const fence = '```'
+  const quoted = Array.from({ length: 9 }, (_, i) => `- quoted-${i + 1}: an example line.`).join('\n')
+  const text = report().replace('# pass 1\n', `# pass 1\n${fence}\n## Harness problems\n${quoted}\n${fence}\n`)
+  assert.ok(text.includes(`${fence}\n## Harness problems`), 'fixture lost its fence')
+  const r = run(text)
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /Harness problems/)
 })

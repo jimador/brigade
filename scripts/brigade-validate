@@ -942,6 +942,29 @@ function sectionLines(body, heading) {
   return out
 }
 
+// Returns the lines of the real `## Harness problems` section, or null when there isn't one: a
+// longer heading that starts the same way doesn't count, and neither does a heading quoted inside
+// a code fence.
+function harnessSectionLines(body) {
+  let fence = false
+  let out = null
+  for (const l of body) {
+    const t = l.trimStart()
+    if (t.startsWith('```') || t.startsWith('~~~')) {
+      fence = !fence
+      if (out) out.push(l)
+      continue
+    }
+    if (!fence && l.startsWith('## ')) {
+      if (out) return out
+      if (l.trimEnd() === '## Harness problems') out = []
+      continue
+    }
+    if (out) out.push(l)
+  }
+  return out
+}
+
 // --- mechanical checks ---------------------------------------------------------
 //
 // Checks a script can do as well as a reviewer: oversized items, a chain of items on one file,
@@ -2607,11 +2630,12 @@ function validateFile(file, ticketPath = null) {
     }
   }
   // The optional Harness problems section lists what went wrong with the agent's tools or
-  // environment, one line each. Cap it so it stays a list the analyst can count.
+  // environment, one line each. Cap it so it stays a list the analyst can count. The attribution
+  // line a workflow adds when it writes the file out for an agent isn't the agent's, so skip it.
   if (['report', 'brief', 'verdict'].includes(doc)) {
-    const harness = sectionLines(body, '## Harness problems')
+    const harness = harnessSectionLines(body)
     if (harness !== null) {
-      const n = harness.filter((l) => l.trim() !== '').length
+      const n = harness.filter((l) => l.trim() !== '' && !l.trimStart().startsWith('Transcribed verbatim by the workflow')).length
       if (n > 8) problems.push(`${doc} "## Harness problems" has ${n} non-empty lines; budget is 8`)
     }
   }
