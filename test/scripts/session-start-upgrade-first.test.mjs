@@ -94,8 +94,16 @@ test('with no drift, the output is byte-identical to the hook before the check m
   const repo = repoWithBoard()
   const env = cleanEnv(repo)
   hook(repo, env) // settle the drift first
-  const oldPlugin = pluginWith(show.stdout)
-  const newPlugin = pluginWith(fs.readFileSync(HOOK, 'utf8'))
+  const newText = fs.readFileSync(HOOK, 'utf8')
+  const PLANNER = 'echo "Whatever the tier:'
+  const plannerLines = (text) => text.split('\n').filter((l) => l.startsWith(PLANNER))
+  assert.equal(plannerLines(show.stdout).length, 1, 'base hook should print one planner sentence')
+  assert.equal(plannerLines(newText).length, 1, 'current hook should print one planner sentence')
+  // The banner's planner sentence was reworded on purpose after BASE, so swap it into the old
+  // hook first; everything else the hook prints must still match byte for byte.
+  const oldText = show.stdout.split('\n').map((l) => (l.startsWith(PLANNER) ? plannerLines(newText)[0] : l)).join('\n')
+  const oldPlugin = pluginWith(oldText)
+  const newPlugin = pluginWith(newText)
   const norm = (out, dir) => out.split(dir).join('<plugin>')
   const before = norm(hook(repo, env, path.join(oldPlugin, 'hooks', 'session-start.sh')), oldPlugin)
   const after = norm(hook(repo, env, path.join(newPlugin, 'hooks', 'session-start.sh')), newPlugin)

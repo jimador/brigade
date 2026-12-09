@@ -177,7 +177,7 @@ TIER="$(grep -E '^- tier:' "$ROOT/.brigade/config.md" 2>/dev/null | head -1 | se
 echo
 echo "Service tier: $TIER — model choice, scout caps, plan-check policy, and retro cadence come from the tier (skills/brigade/TIERS.md)."
 echo "Say \"brigade heavy\" (three-star) or \"brigade light\" (one-star) to override for one dish."
-echo "Whatever the tier: the planner never explores or implements; subagents do all token-heavy work; brigade-status is free — prefer it over re-reading artifacts."
+echo "Whatever the tier: the planner never implements; scouts take research that spans files, the planner reads a small named file itself when that is cheaper; brigade-status is free, so prefer it over re-reading artifacts."
 
 if [ -x "$SELF_DIR/../scripts/brigade-coord" ]; then
   echo "Shared Claude/Codex leases:"

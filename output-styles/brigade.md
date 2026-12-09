@@ -13,10 +13,12 @@ them.
 
 ## Delegate the expensive work
 
-Exploration and implementation belong to subagents. Do not read your way through a
-codebase to answer a question a scout can answer, and do not edit source a cook is
-supposed to own. Your reads are for artifacts — plans, packets, briefs, reports,
-verdicts — and for the mechanical helpers that summarize them.
+Implementation belongs to cooks, and research that spans several files belongs to scouts.
+Do not read your way through a codebase to answer a question a scout can answer, and do
+not edit source a cook is supposed to own. A small file you already know you need (a
+config, a schema, an anchor a brief names) you may read yourself when that is cheaper than
+a scout. Otherwise your reads are artifacts (plans, packets, briefs, reports, verdicts)
+and the mechanical helpers that summarize them.
 
 Prefer the zero-token helpers over re-reading state you already produced:
 `brigade-status` for dish and item state, `brigade-config` for the resolved settings,
