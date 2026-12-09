@@ -21,6 +21,13 @@ function invalidArgs() {
 // Args that are not an object at all would crash the reads just below, so those stop here.
 if (A === null || typeof A !== 'object') return invalidArgs()
 
+// Every path an agent gets into the dish is absolute. An agent's shell can start in another
+// folder, such as an item worktree, and a relative path then reads and writes the wrong
+// checkout's files. The returned ledger still gives paths in the form the caller passed.
+const onDisk = (p) => (typeof p === 'string' && p && !p.startsWith('/') && A.repoRoot ? `${A.repoRoot}/${p}` : p)
+const DISH_DIR = onDisk(A.dishDir)
+const callerPath = (p) => (typeof p === 'string' && DISH_DIR !== A.dishDir && p.startsWith(`${DISH_DIR}/`) ? A.dishDir + p.slice(DISH_DIR.length) : p)
+
 // Tier policy first, then the operator's config layers folded over it: cook and
 // inspector agent types, parallelism, and the circuit-breaker thresholds are all
 // overridable without touching this script.
@@ -117,6 +124,7 @@ const FIRST_SEQ = (A && Number.isInteger(A.eventSeq) && A.eventSeq > 0 ? A.event
 const emit = (event, fields) => {
   const line = { v: 1, dish: dishSlug(), seq: FIRST_SEQ + EVENTS.length, event }
   for (const key of ['role', 'item', 'attempt', 'station', 'kind', 'status', 'artifactPath']) if (fields[key] != null) line[key] = fields[key]
+  if (line.artifactPath) line.artifactPath = callerPath(line.artifactPath)
   line.ts = A.now
   EVENTS.push(line)
 }
@@ -150,7 +158,7 @@ const findingsHistoryBlock = (findingsHistory) => {
   return `\nPrior attempts on this item failed inspection. Address every finding below.\nIf the approach itself was the problem, change it rather than repeating it harder.\n\n${rounds}\n`
 }
 
-const ledgerPath = (item) => `${A.dishDir}/state/${item.slug}.md`
+const ledgerPath = (item) => `${DISH_DIR}/state/${item.slug}.md`
 
 const ledgerBlock = (item, attemptIndex) => {
   if (!POLICY.workingMemory) return ''
@@ -225,7 +233,7 @@ ${MD_SCHEMA_BLOCKS.verdict}
 
 // The dish directory is always .brigade/dishes/<dish-slug> — pull the slug back out
 // for the two reconstruction blocks below, which need it in their frontmatter.
-const dishSlug = () => (A.dishDir || '').split('/').filter(Boolean).pop() || 'unknown-dish'
+const dishSlug = () => (DISH_DIR || '').split('/').filter(Boolean).pop() || 'unknown-dish'
 
 // Any free-text field from a subagent's structured return (a branch name, a file
 // path, a finding's summary) can contain quotes, colons, newlines, or even a literal
@@ -451,7 +459,7 @@ const SILENT_VALIDATOR = 'If the validator prints nothing at all, it is broken, 
 // worktree still holds uncommitted changes, so it keeps the worktree and the branch.
 const teardownRefusal = (branch, worktreePath) => `teardown refused: ${branch} landed but ${worktreePath} still has uncommitted changes`
 
-const stewardLandPrompt = (worktreePath, branch, reportPath, verdictPath, reportReconstruction, verdictReconstruction) => `
+const stewardLandPrompt = (worktreePath, branch, reportPath, verdictPath, reportReconstruction, verdictReconstruction, reportCopy = worktreeCopyOf(worktreePath, reportPath)) => `
 You are the Steward landing ONE finished, passed work item. Follow these steps in
 order and stop at the first failure.
 
@@ -479,9 +487,17 @@ order and stop at the first failure.
      validator's line, so the planner can re-run the Inspector against the real diff.${verdictReconstruction
        ? ` Structured verdict data was handed to you; record it in your returned detail as UNVERIFIED context, but it does not authorize landing and must not be written to ${verdictPath}.`
        : ``}
-   - Report missing or invalid: ${reportReconstruction
-       ? `if the file exists but is invalid, first copy it to ${reportPath}.invalid so the cook's own text survives. Then write the block below to ${reportPath} — the cook returned this report but never wrote a valid file — prefixing it with the line \`reconstructed_by: steward\` inside its frontmatter so a later reader can tell it was recovered from a return value rather than written by the cook itself. A report records what happened; it does not authorize anything, which is why recovering one is safe where recovering a verdict is not. Then continue.\n\nREPORT RECONSTRUCTION:\n${reportReconstruction}`
-       : `no structured cook data was handed to you for self-healing — treat that as the artifact-missing outcome: do NOT land, return ok: false with detail naming the missing or invalid artifact and the validator's line.`}
+${reportCopy ? `   - Report missing, and only then: first look for the cook's own report at the same place in
+     the item worktree, where a cook whose shell started in the worktree may have written it.
+     Run exactly this one command, unchanged apart from the validator path rule above:
+       ${recoverCopyCommand(reportPath, reportCopy, 'report')}
+     When it prints a recovered: line, the validator already passed that copy, so use it
+     instead of rebuilding it: run the validator on ${reportPath} again, write no
+     reconstruction, put the recovered: line in your detail, and go on. When it prints
+     anything else, handle the report as below.
+` : ''}   - Report missing or invalid: ${reportReconstruction
+       ? `if the file exists but is invalid, first move it aside so the cook's own text survives. Run exactly this one command, unchanged; it picks ${reportPath}.invalid, or ${reportPath}.invalid-<n> with the next free n when an earlier rebuild already took that name:\n       if [ -e '${reportPath}' ]; then k='${reportPath}.invalid'; n=2; while [ -e "$k" ]; do k='${reportPath}.invalid-'"$n"; n=$((n + 1)); done; mv '${reportPath}' "$k" && echo "kept: $k"; fi\n     Then write the block below to ${reportPath}, since the cook returned this report but never wrote a valid file, and put the line \`reconstructed_by: steward\` inside its frontmatter so a later reader can tell it was recovered from a return value rather than written by the cook itself. A report records what happened; it does not authorize anything, which is why recovering one is safe where recovering a verdict is not. Then continue.\n\nREPORT RECONSTRUCTION:\n${reportReconstruction}`
+       : `no structured cook data was handed to you for self-healing, so treat that as the artifact-missing outcome: do NOT land, return ok: false with detail naming the missing or invalid artifact and the validator's line.`}
    If either check already passed (the validator printed its ok line), skip its
    write — never overwrite a valid artifact with a reconstruction. If you wrote either
    reconstruction this run, name the path(s) you wrote in reconstructed (an array)
@@ -515,7 +531,12 @@ order and stop at the first failure.
 4. Capture the landed SHA range from step 3 (the tip before and after) — you'll
    return it.
 
-5. Update this item's status line in ${A.dishDir}/PLAN.md to \`status: done\`.
+5. Update this item's status line in ${DISH_DIR}/PLAN.md to \`status: done\`.${reportReconstruction ? `
+   If you wrote the report reconstruction in step 1b, the same edit adds
+   reports/${reportPath.split('/').pop()} to this item's reconstructed: list: inside the brackets when
+   the line already has reconstructed: [...], otherwise as
+   \`, reconstructed: [reports/${reportPath.split('/').pop()}]\` just before the line's closing }.
+   brigade-validate fails a rebuilt report that its done item does not list.` : ''}
    Before writing, assert the old status-line string for this item occurs exactly once
    in the file. If it occurs zero times or more than once, fail loudly and return
    ok: false rather than guessing which line to change.
@@ -563,14 +584,37 @@ const verdictAccepts = (verdictResult) => (verdictResult && verdictResult.trivia
   ? 'verdict: PASS, or verdict: FAIL together with trivial_only: true'
   : 'verdict: PASS')
 
+// The same dish file inside the item worktree, or null when the dish dir is not inside the repo.
+// An agent whose shell started in the worktree and wrote the dish path as a relative path put
+// its file here, so a valid one here is the agent's own work and can be copied over.
+const worktreeCopyOf = (worktreePath, dishPath) => {
+  const root = String(A.repoRoot || '').replace(/\/+$/, '')
+  return root && typeof dishPath === 'string' && dishPath.startsWith(`${root}/`) ? worktreePath + dishPath.slice(root.length) : null
+}
+
+// One shell line that copies a worktree copy to the dish path, only when the dish path holds no
+// file and the validator prints its clean ok line for the copy. noclobber keeps it from writing
+// over a file that turns up in between. It prints "recovered: <copy>" when it copied.
+const recoverCopyCommand = (dishPath, copy, doc) => {
+  const dir = dishPath.replace(/\/[^/]*$/, '')
+  return `if [ ! -e '${dishPath}' ] && [ -f '${copy}' ] && ${VALIDATOR} '${copy}' | grep -q '^ok .*(${doc})$'; then mkdir -p '${dir}' && (set -o noclobber; cat '${copy}' > '${dishPath}') && echo 'recovered: ${copy}'; else echo 'no worktree copy used'; fi`
+}
+
 // Checks that the inspector's verdict file is really on disk before anything lands. The
 // workflow cannot read files itself, so a steward runs two commands and hands back their
 // output word for word; the workflow then judges that output itself (judgeVerdictProbe), so
 // no model is reading validator text to decide whether a verdict counts.
-const verdictProbePrompt = (verdictPath) => `
-You are the Steward checking that an inspector's verdict file is on disk. You only look:
+const verdictProbePrompt = (verdictPath, verdictCopy) => `
+You are the Steward checking that an inspector's verdict file is on disk. You only look:${verdictCopy ? `
+apart from the one copy the first command below may make,` : ''}
 never create, edit, move or delete any file.
-
+${verdictCopy ? `
+First run exactly this one command, unchanged apart from the validator path rule below. When
+the verdict is not at its path but a copy that brigade-validate accepts sits at the same place
+in the item worktree, where an inspector whose shell started in the worktree wrote it, it
+copies that file over so the verdict is not counted missing:
+  ${recoverCopyCommand(verdictPath, verdictCopy, 'verdict')}
+` : ''}
 Run these two commands:
   awk 'NR==1 && /^---$/ {f=1; print; next} f {print} f && /^---$/ {exit}' '${verdictPath}'
   ${VALIDATOR} --json '${verdictPath}'
@@ -582,7 +626,8 @@ Return:
 - validatorOutput: the validator's stdout exactly as printed, unedited and unsummarized, or ""
   when it printed nothing. Do not interpret it; the workflow does.
 - valid: your own reading, true only when the validator's JSON says ok: true.
-- detail: one line saying what you saw, including any error from either command.
+- detail: one line saying what you saw, including any error from either command.${verdictCopy ? `
+  When the first command printed a recovered: line, start detail with that line exactly.` : ''}
 `
 
 // Lines of a frontmatter block with trailing comments dropped, for exact key matches.
@@ -786,7 +831,7 @@ const RESOURCE_POLL_MINUTES = Math.min(5, LEASE_WAIT_MINUTES)
 const COORD = A.validator
   ? `'${String(A.validator).replace(/\/[^/]*$/, '')}/brigade-coord'`
   : '"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord"'
-const resourceRunDir = (item) => `${A.dishDir}/runs/${item.slug}`
+const resourceRunDir = (item) => `${DISH_DIR}/runs/${item.slug}`
 const sameDir = (a, b) => String(a || '').replace(/\/+$/, '') === String(b || '').replace(/\/+$/, '')
 
 function planBudgets() {
@@ -1212,7 +1257,7 @@ const championSeed = (item) => {
   return h
 }
 
-const championDir = (item) => A.dishDir + '/compare/' + item.slug
+const championDir = (item) => DISH_DIR + '/compare/' + item.slug
 
 const championPreparePrompt = (item, spec) => {
   const c = item.champion
@@ -1221,7 +1266,7 @@ const championPreparePrompt = (item, spec) => {
 You are the Steward sealing the pairing for a blind champion review. Run exactly this command,
 once, and change nothing else:
 
-  ${CHAMPION_BIN} prepare --dish-dir ${championQuote(A.dishDir)} --item ${championQuote(item.slug)} --target ${championQuote(c.target)} --challenger ${championQuote(c.challenger)} --challenger-pack ${championQuote(c.challengerPack)} --bar ${championQuote(c.bar)} --metrics ${championQuote(c.metrics)} --seed ${championSeed(item)} --out ${championQuote(championDir(item) + '/pairing.json')}${labels} --json
+  ${CHAMPION_BIN} prepare --dish-dir ${championQuote(DISH_DIR)} --item ${championQuote(item.slug)} --target ${championQuote(c.target)} --challenger ${championQuote(c.challenger)} --challenger-pack ${championQuote(c.challengerPack)} --bar ${championQuote(c.bar)} --metrics ${championQuote(c.metrics)} --seed ${championSeed(item)} --out ${championQuote(championDir(item) + '/pairing.json')}${labels} --json
 
 If CLAUDE_PLUGIN_ROOT is empty in your shell, use ${A.repoRoot}/scripts/brigade-champion when that exists.
 It prints one JSON object. Copy its gates, gateDetail, champion, pairing, pairs and missingLabel
@@ -1270,7 +1315,7 @@ const championPromotePrompt = (item, review) => {
   const c = item.champion
   // Resource names are lowercase letters, digits, dots, dashes and underscores, so no colon.
   const lease = championQuote('champion.' + String(c.target).toLowerCase().replace(/[^a-z0-9._-]/g, '-'))
-  const decision = championQuote(A.dishDir + '/champions/' + c.target + '-decision.json')
+  const decision = championQuote(DISH_DIR + '/champions/' + c.target + '-decision.json')
   return `
 You are the Steward recording a champion review. The land lock is already held for you. Run these
 steps in order and change nothing else:
@@ -1281,7 +1326,7 @@ steps in order and change nothing else:
 2. Decide:
      ${CHAMPION_BIN} decide --pairing ${championQuote(review.pairing || championDir(item) + '/pairing.json')} --verdicts ${championQuote(championDir(item) + '/verdicts')} --bar ${championQuote(c.bar)} --metrics ${championQuote(c.metrics)} --target ${championQuote(c.target)} --json > ${decision}
 3. Record (it promotes only a WIN and keeps the previous champion as superseded):
-     ${CHAMPION_BIN} record --dish-dir ${championQuote(A.dishDir)} --decision ${decision} --judge ${championQuote(review.judge)} --judge-validated ${review.judgeValidated ? 'true' : 'false'}
+     ${CHAMPION_BIN} record --dish-dir ${championQuote(DISH_DIR)} --decision ${decision} --judge ${championQuote(review.judge)} --judge-validated ${review.judgeValidated ? 'true' : 'false'}
 4. Always release the lease, even when step 2 or 3 failed:
      ${COORD_BIN} res-release ${lease} ${championQuote(dishSlug())}
 
@@ -1435,8 +1480,10 @@ async function runItem(item, promises) {
   const workspace = makeWorkspace(item)
   const worktreePath = workspace.path
   const branch = workspace.branch
-  const reportPath = `${A.dishDir}/reports/${item.slug}-cook.md`
-  const verdictPath = `${A.dishDir}/reports/${item.slug}-verdict.md`
+  const reportPath = `${DISH_DIR}/reports/${item.slug}-cook.md`
+  const verdictPath = `${DISH_DIR}/reports/${item.slug}-verdict.md`
+  const reportCopy = worktreeCopyOf(worktreePath, reportPath)
+  const verdictCopy = worktreeCopyOf(worktreePath, verdictPath)
   const { ladder, inspector } = routeFor(item)
 
   const attempts = []
@@ -1574,7 +1621,10 @@ async function runItem(item, promises) {
     // Asks a steward for the raw output of reading the verdict file and validating it, and
     // judges that output here. Anything short of a clear hit is a miss of some kind.
     const probeVerdict = async (passed) => {
-      const probe = await stewardAgent(`probe:${item.slug}:${i}`, 'Inspect', verdictProbePrompt(verdictPath), SCHEMA_VERDICT_PROBE)
+      const probe = await stewardAgent(`probe:${item.slug}:${i}`, 'Inspect', verdictProbePrompt(verdictPath, verdictCopy), SCHEMA_VERDICT_PROBE)
+      if (verdictCopy && probe && typeof probe.detail === 'string' && probe.detail.includes(`recovered: ${verdictCopy}`)) {
+        blog('steward', `recovered ${item.slug}'s verdict from the item worktree: ${verdictCopy} copied to ${verdictPath}`)
+      }
       const judged = judgeVerdictProbe(probe, passed)
       blog('inspector', `verdict file ${judged.state} for ${item.slug} attempt ${i + 1}: ${judged.detail}`)
       return judged
@@ -1686,6 +1736,10 @@ async function runItem(item, promises) {
       SCHEMA_STEWARD_RETURN,
     ), item, champion))
 
+    // The steward copied the cook's own report over from the item worktree instead of rebuilding it.
+    if (reportCopy && landResult && typeof landResult.detail === 'string' && landResult.detail.includes(`recovered: ${reportCopy}`)) {
+      blog('steward', `recovered ${item.slug}'s report from the item worktree: ${reportCopy} copied to ${reportPath}, no rebuild`)
+    }
     if (!landResult || !landResult.ok) {
       status = 'rework-needed'
       blockedReason = landResult ? landResult.detail : 'steward-land returned no result'
@@ -1722,11 +1776,11 @@ async function runItem(item, promises) {
     status,
     attempts,
     landedRange,
-    reportPath,
-    verdictPath,
+    reportPath: callerPath(reportPath),
+    verdictPath: callerPath(verdictPath),
     findings: findingsHistory.flatMap((round) => round.findings),
     blockedReason,
-    reconstructed,
+    reconstructed: reconstructed.map(callerPath),
   }
 }
 
@@ -1771,14 +1825,14 @@ function proxyLadder(item) {
 const proxyRecipeSha = (item) => item.recipe_sha256 || item.recipeSha256 || null
 // The recipe path as the proxy should open it: plans write it relative to the repo.
 const proxyRecipePath = (item) => (String(item.recipe || '').startsWith('/') ? item.recipe : A.repoRoot + '/' + item.recipe)
-const proxyRunsDir = () => A.dishDir + '/runs'
+const proxyRunsDir = () => DISH_DIR + '/runs'
 // Which rung to launch: item.attempt is 1-based and set by the planner after a failed run.
 const proxyRung = (item) => (Number.isInteger(item.attempt) && item.attempt > 0 ? item.attempt - 1 : 0)
 // A fresh run folder for one launch, named from the item, the run's stamp and the rung, so a
 // relaunch on the next rung never reuses a folder and the same args always give the same name.
 const proxyRunDir = (item) => proxyRunsDir() + '/' + item.slug + '-' + String(A.now || 'now').replace(/[^0-9A-Za-z]/g, '') + '-a' + (proxyRung(item) + 1)
-const recordedRunDir = (item) => item.runDir || item.run_dir || null
-const RESUME = A && Array.isArray(A.resume) ? A.resume.map((dir) => String(dir).replace(/\/+$/, '')) : []
+const recordedRunDir = (item) => onDisk(item.runDir || item.run_dir || null)
+const RESUME = A && Array.isArray(A.resume) ? A.resume.map((dir) => onDisk(String(dir).replace(/\/+$/, ''))) : []
 // The run folder this call resumes for an item, if any: the item's recorded folder, or a folder
 // directly under runs/ named for the item.
 function resumeDirFor(item) {
@@ -1871,12 +1925,12 @@ const SCHEMA_PROXY_RETURN = { type: 'object', required: ['status', 'runDir', 'de
 
 const proxyEntry = (item, status, fields) => ({
   ...emptyLedgerEntry(item.slug, status, fields.blockedReason || null),
-  runDir: fields.runDir || null,
+  runDir: callerPath(fields.runDir) || null,
   runState: fields.runState || null,
   nextAttempt: fields.nextAttempt != null ? fields.nextAttempt : null,
   attempts: fields.attempts || [],
-  reportPath: fields.reportPath || null,
-  verdictPath: fields.verdictPath || null,
+  reportPath: callerPath(fields.reportPath) || null,
+  verdictPath: callerPath(fields.verdictPath) || null,
   findings: fields.findings || [],
 })
 
@@ -1922,8 +1976,8 @@ async function launchProxyJob(item, ladder, rung, agentType) {
 }
 
 async function resumeProxyJob(item, ladder, rung, agentType, runDir) {
-  const reportPath = A.dishDir + '/reports/' + item.slug + '-proxy.md'
-  const verdictPath = A.dishDir + '/reports/' + item.slug + '-verdict.md'
+  const reportPath = DISH_DIR + '/reports/' + item.slug + '-proxy.md'
+  const verdictPath = DISH_DIR + '/reports/' + item.slug + '-verdict.md'
   blog('cook', 'resume ' + item.slug + ': job attempt ' + (rung + 1) + ' (' + agentType + ') from ' + runDir)
   const out = await stewardAgent('proxy-resume:' + item.slug + ':' + rung, 'Cook',
     withPromptOverrides(proxyResumePrompt(item, runDir, reportPath), extrasFor(item).proxy), SCHEMA_PROXY_RETURN, agentType, null)
@@ -2025,7 +2079,7 @@ const eventsAppendPrompt = () => `
 You are the Steward writing this run's event log. Run exactly this command, once, and change
 nothing else:
 
-node -e '${EVENTS_SCRIPT}' ${shellQuote(`${A.dishDir}/events.jsonl`)} ${shellQuote(EVENTS_SINK)} <<'BRIGADE_EVENTS_EOF'
+node -e '${EVENTS_SCRIPT}' ${shellQuote(`${DISH_DIR}/events.jsonl`)} ${shellQuote(EVENTS_SINK)} <<'BRIGADE_EVENTS_EOF'
 ${EVENTS.map((line) => JSON.stringify(line)).join('\n')}
 BRIGADE_EVENTS_EOF
 

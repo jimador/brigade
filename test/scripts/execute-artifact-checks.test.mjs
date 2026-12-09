@@ -113,7 +113,7 @@ test('E2: the land prompt validates the verdict and the report and reads the ok 
   assert.match(text, /The same goes for the report with \(report\)/)
   assert.match(text, /handle an invalid artifact exactly like a missing one/)
   assert.match(text, /Verdict missing or invalid: do NOT land, and do NOT write a verdict/)
-  assert.match(text, /Report missing or invalid: if the file exists but is invalid, first copy it to \S+a-cook\.md\.invalid/)
+  assert.match(text, /Report missing or invalid: if the file exists but is invalid, first move it aside so the cook's own text survives\. Run exactly this one command, unchanged; it picks \S+a-cook\.md\.invalid/)
   assert.match(text, /If CLAUDE_PLUGIN_ROOT is empty in your shell/)
   assert.match(text, /never judge the file by eye/)
   // The validate calls come in step 1b, before anything is rebased or landed.
