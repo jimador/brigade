@@ -48,7 +48,7 @@ review, `/brigade:roadmap` for planning an initiative across many tickets, and
 
 | Role | Runs as | Job |
 | --- | --- | --- |
-| Planner | the session itself | intake, decomposition, dispatch, merge coordination, ticket updates. Never implements, never explores |
+| Planner | the session itself | intake, decomposition, dispatch, merge coordination, ticket updates. Never implements; reads code only when that costs less than a scout |
 | Scout | `brigade-scout` | answers one focused codebase question with a compact brief |
 | Cook | `brigade-cook` | implements exactly one work packet in its own worktree |
 | Heavy cook | `brigade-cook-heavy` | the same contract, for hard packets and rework after a FAIL |
@@ -180,8 +180,9 @@ subagent. Its matcher names each agent type in full, because a matcher containin
 scope colon compiles to an unanchored pattern where a shorter name would swallow a longer one.
 
 A **PostToolUse** hook (`hooks/turn-budget.mjs`) counts a running Brigade subagent's tool
-calls and warns it twice as it nears `maxTurns`, so it wraps up and reports instead of
-stopping silently. The `budgets` config key tunes it. Contract-first planning rides the same
+calls, tells it its budget on the first call, and warns it twice as it nears `maxTurns`, so it
+wraps up and reports instead of stopping silently. The `budgets` config key tunes it.
+Contract-first planning rides the same
 rails: an item marked `contract: true` owns its paths, and `brigade-scope` checks every later
 item's diff against them.
 
