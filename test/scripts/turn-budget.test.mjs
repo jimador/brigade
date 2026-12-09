@@ -19,6 +19,9 @@
 //   L1 calls that overlap for one agent are all counted, and the start notice goes out exactly once
 //   L2 a lock held by a live process makes the hook give up within its wait: exit 0, no output, no state written
 //   L3 a lock left behind by a killed process (older than 10 seconds) is cleared, and the hook carries on
+//   L4 when several calls find the same stale lock at once, only one clears it: one start notice, nothing lost
+//   L5 a call that saw a lock stale never deletes a fresh lock someone took after that sighting
+//   L6 a reclaim lock left behind by a killed call is cleared, so a stale lock can still be cleared
 //   C1 a user-level clone agent named in the config's models map gets the notice and warnings, sized from its own file
 //   C2 a project-level clone file wins over the user-level one
 //   C3 CLAUDE_CONFIG_DIR, when set, is where the user-level clone file is looked up
@@ -226,11 +229,16 @@ test('I1 an unwritable counter directory exits 0 with no output', () => {
   assert.deepEqual(spoke, {})
 })
 
+// Makes each hook wait 200 ms between finding the lock stale and clearing it, so every call that
+// saw the stale lock still acts on that old sighting after another call has taken a fresh lock.
+// Without it the gap between the check and the clear is too short to hit.
+const RECLAIM_ENV = { BRIGADE_TURN_BUDGET_TEST_RECLAIM_PAUSE_MS: '200' }
+
 // Starts one hook process without waiting for it, so several can overlap.
-function fireAsync(env, input) {
+function fireAsync(env, input, extraEnv = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [HOOK], {
-      env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: ROOT, CLAUDE_PLUGIN_DATA: env.data },
+      env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: ROOT, CLAUDE_PLUGIN_DATA: env.data, ...extraEnv },
     })
     let out = ''
     child.stdout.on('data', (d) => { out += d })
@@ -282,6 +290,68 @@ test('L3 a lock older than 10 seconds is cleared and the start notice still goes
   const r = fire(env, cook('stale'))
   assert.equal(r.status, 0)
   assert.match(context(r.out), /^Turns available:/)
+})
+
+test('L4 eight calls that all find the same stale lock clear it once, send one start notice and count to 8', async () => {
+  const env = setup()
+  const dir = path.join(env.data, 'turn-budget')
+  fs.mkdirSync(dir, { recursive: true })
+  // One burst hits the bad interleaving only some of the time, so run a few, each for a fresh agent.
+  for (let round = 1; round <= 5; round++) {
+    const id = `reclaim${round}`
+    const lock = path.join(dir, `${id}.lock`)
+    fs.writeFileSync(lock, '12345\n')
+    // Start all eight while the lock still looks live, so they sit polling it together. Then age it
+    // 60 seconds, as if its owner had been killed: every call notices within one 20 ms poll.
+    const calls = Array.from({ length: 8 }, () => fireAsync(env, cook(id), RECLAIM_ENV))
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const old = new Date(Date.now() - 60_000)
+    fs.utimesSync(lock, old, old)
+    const results = await Promise.all(calls)
+    for (const r of results) assert.equal(r.status, 0)
+    const notices = results.filter((r) => r.out && context(r.out).startsWith('Turns available:'))
+    assert.equal(notices.length, 1, `round ${round}: start notices`)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8')).count, 8, `round ${round}: count`)
+  }
+})
+
+test('L5 a call acting on an old sighting of a stale lock leaves a lock taken since then alone', async () => {
+  const env = setup()
+  const dir = path.join(env.data, 'turn-budget')
+  fs.mkdirSync(dir, { recursive: true })
+  const lock = path.join(dir, 'late.lock')
+  fs.writeFileSync(lock, '12345\n')
+  const old = new Date(Date.now() - 60_000)
+  fs.utimesSync(lock, old, old)
+  // This call sees the stale lock, then waits a second before clearing it.
+  const call = fireAsync(env, cook('late'), { BRIGADE_TURN_BUDGET_TEST_RECLAIM_PAUSE_MS: '1000' })
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  // Meanwhile another process clears the stale lock and takes a fresh one of its own.
+  fs.rmSync(lock)
+  fs.writeFileSync(lock, '23456\n', { flag: 'wx' })
+  const mine = fs.statSync(lock).ino
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  // Past the waiting call's pause, the fresh lock must still be the one this test took.
+  assert.ok(fs.existsSync(lock) && fs.statSync(lock).ino === mine, 'the fresh lock was deleted')
+  fs.rmSync(lock)
+  const r = await call
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), /^Turns available:/)
+})
+
+test('L6 a reclaim lock left behind by a killed call is cleared too, so a stale lock still goes', () => {
+  const env = setup()
+  const dir = path.join(env.data, 'turn-budget')
+  fs.mkdirSync(dir, { recursive: true })
+  const old = new Date(Date.now() - 60_000)
+  for (const name of ['stuck.lock', 'stuck.reclaim']) {
+    fs.writeFileSync(path.join(dir, name), '12345\n')
+    fs.utimesSync(path.join(dir, name), old, old)
+  }
+  const r = fire(env, cook('stuck'))
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), /^Turns available:/)
+  assert.equal(fs.existsSync(path.join(dir, 'stuck.reclaim')), false)
 })
 
 // Writes an agent file with the given maxTurns into <dir>/agents/<name>.md.

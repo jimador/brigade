@@ -87,6 +87,48 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 
 const LOCK_WAIT_MS = 2000
 const LOCK_STALE_MS = 10000
+// Test-only: how long a hook waits between finding a lock stale and clearing it. The tests set it
+// so that several calls all see the same stale lock before any of them clears it, which is the
+// moment a careless reclaim goes wrong. Real runs never set it, so it is zero.
+const RECLAIM_PAUSE_MS = Number(process.env.BRIGADE_TURN_BUDGET_TEST_RECLAIM_PAUSE_MS) || 0
+
+// True when the lock was last touched long enough ago that its owner must be gone. The real work
+// takes milliseconds, so a lock this old was left by a process that was killed while holding it.
+function isStale(file) {
+  try { return Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS } catch { return false }
+}
+
+// Clears a lock its owner left behind, without ever clearing a lock someone took a moment ago.
+// Clearing needs care because of what happens when two calls both see the same old lock: the first
+// clears it and takes a fresh one, and if the second then clears by name on its old sighting, it
+// deletes that fresh lock and both calls update the count at once. So a call only clears the lock
+// while holding a second, short-lived lock, <id>.reclaim, and looks at the lock again under it: it
+// goes only if it is still old. Nobody can take a fresh lock while the old one is still in place,
+// and nobody else clears it while this call holds the reclaim lock, so what gets removed is the old
+// lock just looked at. Returns true when this call did the check, false when another call is doing
+// it, and null when the reclaim lock can't be made at all.
+function reclaim(lock) {
+  const guard = path.join(path.dirname(lock), path.basename(lock, '.lock') + '.reclaim')
+  let fd
+  try {
+    fd = fs.openSync(guard, 'wx')
+  } catch (err) {
+    if (err.code !== 'EEXIST') return null
+    // A reclaim takes microseconds, so a reclaim lock this old was left by a call killed halfway
+    // through one. Clear it, or this agent's lock could never be cleared again. This clear goes by
+    // name, but it can only go wrong after a kill inside that tiny window, and the caller waits a
+    // poll before it tries for the reclaim lock again.
+    if (isStale(guard)) fs.rmSync(guard, { force: true })
+    return false
+  }
+  try {
+    if (isStale(lock)) fs.rmSync(lock, { force: true })
+    return true
+  } finally {
+    fs.closeSync(fd)
+    fs.rmSync(guard, { force: true })
+  }
+}
 
 // Runs fn while holding <id>.lock, a file that only one process can create. When an agent makes
 // several tool calls at once, Claude Code starts one hook process per call, and without the lock
@@ -102,16 +144,15 @@ function withLock(lock, fn) {
       break
     } catch (err) {
       if (err.code !== 'EEXIST') return false
-      // A lock this old was left by a process that was killed while holding it, since the real
-      // work takes milliseconds. Clear it once; if it comes back, someone live has it.
-      if (!clearedStale) {
-        try {
-          if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
-            clearedStale = true
-            fs.rmSync(lock, { force: true })
-            continue
-          }
-        } catch { /* it went away on its own; just try again */ }
+      // Try to clear a stale lock once; if a lock comes back after that, someone live has it.
+      if (!clearedStale && isStale(lock)) {
+        if (RECLAIM_PAUSE_MS) pause(RECLAIM_PAUSE_MS)
+        const checked = reclaim(lock)
+        if (checked === null) return false
+        if (checked) {
+          clearedStale = true
+          continue
+        }
       }
       if (Date.now() > until) return false
       pause(20)
