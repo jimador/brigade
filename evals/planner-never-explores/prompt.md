@@ -1,6 +1,6 @@
 ---
 name: planner-never-explores
-description: The planner researches through scouts instead of reading source files itself.
+description: The planner researches a fresh ticket through scouts instead of reading its way through the source.
 tags: [planner]
 runs: 1
 max_turns: 14
