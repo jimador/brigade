@@ -19,6 +19,14 @@
 //   L1 calls that overlap for one agent are all counted, and the start notice goes out exactly once
 //   L2 a lock held by a live process makes the hook give up within its wait: exit 0, no output, no state written
 //   L3 a lock left behind by a killed process (older than 10 seconds) is cleared, and the hook carries on
+//   C1 a user-level clone agent named in the config's models map gets the notice and warnings, sized from its own file
+//   C2 a project-level clone file wins over the user-level one
+//   C3 CLAUDE_CONFIG_DIR, when set, is where the user-level clone file is looked up
+//   C4 an agent type the models map does not name stays silent, even with an agent file
+//   C5 a configured clone with no agent file stays silent with exit 0
+//   C6 the first call's coverage decision is kept in the agent's state, so a later config change does not flip it
+//   C7 a brigade: agent never asks the config for the models map
+//   C8 a config that answers with bad JSON leaves a clone silent with exit 0
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -41,11 +49,11 @@ function setup({ config = null, brigadeDir = true } = {}) {
   return { project, home, data: path.join(base, 'data'), base }
 }
 
-function fire(env, input, { raw = null, pluginRoot = ROOT } = {}) {
+function fire(env, input, { raw = null, pluginRoot = ROOT, extraEnv = {} } = {}) {
   const r = spawnSync(process.execPath, [HOOK], {
     input: raw ?? JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', cwd: env.project, ...input }),
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_DATA: env.data },
+    env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_DATA: env.data, ...extraEnv },
   })
   return { status: r.status, out: r.stdout, err: r.stderr }
 }
@@ -274,6 +282,113 @@ test('L3 a lock older than 10 seconds is cleared and the start notice still goes
   const r = fire(env, cook('stale'))
   assert.equal(r.status, 0)
   assert.match(context(r.out), /^Turns available:/)
+})
+
+// Writes an agent file with the given maxTurns into <dir>/agents/<name>.md.
+function agentFile(dir, name, maxTurns) {
+  fs.mkdirSync(path.join(dir, 'agents'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'agents', `${name}.md`), `---\nname: ${name}\nmaxTurns: ${maxTurns}\n---\nbody\n`)
+}
+
+// Like run, but passes options through to fire.
+function runWith(env, input, n, opts) {
+  const spoke = {}
+  for (let i = 1; i <= n; i++) {
+    const r = fire(env, input, opts)
+    assert.equal(r.status, 0)
+    if (r.out) spoke[i] = r.out
+  }
+  return spoke
+}
+
+const clone = (id = 'clone1', type = 'acme-scout-clone') => ({ agent_id: id, agent_type: type })
+
+test('C1 a configured clone gets the same notice and warnings as a plugin agent with its maxTurns', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const spoke = run(env, clone(), 20)
+  assert.equal(context(spoke[1]), 'Turns available: this run has 20 turns. A wrap-up warning comes at turn 15 and a final one at turn 17. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.')
+
+  // A plugin agent with maxTurns 20 speaks at exactly the same calls.
+  const root = path.join(env.base, 'plugin')
+  agentFile(root, 'twenty', 20)
+  const plugin = runWith(env, { agent_id: 'p20', agent_type: 'brigade:twenty' }, 20, { pluginRoot: root })
+  assert.deepEqual(Object.keys(spoke), Object.keys(plugin))
+  assert.deepEqual(Object.keys(spoke), ['1', '15', '17'])
+  assert.match(context(spoke[15]), /^Turn budget: you have used 15 of 20 turns\./)
+  assert.equal(context(spoke[17]), 'Final turns: write your report or brief now and stop.')
+  const lines = stateLines(env).filter((l) => l.agent_id === 'clone1')
+  assert.deepEqual(lines.map((l) => [l.event, l.count, l.agent_type]), [['soft', 15, 'acme-scout-clone'], ['final', 17, 'acme-scout-clone']])
+})
+
+test('C2 a project-level clone file wins over the user-level one', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  agentFile(path.join(env.project, '.claude'), 'acme-scout-clone', 12)
+  const spoke = run(env, clone(), 1)
+  assert.match(context(spoke[1]), /^Turns available: this run has 12 turns\./)
+})
+
+test('C3 CLAUDE_CONFIG_DIR is where the user-level clone file is found', () => {
+  const env = setup({ config: { models: { cook: 'acme-cook-clone' } } })
+  agentFile(path.join(env.home, '.claude'), 'acme-cook-clone', 20)
+  const configDir = path.join(env.base, 'claude-config')
+  agentFile(configDir, 'acme-cook-clone', 16)
+  const spoke = runWith(env, clone('c16', 'acme-cook-clone'), 1, { extraEnv: { CLAUDE_CONFIG_DIR: configDir } })
+  assert.match(context(spoke[1]), /^Turns available: this run has 16 turns\./)
+})
+
+test('C4 an agent type the config does not name stays silent, even with an agent file', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  agentFile(path.join(env.home, '.claude'), 'acme-other', 20)
+  assert.deepEqual(run(env, clone('o1', 'acme-other'), 5), {})
+  assert.deepEqual(stateLines(env), [])
+})
+
+test('C5 a configured clone with no agent file stays silent with exit 0', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  assert.deepEqual(run(env, clone(), 20), {})
+})
+
+test("C6 the first call's decision sticks: a clone named in the config later stays silent", () => {
+  const env = setup()
+  agentFile(path.join(env.home, '.claude'), 'acme-late', 20)
+  assert.deepEqual(run(env, clone('late1', 'acme-late'), 1), {})
+  fs.writeFileSync(path.join(env.project, 'brigade.config.json'), JSON.stringify({ models: { scout: 'acme-late' } }))
+  assert.deepEqual(run(env, clone('late1', 'acme-late'), 5), {})
+  const saved = JSON.parse(fs.readFileSync(path.join(env.data, 'turn-budget', 'late1.json'), 'utf8'))
+  assert.equal(saved.maxTurns, null)
+  // A fresh agent of the same type is covered now, so the silence above came from the saved decision.
+  assert.match(context(fire(env, clone('late2', 'acme-late')).out), /^Turns available: this run has 20 turns\./)
+})
+
+// A fake plugin root whose brigade-config appends the key it was asked for to calls.log and
+// prints the given text.
+function fakePlugin(env, output) {
+  const root = path.join(env.base, 'fake-plugin')
+  agentFile(root, 'twenty', 20)
+  fs.mkdirSync(path.join(root, 'scripts'), { recursive: true })
+  const log = path.join(env.base, 'calls.log')
+  fs.writeFileSync(path.join(root, 'scripts', 'brigade-config'),
+    `const fs = require('node:fs')\nfs.appendFileSync(${JSON.stringify(log)}, process.argv[3] + '\\n')\nprocess.stdout.write(${JSON.stringify(output)})\n`)
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [])
+  return { root, calls }
+}
+
+test('C7 a brigade: agent never asks the config for the models map', () => {
+  const env = setup()
+  const { root, calls } = fakePlugin(env, JSON.stringify({ value: {} }))
+  const spoke = runWith(env, { agent_id: 'p1', agent_type: 'brigade:twenty' }, 3, { pluginRoot: root })
+  assert.deepEqual(Object.keys(spoke), ['1'])
+  assert.deepEqual(calls(), ['budgets'])
+})
+
+test('C8 a config that answers with bad JSON leaves a clone silent with exit 0', () => {
+  const env = setup()
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const { root, calls } = fakePlugin(env, 'not json')
+  assert.deepEqual(runWith(env, clone(), 5, { pluginRoot: root }), {})
+  assert.deepEqual(calls(), ['models'])
 })
 
 test('doctor rejects out-of-range budgets', () => {

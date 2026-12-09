@@ -11,6 +11,11 @@
 // Every brigade: agent whose file sets maxTurns is covered, the busser (brigade:brigade-busser)
 // included, with no list to keep in step.
 //
+// A user-level or project-level clone that the config's models map names for a role (say a
+// sonnet scout clone) is covered too, sized from its own agent file. Claude Code reports such an
+// agent by its bare name, with no brigade: prefix. Whether an agent is covered is settled on its
+// first call and kept in its state, so the config lookup runs once per agent, not per tool call.
+//
 // Claude Code only. Codex hook parity is unverified.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -22,22 +27,54 @@ const DEFAULTS = { enabled: true, softFraction: 0.75, finalReserve: 3 }
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT ||
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-function maxTurnsFor(agentType) {
-  const name = agentType.slice('brigade:'.length)
-  if (!/^[A-Za-z0-9_-]+$/.test(name)) return null
-  const text = fs.readFileSync(path.join(PLUGIN_ROOT, 'agents', `${name}.md`), 'utf8')
+const NAME = /^[A-Za-z0-9_-]+$/
+
+// Reads the maxTurns line from an agent file's front matter. Null when the file is missing or
+// has no such line.
+function maxTurnsIn(file) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch { return null }
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
   const m = front && /^maxTurns:\s*(\d+)\s*$/m.exec(front[1])
   return m ? Number(m[1]) : null
 }
 
+function maxTurnsFor(agentType) {
+  const name = agentType.slice('brigade:'.length)
+  if (!NAME.test(name)) return null
+  return maxTurnsIn(path.join(PLUGIN_ROOT, 'agents', `${name}.md`))
+}
+
+// Asks brigade-config for one merged setting and returns its value. Throws on any failure,
+// including a slow config, so callers decide what silence means.
+function configValue(key, cwd) {
+  const raw = execFileSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', 'brigade-config'), 'get', key, '--json'], {
+    env: { ...process.env, BRIGADE_PROJECT_DIR: cwd }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+  })
+  return JSON.parse(raw).value
+}
+
+// The maxTurns of a clone agent, or null when it isn't one. A clone counts only when the models
+// map names it for some role, so any other agent (a general-purpose helper, another plugin's
+// agent) stays silent. Its file is looked up in the project first, then in the user's Claude
+// config folder, and the first one with a maxTurns line wins.
+function cloneMaxTurns(name, cwd) {
+  try {
+    const models = configValue('models', cwd)
+    if (!models || typeof models !== 'object' || !Object.values(models).includes(name)) return null
+  } catch { return null }
+  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
+  for (const dir of [path.join(cwd, '.claude'), configDir]) {
+    const turns = maxTurnsIn(path.join(dir, 'agents', `${name}.md`))
+    if (turns) return turns
+  }
+  return null
+}
+
 function readBudgets(cwd) {
   const out = { ...DEFAULTS }
   try {
-    const raw = execFileSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', 'brigade-config'), 'get', 'budgets', '--json'], {
-      env: { ...process.env, BRIGADE_PROJECT_DIR: cwd }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
-    })
-    const v = JSON.parse(raw).value || {}
+    const v = configValue('budgets', cwd) || {}
     if (typeof v.enabled === 'boolean') out.enabled = v.enabled
     if (typeof v.softFraction === 'number' && v.softFraction > 0 && v.softFraction < 1) out.softFraction = v.softFraction
     if (Number.isInteger(v.finalReserve) && v.finalReserve >= 1) out.finalReserve = v.finalReserve
@@ -97,8 +134,11 @@ const readState = (file) => {
 function main() {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'))
   const { agent_id: id, agent_type: type } = input
-  if (!id || typeof id !== 'string' || typeof type !== 'string' || !type.startsWith('brigade:')) return
-  if (!/^[A-Za-z0-9_-]+$/.test(id)) return
+  if (!id || typeof id !== 'string' || typeof type !== 'string') return
+  const plugin = type.startsWith('brigade:')
+  // Anything else is a clone candidate only when it is a bare agent name.
+  if (!plugin && !NAME.test(type)) return
+  if (!NAME.test(id)) return
   const cwd = input.cwd || process.cwd()
 
   const dir = path.join(process.env.CLAUDE_PLUGIN_DATA || os.tmpdir(), 'turn-budget')
@@ -106,11 +146,14 @@ function main() {
   // Work out the starting state first, outside the lock: it can run the config subprocess, and
   // holding the lock through that would make every other call for this agent wait on it.
   let seed = readState(file)
-  if (!seed) {
-    const maxTurns = maxTurnsFor(type)
+  const fresh = !seed
+  if (fresh) {
+    const maxTurns = plugin ? maxTurnsFor(type) : cloneMaxTurns(type, cwd)
     seed = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(cwd) : DEFAULTS, soft: false, final: false, start: false }
   }
-  if (!seed.maxTurns || !seed.budgets.enabled) return
+  // A plugin agent's file is cheap to read again, so a silent one saves nothing. A clone's first
+  // call still goes on to save its decision, even a silent one, so later calls skip the config.
+  if ((!seed.maxTurns || !seed.budgets.enabled) && !(fresh && !plugin)) return
 
   fs.mkdirSync(dir, { recursive: true })
   let state, event, text
