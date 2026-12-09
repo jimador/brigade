@@ -121,8 +121,12 @@ The `writing` block says how each artifact is written. It goes in any JSON layer
 { "writing": { "preset": "ste-80", "rules": { "ticket_comment": ["Write at most five sentences."] }, "checks": { "packet": { "terms": { "work item": ["task", "slice"] } } } } }
 ```
 
-- `preset`: `none` (the default) or `ste-80`, the sentence rules in `writing/ste-80.md` that
-  the Planner writes packets to. A later layer replaces it.
+- `preset`: `none` (the default), `ste-80`, the sentence rules in `writing/ste-80.md` that
+  the Planner writes packets to, or `humanizer`, the plain-prose rules in `writing/humanizer.md`.
+  A later layer replaces it. Under `humanizer` every artifact gets one drafting pass against
+  those rules, and the preset puts its short rules at the front of the `report`, `verdict` and
+  `brief` lists, ahead of any layer's. READMEs, docs pages and code comments get the full draft,
+  audit and rewrite pass through the packet's conventions.
 - `rules.<artifact>`: plain sentences for whoever writes that artifact. Rules **stack** like
   prompt overrides: every layer's list is appended in layer order, and no layer removes one.
 - `checks.<artifact>`: what a script can check; only `packet` has checks. Checks **replace**

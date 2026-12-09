@@ -94,6 +94,10 @@ only versioned headings, so it is never applied before then.
 - what (brain upgrade): retro heuristics folded into the skill, its companions, the packet
   template and the agent files, including new rules P9 to P11 and D14 to D15 in
   DECOMPOSE.md; the analyst counts workflow-rebuilt reports as harness problems.
+- what (writing): a second writing preset, `humanizer`, in `skills/brigade/writing/humanizer.md`.
+  Every artifact gets one drafting pass against a list of machine-writing tells, and READMEs,
+  docs pages and code comments get a full draft, audit and rewrite pass through the packet's
+  conventions.
 - Procedure only. Open work needs no edit.
 
 ### 0.58.0
