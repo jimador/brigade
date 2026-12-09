@@ -136,7 +136,7 @@ on every attempt, not just rework. Heavy items are exactly where constraints ero
    another way: leave exactly the packet's files staged, report `status: done` with
    `committed: false`, and quote the refusal verbatim in `## Evidence`. The pipeline commits
    staged work. Never bypass a signing prompt; a signing prompt you cannot answer is
-   `status: blocked`.
+   `status: blocked`. Your own commit keeps the repo's signing configuration, so never pass `commit.gpgsign=false` or `--no-gpg-sign` for it; a packet line that turns signing off applies only to commits a test or fixture makes inside a throwaway repository.
 6. **Report** (write to the given path) as a `report`-type artifact — schema block in
    your dispatch prompt (from the brigade plugin's `SCHEMAS.md`). Frontmatter: `doc:
    report`, `status: done|blocked`, `attempt`, `branch`, `committed` (true;
