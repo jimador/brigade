@@ -145,16 +145,23 @@ workflows do.
 
 ## Turn budgets
 
-The `budgets` block drives `hooks/turn-budget.mjs`, a PostToolUse hook that warns a running brigade
-subagent as it nears the `maxTurns` in its agent file. It covers the plugin's own agents and any
-user-level or project-level agent that the `models` map names, sized from its own file (the
-`.claude/agents` of the checkout it runs in, then of the main checkout, then the user's agents
-folder). On the first tool call it sends a `Turns available:` notice, unless a warning claims that
-call. The block goes in any JSON layer; keys merge one by one. Config is read from the checkout the
-agent runs in; a clone that config does not name is also looked up in the main checkout's config,
-so a local-only setting there still covers item worktrees. The hook cannot see which station
-dispatched an agent, so a clone takes the default budgets when the default `models` map names it,
-and otherwise those of the first station, in name order, whose map does.
+The `budgets` block drives `hooks/turn-budget.mjs`, a PostToolUse hook that warns a running
+brigade subagent as it nears the `maxTurns` in its agent file. It covers the plugin's own agents
+and any user-level or project-level agent that the `models` map names, sized from its own file.
+The hook looks for that file in the `.claude/agents` folders from the agent's working folder up
+to its checkout root, then in the main checkout, then in the user's agents folder, the order
+Claude Code uses. On the first tool call it sends a `Turns available:` notice, unless a warning
+claims that call. The block goes in any JSON layer; keys merge one by one. Config is read from
+the checkout the agent runs in; a clone that config does not name is also looked up in the main
+checkout's config, so a local-only setting there still covers item worktrees. In a repo with a
+bare or separate git folder, the main checkout comes from the session's project folder when that
+folder shares the git folder. Counting and notices stay exact when tool calls run in parallel,
+with no lock files: each notice goes out once.
+
+The execute workflow starts each item agent's prompt with a `Brigade station: <id>` line. The
+hook reads that line from the agent's transcript and uses that station's `models` map and
+budgets. Without the line, a clone takes the default budgets when the default `models` map names
+it, and otherwise those of the first station, in name order, whose map does.
 
 ```json
 { "budgets": { "enabled": true, "softFraction": 0.75, "finalReserve": 3 } }

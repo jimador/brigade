@@ -298,17 +298,24 @@ Raise them only when you know the suite itself is flaky.
 { "budgets": { "enabled": true, "softFraction": 0.75, "finalReserve": 3 } }
 ```
 
-A PostToolUse hook (`hooks/turn-budget.mjs`) tells a running Brigade subagent its turn budget on its
-first tool call (unless a warning claims that call), then warns it as it nears the `maxTurns` in its
-agent file, so it can plan around the real limit and wrap up and report instead of stopping
-mid-task. It covers the plugin's own agents and any user-level or project-level agent that the
-`models` map names for a role, sized from its own file (the project's `.claude/agents` first, then
-the user's agents folder). `softFraction` (above 0, below 1) sets the wrap-up warning at that share
-of `maxTurns`. `finalReserve` (an integer of at least 1) sets the final warning that many tool calls
-before the cap. `enabled: false` silences the notice and both warnings. The notice and each warning
-fire once per agent, also when its tool calls run in parallel, and the count stays exact. If the
-budget leaves no room for a wrap-up warning, the notice names only the final warning and the wrap-up
-warning is skipped. This hook is Claude Code only.
+A PostToolUse hook (`hooks/turn-budget.mjs`) tells a running Brigade subagent its turn budget on
+its first tool call (unless a warning claims that call), then warns it as it nears the
+`maxTurns` in its agent file, so it can plan around the real limit and wrap up and report
+instead of stopping mid-task. It covers the plugin's own agents and any user-level or
+project-level agent that the `models` map names for a role, sized from its own file. The hook
+looks in the `.claude/agents` folders from the agent's working folder up to its checkout root,
+then in the main checkout, then in the user's agents folder, the order Claude Code uses. An item
+agent from the execute workflow names its station on a `Brigade station: <id>` line in its
+prompt, and the hook sizes it by that station's `models` map and budgets. Without that line, a
+clone takes the default budgets when the default `models` map names it, and otherwise those of
+the first station, in name order, whose map does. In a repo with a bare or separate git folder,
+the main checkout comes from the session's project folder when that folder shares the git
+folder. `softFraction` (above 0, below 1) sets the wrap-up warning at that share of `maxTurns`.
+`finalReserve` (an integer of at least 1) sets the final warning that many tool calls before the
+cap. `enabled: false` silences the notice and both warnings. The notice and each warning fire
+once per agent, also when its tool calls run in parallel, and the count stays exact. If the
+budget leaves no room for a wrap-up warning, the notice names only the final warning and the
+wrap-up warning is skipped. This hook is Claude Code only.
 
 ## Graphite
 

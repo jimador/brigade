@@ -145,8 +145,9 @@ alone. Telemetry is provisional until disk-verified; where they disagree, the ar
 and the discrepancy is itself a finding.
 
 For each item: mirror `status` and `attempts` (each `{agentType, result}`) into PLAN.md,
-record `landedRange` beside it when present, copy a non-empty `reconstructed` list into the
-item's `reconstructed:`, and transition a board-ticket item live per
+record `landedRange` beside it when present, check that the item's `reconstructed:` lists each
+rebuilt report the steward added at landing (the steward writes that entry into PLAN.md itself),
+and transition a board-ticket item live per
 SKILL.md's Status mapping (in-progress → done, or → blocked), never batched. Then run the
 retro-readiness check: every `done` item has a populated `attempts:` entry in PLAN.md and
 both a surviving `reports/<item>-cook.md` and `reports/<item>-verdict.md` on disk (a reworked
@@ -180,6 +181,8 @@ drops the gate-rerun evidence that made it worth anything. Then act on status:
   fix it yourself (announced, minimal diff), have a fresh inspector verdict it, then land it
   the same way. An item
   the tripped breaker never dispatched is handled under `stoppedEarly`.
+  A land that stops with a `delivery branch moved:` line means a cook committed in the delivery
+  worktree instead of its own, so inspect the delivery branch before you go on.
 
 ### Record why an attempt ended
 
