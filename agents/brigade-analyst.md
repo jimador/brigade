@@ -54,6 +54,12 @@ the duties in the Intensive mode section.
   that two or more cooks named, or that one cook named on an item that then failed review, is
   evidence for a change to the packet template or `DECOMPOSE.md`; cite the reports. No
   Confusions anywhere is not proof the packets were clear: weigh it against rework.
+- **Harness health**: read every `## Harness problems` section in the reports, briefs and
+  verdicts. Count the lines by what failed (a tool, a credential, a hook, a missing file, a
+  hang) and name the agent and artifact for each. A problem that two or more agents hit, or
+  that cost an item an attempt, is evidence for a harness fix (a `tooling` or
+  `installed-brain` proposal), not a packet change; cite the artifacts. No sections anywhere
+  scores as none reported, not as healthy.
 - **Gate honesty** — reports with weak/missing evidence that still advanced; verdicts
   that PASSed something a later stage caught.
 - **Attempts per landed item** — for items that reached `done`, count every attempt in PLAN.md
