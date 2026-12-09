@@ -79,7 +79,12 @@ Only when they apply — omit the section if neither does:
   real-test infra, standing it up is in scope for this packet, not a reason to fall back to fakes.
   When the change interpolates variable text into a delimited syntax (wikilinks, markdown
   links, HTML, template strings), the adversarial case uses that syntax's own delimiters as
-  the payload — never leave the hostile input to the Inspector's imagination.
+  the payload; never leave the hostile input to the Inspector's imagination. Outside text drawn
+  into fixed-width cells gets control and double-width characters. A generator that writes
+  caller-controlled names into another language's source carries one hostile case per emitted
+  language (comment, string and declaration breakout, a keyword as a name, a NUL byte) and runs
+  the output through that language's parser; every HIGH across two external reviews of one
+  generator sat there.
 - **Finding-derived premise.** If this packet comes from a review/audit finding, name the exact
   command that confirms the finding's premise (e.g. `git grep <symbol>`). If it contradicts the
   premise, the Cook reports `status: done` with zero file changes and the command's output as
@@ -99,6 +104,11 @@ Only when they apply — omit the section if neither does:
   tautological. The same red-to-green requirement applies to any packet whose hazard class is
   async/ordering/hang or stale-reference, heavy-flagged or not: every falsified item across two
   dishes passed inspection first-attempt; every one without a falsify step failed at least once.
+  A demanded red run names the mutation that makes it red, a test already green on base is
+  reported and never counted, and a trap fixture counts only when the banned implementation
+  turns it red; a parser, regex or matcher fix also keeps a cumulative counterexample corpus,
+  red on base, that each later round adds to. Three dishes demanded red runs the code already
+  guarded against or shipped a trap that stayed green.
 - **Banned pattern.** A packet that forbids a specific code pattern includes a mechanical
   gate in its Verify (`git diff <base>...HEAD | grep -c '<pattern>'` expected 0) AND pastes
   the literal correct replacement in the Implement step — a prose-only ban does not change
@@ -116,7 +126,9 @@ Only when they apply — omit the section if neither does:
   rather than declared (source name from a file name, principal from an env secret, id from a
   path), state the derivation rule in the packet and, where the platform allows it, add a
   build-time uniqueness check. A derived-identity collision is invisible to per-item review
-  because no single item owns the derivation.
+  because no single item owns the derivation. A content id that does not cover every embedded
+  field lists the fields it cannot verify on read, each with a same-id tamper test: one such gap
+  passed two plan checks and 15 item reviews.
 - **Guarantee clauses.** When the contract promises a property a hasty test misses —
   ordering, stability, a pure query, idempotence, a round-trip, an exact boundary, inputs left
   unchanged — state each one as a numbered clause (`R1` requires, `E1` ensures, `I1` invariant,
@@ -126,7 +138,9 @@ Only when they apply — omit the section if neither does:
   `mutation:` line naming the break, restore, paste the green run. A clause test that never
   went red is not proven to see the clause. State a `requires` for every input an `exactly
   when` or `never` clause ranges over; a guarantee without its domain fails at the boundary
-  nobody wrote down.
+  nobody wrote down. Walk each clause over zero, negative values, overflow, null ids and empty
+  input, and name the call sites any push-down binds; four red-team rounds on one contract found
+  six gaps, all on that list.
 - **Externally mutable state.** A packet reading state that can change under it (git HEAD, a
   cursor, a high-water mark) resolves it ONCE and threads the captured value through every
   use, and the falsification step proves the resolve-once property: inject a change between
@@ -138,7 +152,12 @@ Only when they apply — omit the section if neither does:
   against the operator's REAL config file, not only fixtures — zero false positives on the live
   file is the acceptance bar. A content bundle the platform loads and then calls (a plugin, a
   pack, a realm) ships a test that invokes it through the real seam and asserts the recorded
-  call's arguments; "it loads" is never evidence that it runs.
+  call's arguments; "it loads" is never evidence that it runs. Test doubles at a boundary (a
+  host, gateway, API or store, or a sibling item's output) serve a request and response captured
+  once per operation from a real run and pasted into the packet, never an imagined shape; the
+  consumer's Verify feeds the real producer's output through once, and a capture also becomes a
+  replay test of what the code derives from it. Imagined payloads kept 136 tests green while
+  every real operation failed, and six defects passed six PASS verdicts.
 - **Unexported code under test.** A test-only packet targeting unexported code pre-sanctions
   the minimal seam (the export keyword, the extraction) or tells the Cook in as many words that
   BLOCKED beats faking coverage. An impossible honest path plus a done-bias produces retyped
@@ -154,11 +173,36 @@ Only when they apply — omit the section if neither does:
   rounds. And an assertion that a side-effect did NOT happen pins the exact location and
   the ACTUAL command that would produce it (the spawned process's cwd, each route's real
   mutating command) — a blanket check at the wrong location passes through real regressions.
+  A promise that the same source builds to the same bytes (a cache hit, a fingerprint) is
+  verified by building from two checkouts at different absolute paths and diffing the hashes; a
+  fingerprint that passed a security review still embedded three absolute paths.
 - **Self-referential tooling.** A packet that tests or edits the session's own guards,
   hooks, or command classifiers must build hazard tokens (heredoc markers, staging flags,
   banned patterns) by string concatenation inside a script — never as literal text in the
   cook's own shell commands — because the installed tooling scans every agent's command
-  text and will refuse the fleet's own work mid-dish.
+  text and will refuse the fleet's own work mid-dish. A packet listing a gitignored artifact (a
+  built fixture, a vendored binary) names its staging command, `git update-index --add <path>`,
+  since the guard refuses `git add -f`.
+- **Cost bounds.** Code that runs on every event or call over outside text carries a cost test
+  in its own packet, hostile input at 10k and 100k characters under a stated time bound, which
+  any later packet widening its reach inherits. Code that buffers or re-scans streamed input
+  states its per-piece cost and tests thousands of tiny pieces with an assertion on buffer size,
+  never timing; a loop blocking on a read names its timeout. Each passed per-item review: a
+  regex froze a session for 19.6 s at 8,000 characters, a buffer hit 514 MiB against 3 MiB.
+- **Trust boundary.** Code that accepts values from an untrusted party (a child process, a
+  guest, a remote peer) carries a trust table: one row per value, flag, name or frame accepted,
+  with its allow-list, the trusted side's own recount, and the probe that defeats a missing
+  check. A deny-list or a count copied from the untrusted side is a finding: a five-prefix
+  deny-list was bypassed eight ways, and a host that never recounted let 10 MiB past a 1 MiB cap.
+- **Docs claims.** Each claim a docs packet writes traces to the file and line that enforce it or
+  the test that asserts it, one report row per claim; a figure taken only from a ticket, issue
+  or other doc is traced or left out. Docs about executable config (CI, release scripts, build
+  files) point at the defining file instead of restating it, and a fix round only deletes a
+  claim or swaps it for a pointer: seven rounds of restated CI conditions never converged.
+- **Did-it-happen checks.** Code deciding whether a past action really happened (an undo, a
+  retry's completion check, a replay guard) reads a durable fact the acting path wrote at act
+  time, never an inference from current status or a missing record, and tests pin that fact's
+  replay and crash behavior; inference-based undo authorization failed seven review rounds.
 
 ### Steps
 
@@ -200,6 +244,10 @@ If the plan declares `writing: <preset>`, write the steps and hazards to the S r
 anything a scout brief flagged. e.g. "imports at top; exhaustive switch with never default;
 no new dependencies.">
 
+When several packets create files of one kind, paste the same style contract (heading format,
+voice, section shape) into each one's Conventions and name the first-landing file as the
+reference: eight sibling docs across four packets shipped three heading styles.
+
 Name the commit shape if the repo has one. A commit trailer (a `Co-Authored-By:` line, say) is
 required only when this section quotes it, word for word. When the operator's own session
 mandates one, copy that exact line in here: a headless cook's session may mandate none, so the
@@ -230,11 +278,7 @@ adjacent bugs to leave alone (report them instead).
 - Does the Verify step actually prove the acceptance criteria, and can it fail? A
   `grep -q` for an identifier's PRESENCE proves nothing — comments and strings satisfy
   it; any workflow-logic criterion is verified by executing the behavior (extract-and-run
-  the pure function, or a smoke harness), never by grep-of-presence. (Exit-code
-  hygiene: never `cmd | tail; echo $?` — pipe status masks the build's code. Include the
-  repo's lint check scoped to the packet's files when one exists. A packet editing a file
-  that already has tests runs ALL of that file's existing test classes in Verify — find
-  them with `git grep -l <ClassUnderTest>` — not only the newly named ones.) Four proofs
+  the pure function, or a smoke harness), never by grep-of-presence. Four proofs
   of can-it-fail: a property/soundness test asserts its own non-vacuity (fail if the count
   of cases exercising the property is zero); a code path that can fall back to a live
   global binary gets a deterministic override plus a hermeticity canary (nonsense input,
@@ -242,6 +286,25 @@ adjacent bugs to leave alone (report them instead).
   checkout, never a symlinked or freshly-isolated worktree; and a probe or spec file is
   proven to be inside the checker's own file set before its green result counts — a
   tsconfig `files` array is not filtered by `exclude`, so a probe can typecheck vacuously.
+- Does the Verify run what CI runs on the touched code? ALL existing tests of each edited file
+  (`git grep -l <ClassUnderTest>`), the touched package's whole test set and architecture
+  tests, its lint scoped to the packet's files, and a compile of its dependents, with CI's own
+  flags and with fixtures shaped as current main leaves them; a test skipped for a missing
+  fixture has not run. It builds clean (`clean test` or the toolchain's equivalent) when the
+  item changes a signature other code constructs or calls, or the checkout last built another
+  branch. Never `cmd | tail; echo $?`: pipe status masks the build's code. The repo-wide gate
+  runs once on the delivery branch (`../HANDOFF.md` § 1), not per cook. Hand-picked tests sent
+  dozens of red assertions to CI, per-cook full gates spent about 500 of 669 cook minutes
+  queued, and three landings failed on stale builds and passed on a clean rerun.
+- Can each test see what it claims? A gate built on `git diff` sees only tracked files, so stage
+  first. An expected value is a literal written from the contract, never the case's own input,
+  and an environment-sourced one comes from the helper that produces it. Each environment
+  variable or stub a fixture sets is named with the branch it selects, so the test takes the
+  branch it asserts. A test on a state the real parser or default cannot produce is paired with
+  one in the production shape, and removing a type suppression adds a scoped type check when the
+  runner does not type-check. A pre-staging sweep reported clean on files it never read, an
+  input-as-oracle matrix survived a renamed field, a stub outranked the variable the advice
+  named, and 382 green tests hid a live type error.
 - Is the Verify blind to reachability, or to what a person actually sees? Unit + type + lint
   runs go green for a page that never becomes a route (an underscore-prefixed segment is a
   private folder, not a URL) and for a badge that renders dark-on-dark or as a raw id. A
@@ -259,35 +322,21 @@ adjacent bugs to leave alone (report them instead).
   does it name the mandatory packet sections (Preconditions & hazards, Verify, falsification)
   as its own acceptance criteria? A meta-packet inherits the schema checklist of what it
   produces.
-- Is every stated premise verified against source, not memory: cited precedent tests read at
-  line level (what calls they actually make), library/third-party contracts read from the
-  actual sources, lookup/query behavior quoted from the query builder, external-API claims
-  tagged with a primary source? Dry-run every self-check/grep gate on the base branch —
-  confirm it fails for the right reason and cannot force a code change just to satisfy the
-  grep.
-- Does every guarantee a hasty test would miss carry a numbered clause, its input domain,
-  and a test named with its id — and, on a heavy or data-correctness item, a red-then-green
-  falsification per `E`, `I` and `L` clause in the Verify?
-- Is every named hazard paired with a matching acceptance-criterion test? Guidance without a
-  test leaves the regression path open.
+- Does every stated premise clear `../DECOMPOSE.md` § P (read at source level, gates dry-run on
+  base and failing for the right reason, never forcing a code change just to satisfy a grep)?
+- Is every named hazard and Guarantee clause above (an input hazard, a finding's premise, a
+  numbered clause) paired with an acceptance test, its wrong shortcut forbidden, and falsified
+  where that bullet asks? Guidance without a test leaves the regression path open.
 - Does any step interpolate repo-external or review-subject text into an agent prompt? Then
   the packet enumerates EVERY interpolation site and routes each through the
   untrusted-content delimiter (BEGIN/END markers + data-not-instructions preamble) — a
   sampled site list ships an unguarded hole; proven twice.
-- Is every expected runtime string or output that another packet also asserts — or that came
-  from a scout brief — captured from a real execution and pasted verbatim into each packet
-  that uses it? Never re-derive or analogize a shared value per packet; run the case once
-  and paste what it printed.
-- If the module defends against an input hazard, or the packet came from a finding: is the
-  hazard/premise named, the wrong shortcut forbidden, and a targeted adversarial test required
-  (real infra for data-correctness)?
+- Is every runtime string, output or working construction (a payload, an invocation, a repro)
+  that another packet also asserts, or that a scout brief executed, captured from a real run
+  and pasted verbatim into each packet that uses it? Re-derivation is where defects enter: a
+  hand-rolled repro payload was invalid JSON while the brief's executed version worked.
 - On a `heavy: true` item, remember the packet seeds the cook's protected Canon
   verbatim — a vague contract here becomes a vague invariant held for the whole cook.
-- When a scout brief contains an EXECUTED, working construction of something the packet
-  needs (a payload, an invocation, a repro), paste that snippet verbatim — never re-derive
-  it from memory; re-derivation is where the defects enter (a hand-rolled repro payload
-  was invalid JSON that died before reaching the code under test, while the brief's
-  executed version worked).
 
 Any "no" → keep researching or keep splitting. A vague packet costs more in FAIL loops
 than the planning tokens it saved.
