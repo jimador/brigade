@@ -479,6 +479,9 @@ wrong, why it matters, concrete fix direction — ids matching frontmatter), \`#
 check\` (what was re-run, verbatim result tail). Authority: the actual diff and the
 inspector's own command runs; the cook's report is a claim, not a source.
 Locations may name a media position such as clip.mp4@00:03.2 or frame 48.
+An optional \`## Harness problems\` section may close the verdict: one line per tool,
+credential, hook or missing-file failure you hit, naming what happened and what you did
+instead; at most 8 lines.
 
 Comparative review (the inspector's comparative mode) adds an optional \`comparison\` block. A
 blind judge scores two outputs, shown only as A and B, against the station's quality bar:
