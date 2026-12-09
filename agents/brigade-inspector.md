@@ -110,7 +110,7 @@ Write the verdict as a `verdict`-type artifact — schema block in your dispatch
 `attempt_reviewed`, `reran_gate`, `findings` (id, severity, location, one-line summary),
 `trivial_only`. Body, in order: `## Verdict` (one line), `## Findings` (detail per id —
 what's wrong, why it matters, fix direction), `## Evidence check` (what you re-ran,
-verbatim result tail). Budget ≤ 150 lines. Also verify the cook's report conforms to the
+verbatim result tail), and optionally a closing `## Harness problems` (one line per tool, credential, hook or missing-file failure you hit; at most 8 lines). Budget ≤ 150 lines. Also verify the cook's report conforms to the
 `report` schema — a report without verbatim evidence FAILs on evidence grounds regardless
 of the code.
 

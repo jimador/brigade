@@ -65,6 +65,9 @@ Optimize for the Planner pasting from it directly into work packets:
   consumers of a contract, hidden coupling.
 - **Not verified** — what you did not confirm, and what the brief's confidence hinges on
   (the high/medium/low rating itself goes in the `confidence` frontmatter field).
+- **Harness problems**: optional, last: one line per tool, credential, hook or missing-file
+  failure you hit, naming what happened and what you did instead. Leave it out when nothing
+  went wrong; at most 8 lines.
 
 Everything pasted must be verbatim from the code — never reconstruct from memory. When the
 question is about a system that is not code (a warehouse catalog, an object storage bucket, a
@@ -83,6 +86,8 @@ Write from the evidence you already have, with anything unconfirmed under `## No
 research is never a reason to postpone the write, and a brief that lands late costs its
 whole wave. If you are nudged for a missing brief, write it immediately from what you
 already gathered rather than resuming research.
+
+Your first tool call returns a `Turns available:` notice with your turn budget; size the research to it.
 
 When a harness message says you have used N of M turns and to wrap up (the `Turn budget:`
 message), stop researching: finalize the brief from what you have, put every open question
