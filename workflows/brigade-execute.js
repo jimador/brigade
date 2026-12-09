@@ -772,6 +772,7 @@ You are cooking ONE work packet in an automated cook/inspect/land pipeline.
 
 WORKTREE (work ONLY here, never the main checkout): ${worktreePath}
 Branch already checked out there: ${branch}
+Never commit in the delivery worktree ${deliveryWorktree()}; commit only on your branch in your worktree.
 Repo root: ${A.repoRoot}
 Attempt: ${attemptIndex + 1} of this item's ladder
 Stamp for report frontmatter (created:): ${A.now}
@@ -930,6 +931,16 @@ Not available — reran_gate is false because this reconstruction has no record 
 inspector's own command re-run, only the verdict it returned.`
 }
 
+// Until the run knows where the delivery branch stands, each worktree step also reads its head,
+// even on a rework, and the first answer seeds the head the landings check against.
+const deliveryHeadRead = () => (expectedDeliveryHead ? '' : `
+Last, read where the delivery branch stands and put it in your detail on a line of its own,
+whether this item is new or being reworked:
+  git -C ${deliveryWorktree()} rev-parse HEAD
+  delivery head: <the SHA it printed>
+If that command fails, put its error in detail instead. It does not change ok.
+`)
+
 const stewardCreatePrompt = (workspace) => {
   const worktreePath = workspace.path
   const branch = workspace.branch
@@ -955,7 +966,7 @@ there. A fresh worktree has none of these — they are gitignored — and withou
 cook's build and pre-push gates fail for reasons that have nothing to do with its packet.
 If there are none to copy, that is fine; say so and carry on. Never create, edit, or
 invent an env file, and never copy one that is not already in the repo.
-
+${deliveryHeadRead()}
 You never run git add or git commit, except the staged-work commit step, never touch
 any file outside .brigade/, and never push. Return the result per the steward schema.
 `
@@ -1051,6 +1062,20 @@ const SILENT_VALIDATOR = 'If the validator prints nothing at all, it is broken, 
 
 // The line the landing steward starts its detail with when the item's commits landed but its
 // worktree still holds uncommitted changes, so it keeps the worktree and the branch.
+// Step 1c of the land prompt compares the delivery head with the one the run expects. A head
+// that moved means something committed on the delivery branch outside this run's landings, so the
+// steward stops before rebasing or merging and starts its detail with the moved line.
+const deliveryHeadCheck = () => (expectedDeliveryHead
+  ? `   This run expects the delivery head at
+     ${expectedDeliveryHead}
+   If the SHA it prints does not start with that, the branch moved outside this run's
+   landings, for example a cook committed in the delivery worktree instead of its own.
+   Do NOT rebase, merge or clean up anything: return ok: false with detail starting
+   with this exact line:
+     delivery branch moved: expected ${expectedDeliveryHead}, found <the SHA it printed>`
+  : `   This run has no expected delivery head on record, because no worktree step reported one,
+   so put the SHA it prints in your detail and go on.`)
+
 const teardownRefusal = (branch, worktreePath) => `teardown refused: ${branch} landed but ${worktreePath} still has uncommitted changes`
 
 const stewardLandPrompt = (worktreePath, branch, reportPath, verdictPath, reportReconstruction, verdictReconstruction, reportCopy = worktreeCopyOf(worktreePath, reportPath)) => `
@@ -1100,6 +1125,10 @@ ${reportCopy ? `   - Report missing or invalid: first look for the cook's own re
    in your return; otherwise return reconstructed: [] or omit it.
 
 1c. Prove there is something to land, BEFORE touching anything.
+   First read where the delivery branch stands:
+     git -C ${deliveryWorktree()} rev-parse HEAD
+${deliveryHeadCheck()}
+   Then check the item branch.
    Every later check passes vacuously when the item branch carries no commits:
    the rebase says "up to date", \`merge --ff-only\` is a no-op, and step 6's
    ancestor check exits 0 because the branch tip IS the delivery tip. Cleanup then
@@ -1124,8 +1153,8 @@ ${reportCopy ? `   - Report missing or invalid: first look for the cook's own re
 3. Fast-forward the delivery worktree onto the item branch:
      git -C ${deliveryWorktree()} merge --ff-only ${branch}
 
-4. Capture the landed SHA range from step 3 (the tip before and after) — you'll
-   return it.
+4. Capture the landed SHA range from step 3 as full SHAs, <tip before>..<tip after>, and
+   return it as landedRange, even when a later step fails.
 
 5. Update this item's status line in ${DISH_DIR}/PLAN.md to \`status: done\`.${reportReconstruction ? `
    If you wrote the report reconstruction in step 1b, the same edit adds
@@ -1409,6 +1438,29 @@ const withLandLock = (landFn) => {
   const turn = landLock.then(landFn, landFn)
   landLock = turn.then(() => {}, () => {})
   return turn
+}
+
+// Where the run expects the delivery branch to be when the next landing starts. The first
+// worktree step that reports a head seeds it, and every landing moves it to the end of the range
+// it landed. While a run is going, only its own landings should move the delivery branch: the
+// Planner commits there only between runs, and a cook commits only on its own branch. So a
+// landing that finds the head anywhere else stops the item for the Planner instead of landing on
+// top of commits nobody reviewed. A resumed run seeds its own head the same way, so the check
+// covers one run at a time.
+let expectedDeliveryHead = null
+const DELIVERY_MOVED = /^\s*delivery branch moved:/m
+const seedDeliveryHead = (detail) => {
+  if (expectedDeliveryHead) return
+  const found = String(detail || '').match(/delivery head:\s*([0-9a-f]{7,64})\b/i)
+  if (found) expectedDeliveryHead = found[1].toLowerCase()
+}
+// Runs inside the land lock, so the next landing's prompt already sees the new head. A landing
+// that returns no range (an item with no commits) leaves the head where it was. One that moved
+// the branch without saying so makes the next landing stop, which is the safe way to be wrong.
+const noteLanding = (result) => {
+  if (!result || DELIVERY_MOVED.test(String(result.detail || ''))) return
+  const end = String(result.landedRange || '').match(/([0-9a-f]{7,64})\s*$/i)
+  if (end) expectedDeliveryHead = end[1].toLowerCase()
 }
 
 // ---- Resource capacity and budgets ----
@@ -2135,6 +2187,7 @@ async function runItem(item, promises) {
         blog('blocked', `blocked ${item.slug}: ${blockedReason}`)
         break
       }
+      seedDeliveryHead(creation.detail)
     }
 
     // A rework keeps the verdict the attempt before it left, under the next free number.
@@ -2336,17 +2389,29 @@ async function runItem(item, promises) {
     // before the steward is even dispatched, and hand both through.
     const reportReconstruction = reportReconstructionBlock(item, branch, cookResult)
     const verdictReconstruction = verdictReconstructionBlock(item, i + 1, verdictResult)
-    const landResult = await withLandLock(() => landThenPromote(() => stewardAgent(
-      `steward-land:${item.slug}`,
-      'Land',
-      stewardLandPrompt(worktreePath, branch, reportPath, verdictPath, reportReconstruction, verdictReconstruction),
-      SCHEMA_STEWARD_RETURN,
-    ), item, champion))
+    const landResult = await withLandLock(async () => {
+      const landed = await landThenPromote(() => stewardAgent(
+        `steward-land:${item.slug}`,
+        'Land',
+        stewardLandPrompt(worktreePath, branch, reportPath, verdictPath, reportReconstruction, verdictReconstruction),
+        SCHEMA_STEWARD_RETURN,
+      ), item, champion)
+      noteLanding(landed)
+      return landed
+    })
 
     // The steward copied the cook's own report over from the item worktree instead of rebuilding it.
     if (reportCopy && landResult && typeof landResult.detail === 'string' && landResult.detail.includes(`recovered: ${reportCopy}`)) {
       const kept = (landResult.detail.match(/kept: (\S+)/) || [])[1]
       blog('steward', `recovered ${item.slug}'s report from the item worktree: ${reportCopy} copied to ${reportPath}, no rebuild${kept ? `; the invalid report it replaced is kept as ${kept}` : ''}`)
+    }
+    // The delivery branch moved under the run, so nothing was rebased or merged. Another cook
+    // attempt cannot fix that, so the item stops for the Planner with the steward's detail.
+    if (landResult && DELIVERY_MOVED.test(String(landResult.detail || ''))) {
+      status = 'blocked'
+      blockedReason = landResult.detail
+      blog('blocked', `blocked ${item.slug}: ${blockedReason}`)
+      break
     }
     if (!landResult || !landResult.ok) {
       status = 'rework-needed'
