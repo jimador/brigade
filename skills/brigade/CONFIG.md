@@ -139,8 +139,11 @@ it does not use, and never follows rules meant for another artifact.
 ## Turn budgets
 
 The `budgets` block drives `hooks/turn-budget.mjs`, a PostToolUse hook that warns a running
-brigade subagent as it nears the `maxTurns` in its agent file. On the agent's first tool call it also sends a `Turns available:` notice naming the budget and both warning points, so the agent can plan around the real limit. It goes in any JSON layer;
-keys merge one by one.
+brigade subagent as it nears the `maxTurns` in its agent file. It covers the plugin's own `brigade:`
+agents, and any user-level or project-level agent that a config layer names in `models`, sized from
+that agent's own file (the project's `.claude/agents` first, then the user's agents folder). On the
+agent's first tool call it sends a `Turns available:` notice naming the budget and the warning points,
+so the agent can plan around the real limit. It goes in any JSON layer; keys merge one by one.
 
 ```json
 { "budgets": { "enabled": true, "softFraction": 0.75, "finalReserve": 3 } }
@@ -148,10 +151,13 @@ keys merge one by one.
 
 `softFraction` (above 0, below 1) sets the wrap-up warning at `ceil(maxTurns * softFraction)`
 tool calls; `finalReserve` (integer, at least 1) sets the final warning at `maxTurns -
-finalReserve`; `enabled: false` silences the notice and both warnings. Each fires once per agent. The budget counts
-tool calls, which are at least the turns, so a warning never comes late. It is Claude Code
-only: Codex hook parity is unverified. Each warning also appends a line to
-`.brigade/state/turn-budget.jsonl` when `.brigade/` exists. The first-call notice is not logged. `doctor` rejects out-of-range values.
+finalReserve`; `enabled: false` silences the notice and both warnings. The notice and each warning
+fire once per agent, also when its tool calls run in parallel; the count stays exact. When the budget
+leaves no room for a wrap-up warning, the notice names only the final warning and the wrap-up warning
+is skipped. The budget counts tool calls, which are at least the turns, so a warning never comes late.
+It is Claude Code only: Codex hook parity is unverified. Each warning also appends a line to
+`.brigade/state/turn-budget.jsonl` when `.brigade/` exists. The first-call notice is not logged.
+`doctor` rejects out-of-range values.
 
 ## Red team and PR template
 

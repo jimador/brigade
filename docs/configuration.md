@@ -299,11 +299,16 @@ Raise them only when you know the suite itself is flaky.
 ```
 
 A PostToolUse hook (`hooks/turn-budget.mjs`) tells a running Brigade subagent its turn budget
-on its first tool call, then warns it twice as it nears the `maxTurns` in its agent file, so
-it can plan around the real limit and wraps up and reports instead of stopping mid-task.
+on its first tool call, then warns it as it nears the `maxTurns` in its agent file, so it can plan
+around the real limit and wraps up and reports instead of stopping mid-task. It covers the plugin's own
+agents, and any user-level or project-level agent that the `models` map names for a role; that agent is
+sized from its own file (the project's `.claude/agents` first, then the user's agents folder).
 `softFraction` (above 0, below 1) sets the wrap-up warning at that share of `maxTurns`.
-`finalReserve` (an integer of at least 1) sets the final warning that many tool calls before
-the cap. `enabled: false` silences the notice and both warnings. This hook is Claude Code only.
+`finalReserve` (an integer of at least 1) sets the final warning that many tool calls before the cap.
+`enabled: false` silences the notice and both warnings. The notice and each warning fire once per
+agent, also when its tool calls run in parallel, and the count stays exact. When the budget leaves no
+room for a wrap-up warning, the notice names only the final warning and the wrap-up warning is skipped.
+This hook is Claude Code only.
 
 ## Graphite
 
