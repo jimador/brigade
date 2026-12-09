@@ -396,7 +396,7 @@ warehouse catalog, an object storage bucket, a running deployment), the output o
 command: paste the literal command and its sanitized output (no secrets, no customer rows,
 schema and counts only) and cite it in \`sources\` as \`cmd: <command>\`. Everything pasted is
 verbatim from the working tree or that output; a write command, or any command that changes
-anything, is never evidence.`,
+anything, is never evidence. An optional \`## Harness problems\` section may close the brief: one line per tool, credential, hook or missing-file failure you hit, naming what happened and what you did instead; at most 8 lines.`,
   report: `Producer: cook / cook-heavy. Consumers: Planner (triage), Inspector (review).
 
 ---
@@ -424,7 +424,7 @@ Body sections, in order: \`## Summary\` (what changed, why, ≤ 5 lines), \`## E
 touched), \`## Confusions\` (optional: one line per packet part that read two ways, naming the
 part and what you assumed; leave it out when nothing was unclear; ≤ 8 lines), and for
 \`status: blocked\` a \`## Blocked\` section stating exactly what contradicted the packet.
-Authority: the working tree and the commands' real output. Budget: ≤ 120 lines.`,
+Authority: the working tree and the commands' real output. An optional \`## Harness problems\` section may close the report: one line per tool, credential, hook or missing-file failure you hit, naming what happened and what you did instead; at most 8 lines. Budget: ≤ 120 lines.`,
   ledger: `Cook working memory — one per item at .brigade/dishes/<dish>/state/<item>.md.
 
 ---
