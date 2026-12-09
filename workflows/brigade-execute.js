@@ -673,6 +673,14 @@ const extrasFor = (item) => {
   return STATION_EXTRAS[stationId]
 }
 const stationOf = (item) => (typeof item.station === 'string' && item.station ? item.station : DISH_STATION)
+// The first line of every item agent's prompt names the station the item runs in. The
+// turn-budget hook finds this line in the agent's transcript and uses it to pick that station's
+// budgets, so the wording has to stay exactly as it is. Steward prompts leave it out, and so does
+// a run with no station at all, since there is then nothing to name.
+const stationLine = (item) => {
+  const stationId = stationOf(item)
+  return stationId ? `Brigade station: ${stationId}\n` : ''
+}
 // Every item's station has to be resolved and its kind has to be one that station turns on,
 // checked before anything is dispatched. An item with no kind takes the tier ladder.
 const KIND_ERRORS = (A && Array.isArray(A.items) ? A.items : []).flatMap((item) => {
@@ -767,7 +775,7 @@ ${MD_SCHEMA_BLOCKS.ledger}
 `
 }
 
-const cookPrompt = (item, agentType, worktreePath, branch, reportPath, verdictPath, findingsHistory, attemptIndex, keptVerdicts = []) => `
+const cookPrompt = (item, agentType, worktreePath, branch, reportPath, verdictPath, findingsHistory, attemptIndex, keptVerdicts = []) => `${stationLine(item)}
 You are cooking ONE work packet in an automated cook/inspect/land pipeline.
 
 WORKTREE (work ONLY here, never the main checkout): ${worktreePath}
@@ -794,7 +802,7 @@ Report schema — follow this shape exactly:
 ${MD_SCHEMA_BLOCKS.report}
 `
 
-const inspectorPrompt = (item, worktreePath, branch, reportPath, verdictPath, ledgered) => `
+const inspectorPrompt = (item, worktreePath, branch, reportPath, verdictPath, ledgered) => `${stationLine(item)}
 You are the Inspector reviewing ONE cooked work packet before it lands.
 
 WORKTREE: ${worktreePath}
@@ -1935,7 +1943,7 @@ its error in detail.
 `
 }
 
-const comparativePrompt = (item, pair, critic, verdictPath, metadataOnly) => `
+const comparativePrompt = (item, pair, critic, verdictPath, metadataOnly) => `${stationLine(item)}
 You are the Inspector in Mode 5, Comparative. Judge two outputs, labelled only A and B, against
 the quality bar, through one lens. Never ask for, look for or guess which side is the current
 champion, which is new, or what changed: you are given nothing that says so, on purpose.
@@ -2558,7 +2566,7 @@ function proxyLeaseLines(item, runDir) {
 const proxyHeader = (item, mode, runDir, reportPath) => {
   const leases = proxyLeaseLines(item, runDir)
   const corrections = Array.isArray(proxyStationConfig(item).corrections) ? proxyStationConfig(item).corrections : []
-  return 'You are the proxy for ONE job item, in ' + mode.toUpperCase() + ' mode. Follow the ' + mode + ' steps in your agent instructions, in order.\n\n' +
+  return stationLine(item) + 'You are the proxy for ONE job item, in ' + mode.toUpperCase() + ' mode. Follow the ' + mode + ' steps in your agent instructions, in order.\n\n' +
     'Dish: ' + dishSlug() + '\nItem: ' + item.slug + '\nRepo root: ' + A.repoRoot + '\nRun folder: ' + runDir + '\n' +
     'Recipe: ' + proxyRecipePath(item) + '\nrecipe_sha256 (locked with the approved plan): ' + proxyRecipeSha(item) + '\n' +
     'Scripts folder: ' + JOB_SCRIPTS + ' (brigade-job, brigade-coord, brigade-validate, brigade-ledger, brigade-store)\n' +
@@ -2583,7 +2591,7 @@ const proxyResumePrompt = (item, runDir, reportPath) => proxyHeader(item, 'resum
   'Return status running (the job has not ended: change nothing), done (the job ended with exit 0 and every metric passed), ' +
   'or failed with state dead, stalled or timed-out, or with reason recipe-changed when the recipe hash differs.\n'
 
-const proxyInspectorPrompt = (item, runDir, reportPath, verdictPath) => '\nYou are the Inspector reviewing ONE job item that a proxy ran from a run recipe.\n\n' +
+const proxyInspectorPrompt = (item, runDir, reportPath, verdictPath) => stationLine(item) + '\nYou are the Inspector reviewing ONE job item that a proxy ran from a run recipe.\n\n' +
   'Repo root: ' + A.repoRoot + '\nRun folder: ' + runDir + '\nRecipe: ' + proxyRecipePath(item) + ' (recipe_sha256 ' + proxyRecipeSha(item) + ')\n' +
   'Proxy report: ' + reportPath + '\nStamp for verdict frontmatter (created:): ' + A.now + '\n' +
   'Write your verdict to: ' + verdictPath + '\n' +
