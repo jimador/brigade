@@ -45,6 +45,12 @@
 //   C19 with stations in two config locations, the first by name wins, not the first brigade-config lists
 //   C20 a FIFO named like an agent file is skipped, not read, so the hook can't hang on it
 //   C21 a slow checkout config still leaves the main-checkout fallback its own time
+//   G1 a linked worktree whose folder name holds a newline reads its own config and agent file
+//   G2 a --separate-git-dir repo's worktree reaches the main work tree's local config through CLAUDE_PROJECT_DIR
+//   G3 a bare repo's second worktree reaches the first one's local config through CLAUDE_PROJECT_DIR
+//   G4 with cwd in a subfolder, that subfolder's .claude/agents wins over the checkout root's
+//   G5 a .claude/agents folder below cwd is never scanned
+//   G6 a CLAUDE_PROJECT_DIR that shares no git folder with the agent's checkout is ignored
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -672,6 +678,113 @@ process.stdout.write(JSON.stringify(answer))
   assert.equal(r.status, 0)
   assert.notEqual(r.out, '', 'the hook stayed silent, so the fallback never got to ask')
   assert.match(context(r.out), /^Turns available: this run has 20 turns\./)
+})
+
+// Runs git in any folder with the same test identity as git(), for fixtures that need a repo
+// somewhere other than the throwaway project.
+function gitAt(env, cwd, ...args) {
+  const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=alex', '-c', 'user.email=alex@example.com', ...args], {
+    cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: env.home, GIT_CONFIG_NOSYSTEM: '1' },
+  })
+  assert.equal(r.status, 0, r.stderr)
+}
+
+// A repo whose shared git folder is <base>/sep.gitdir, with the project as its main work tree and a
+// detached linked worktree at <base>/<name>.
+function separateGitDir(env, name) {
+  git(env, 'init', '-q', '--separate-git-dir', path.join(env.base, 'sep.gitdir'))
+  fs.writeFileSync(path.join(env.project, 'README.md'), 'acme\n')
+  git(env, 'add', 'README.md')
+  git(env, 'commit', '-q', '-m', 'init')
+  const worktree = path.join(env.base, name)
+  git(env, 'worktree', 'add', '-q', '--detach', worktree)
+  return worktree
+}
+
+// Writes a local config layer that names the clone for the scout role.
+function localConfig(dir, extra = {}) {
+  fs.mkdirSync(path.join(dir, '.brigade'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.brigade', 'config.local.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, ...extra }))
+}
+
+test('G1 a worktree whose folder name holds a newline reads its own config and agent file', () => {
+  const env = setup()
+  const worktree = repoWithWorktree(env, 'nl-a\nb')
+  // Only the worktree names the clone, and its wrap-up point of 17 of 33 shows its budgets applied.
+  fs.writeFileSync(path.join(worktree, 'brigade.config.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { softFraction: 0.5 } }))
+  agentFile(path.join(worktree, '.claude'), 'acme-scout-clone', 33)
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const r = fire(env, { ...clone('wt-nl'), cwd: worktree })
+  assert.equal(r.status, 0)
+  assert.notEqual(r.out, '', 'the hook stayed silent, so it lost the worktree path')
+  assert.match(context(r.out), /^Turns available: this run has 33 turns\. A wrap-up warning comes at turn 17 and a final one at turn 30\./)
+})
+
+test('G2 a --separate-git-dir worktree finds the main work tree through CLAUDE_PROJECT_DIR', () => {
+  const env = setup()
+  const worktree = separateGitDir(env, 'sep-wt')
+  localConfig(env.project)
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const r = fire(env, { ...clone('sep1'), cwd: worktree }, { extraEnv: { CLAUDE_PROJECT_DIR: env.project } })
+  assert.equal(r.status, 0)
+  assert.notEqual(r.out, '', 'the main work tree\'s local config was never asked')
+  assert.match(context(r.out), /^Turns available: this run has 20 turns\./)
+})
+
+test('G3 a worktree of a bare repo finds the first worktree through CLAUDE_PROJECT_DIR', () => {
+  const env = setup()
+  git(env, 'init', '-q')
+  fs.writeFileSync(path.join(env.project, 'README.md'), 'acme\n')
+  git(env, 'add', 'README.md')
+  git(env, 'commit', '-q', '-m', 'init')
+  const bare = path.join(env.base, 'bare.git')
+  git(env, 'clone', '-q', '--bare', env.project, bare)
+  const first = path.join(env.base, 'wt-one')
+  const second = path.join(env.base, 'wt-two')
+  gitAt(env, bare, 'worktree', 'add', '-q', '--detach', first)
+  gitAt(env, bare, 'worktree', 'add', '-q', '--detach', second)
+  localConfig(first)
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const r = fire(env, { ...clone('bare1'), cwd: second }, { extraEnv: { CLAUDE_PROJECT_DIR: first } })
+  assert.equal(r.status, 0)
+  assert.notEqual(r.out, '', 'the first worktree\'s local config was never asked')
+  assert.match(context(r.out), /^Turns available: this run has 20 turns\./)
+})
+
+test("G4 an agent file in the cwd's own .claude/agents wins over the checkout root's", () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  git(env, 'init', '-q')
+  const sub = path.join(env.project, 'sub')
+  agentFile(path.join(sub, '.claude'), 'acme-scout-clone', 20)
+  agentFile(path.join(env.project, '.claude'), 'acme-scout-clone', 30)
+  const r = fire(env, { ...clone('sub-cwd'), cwd: sub })
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), /^Turns available: this run has 20 turns\./)
+})
+
+test('G5 an agent file in a subfolder below cwd is never found', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  git(env, 'init', '-q')
+  agentFile(path.join(env.project, 'sub', '.claude'), 'acme-scout-clone', 20)
+  assert.deepEqual(run(env, clone('below1'), 3), {})
+})
+
+test('G6 a CLAUDE_PROJECT_DIR in an unrelated repo is ignored', () => {
+  const env = setup()
+  const worktree = separateGitDir(env, 'sep-wt')
+  // The unrelated repo names the clone and the repo the agent works in does not, so a hook that
+  // trusted CLAUDE_PROJECT_DIR without checking the shared git folder would speak.
+  const other = path.join(env.base, 'other')
+  fs.mkdirSync(other)
+  gitAt(env, other, 'init', '-q')
+  localConfig(other)
+  agentFile(path.join(other, '.claude'), 'acme-scout-clone', 20)
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const r = fire(env, { ...clone('stray1'), cwd: worktree }, { extraEnv: { CLAUDE_PROJECT_DIR: other } })
+  assert.equal(r.status, 0)
+  assert.equal(r.out, '')
 })
 
 test('doctor rejects out-of-range budgets', () => {

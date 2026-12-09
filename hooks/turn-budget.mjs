@@ -72,32 +72,51 @@ function maxTurnsFor(agentType) {
   return maxTurnsIn(path.join(PLUGIN_ROOT, 'agents', `${name}.md`))
 }
 
-// Two folders for an agent working in cwd, from one git call. checkout is the root of the checkout
-// cwd sits in, which for item work is the worktree itself; its config is the one that applies, and
-// it falls back to cwd when git can't say. project is the main checkout, the folder that holds the
-// shared .git, and only matters as a fallback when looking for clones: the git-excluded local
-// config only lives there, so it should still cover clones working in item worktrees. A bare repo,
-// no git at all, or a slow git leaves project at cwd.
-function gitDirs(cwd) {
-  let out = ''
+// One path from git, or '' when git can't say. Each path gets its own call: git ends every path
+// with a newline and doesn't escape one inside it, so two paths in one answer can't be told apart
+// when a folder name holds a newline. One answer holds one path, so dropping the single newline git
+// adds reads it whole. Nothing else is trimmed, since a folder name can end in a space. A failure,
+// a timeout or a missing git gives ''.
+function gitPath(cwd, flag) {
   try {
-    out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], {
+    const out = execFileSync('git', ['rev-parse', '--path-format=absolute', flag], {
       cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000,
     })
-  } catch (err) {
-    // Outside a work tree git still prints the common dir before it fails on the top level, so a
-    // plain failure keeps what it printed. A timeout or a missing git keeps nothing.
-    if (typeof err.status === 'number' && typeof err.stdout === 'string') out = err.stdout
+    return out.endsWith('\n') ? out.slice(0, -1) : out
+  } catch {
+    return ''
   }
-  // Paths are kept exactly as git printed them, since a folder name can end in a space. Only the
-  // empty field after the last newline is dropped.
-  const lines = out.split('\n')
-  if (lines[lines.length - 1] === '') lines.pop()
-  const [common, top] = lines
-  return {
-    project: common && path.basename(common) === '.git' ? path.dirname(common) : cwd,
-    checkout: top || cwd,
+}
+
+// The real path of a folder, or the path as given when it can't be resolved. Git prints real
+// paths while the hook input and CLAUDE_PROJECT_DIR may go through a symlink, such as macOS's /var.
+function realPath(p) {
+  try { return fs.realpathSync(p) } catch { return p }
+}
+
+// Two folders for an agent working in cwd. checkout is the root of the checkout cwd sits in, which
+// for item work is the worktree itself; its config is the one that applies, and it falls back to
+// cwd when git can't say. project is the main checkout. It only matters as a fallback when looking
+// for clones: the git-excluded local config lives there, and it should still cover clones working
+// in item worktrees.
+//
+// When the shared git folder is named .git, the main checkout is the folder that holds it. A bare
+// repo or one made with --separate-git-dir has no such folder, and git can't name its main work
+// tree, so the hook asks CLAUDE_PROJECT_DIR, the folder the session started in: when git there
+// reports the same shared git folder, that folder's checkout is the main one. Otherwise project is
+// the agent's own checkout, so there is no fallback. Each git call has a 2-second cap, so this
+// takes at most 8 seconds.
+function gitDirs(cwd) {
+  const common = gitPath(cwd, '--git-common-dir')
+  const checkout = gitPath(cwd, '--show-toplevel') || cwd
+  if (!common) return { project: checkout, checkout }
+  if (path.basename(common) === '.git') return { project: path.dirname(common), checkout }
+  const started = process.env.CLAUDE_PROJECT_DIR
+  if (started && realPath(gitPath(started, '--git-common-dir')) === realPath(common)) {
+    const top = gitPath(started, '--show-toplevel')
+    if (top) return { project: top, checkout }
   }
+  return { project: checkout, checkout }
 }
 
 // Runs one brigade-config command with --json and returns the parsed answer. Throws on any
@@ -159,6 +178,30 @@ function* markdownFiles(dir, depth = 0) {
   for (const e of entries) if (e.isDirectory()) yield* markdownFiles(path.join(dir, e.name), depth + 1)
 }
 
+// The .claude/agents folders Claude Code reads for an agent in cwd, closest first: the one in cwd
+// and in each parent up to the checkout root, then the main checkout root's when that is another
+// folder. Claude Code walks up from the working directory and never down, so a folder below cwd is
+// left out. A cwd outside the checkout gives cwd and then the checkout root.
+function projectAgentDirs(cwd, { project, checkout }) {
+  const top = realPath(checkout)
+  let here = realPath(cwd)
+  const rel = path.relative(top, here)
+  const roots = []
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    roots.push(here)
+    if (here !== top) roots.push(top)
+  } else {
+    for (;;) {
+      roots.push(here)
+      if (here === top) break
+      here = path.dirname(here)
+    }
+  }
+  const main = realPath(project)
+  if (!roots.includes(main)) roots.push(main)
+  return roots.map((root) => path.join(root, '.claude', 'agents'))
+}
+
 // A clone agent's maxTurns, plus the folder and station whose config named it, or null when it
 // isn't one or its definition doesn't set maxTurns. A clone counts only when a models map names it
 // for some role, so any other agent (a general-purpose helper, another plugin's agent) stays
@@ -166,13 +209,13 @@ function* markdownFiles(dir, depth = 0) {
 // main checkout is a different folder, is the main checkout's config asked, so a local-only
 // setting there still covers worktrees. Each ask gets its own CLONE_LOOKUP_MS, so a slow checkout
 // config can't use up the time the fallback needs. That makes the whole check at most twice
-// CLONE_LOOKUP_MS plus git's 2 seconds, well inside the 60 seconds Claude Code gives the hook.
+// CLONE_LOOKUP_MS plus 8 seconds of git calls, well inside the 60 seconds Claude Code gives the hook.
 // Claude Code knows an agent by the name in its front matter, wherever the file sits under an
-// agents folder, so that is how its file is found. The session's own checkout comes first, since
-// that is the project Claude Code runs in even when it is a worktree, then the main checkout, then
-// the user's folder. The first match is the definition Claude Code runs, so its maxTurns is the
-// answer even when it has none; a definition it hides is never used.
-function cloneMaxTurns(name, { project, checkout }) {
+// agents folder, so that is how its file is found. The folders go in the order Claude Code reads
+// them: cwd's .claude/agents and each parent's up to the checkout root, then the main checkout's,
+// then the user's folder. The first match is the definition Claude Code runs, so its maxTurns is
+// the answer even when it has none; a definition it hides is never used.
+function cloneMaxTurns(name, cwd, { project, checkout }) {
   let configDir = checkout
   let named = namedInModels(name, checkout, Date.now() + CLONE_LOOKUP_MS)
   if (!named && project !== checkout) {
@@ -182,8 +225,7 @@ function cloneMaxTurns(name, { project, checkout }) {
   }
   if (!named) return null
   const userDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
-  const roots = checkout === project ? [project] : [checkout, project]
-  const dirs = [...roots.map((root) => path.join(root, '.claude', 'agents')), path.join(userDir, 'agents')]
+  const dirs = [...projectAgentDirs(cwd, { project, checkout }), path.join(userDir, 'agents')]
   for (const dir of dirs) {
     for (const file of markdownFiles(dir)) {
       const front = frontMatter(file)
@@ -287,7 +329,7 @@ function main() {
     const dirs = gitDirs(cwd)
     const found = plugin
       ? { maxTurns: maxTurnsFor(type), config: dirs.checkout, station: null }
-      : cloneMaxTurns(type, dirs)
+      : cloneMaxTurns(type, cwd, dirs)
     const maxTurns = found ? found.maxTurns : null
     seed = { maxTurns, budgets: maxTurns ? readBudgets(found.config, found.station) : DEFAULTS }
   }
