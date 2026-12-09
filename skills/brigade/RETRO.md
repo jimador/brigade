@@ -102,8 +102,10 @@ the installed copy**:
      one that now runs that role (a re-check ritual, a scripted step order, a mandatory
      delegation, an emphasis word) is a retirement candidate, and so is one an audit flags.
      Retire it only on eval evidence: run the surface's eval cases with and without the rule
-     (`scripts/brigade-eval --only <case>` or the plugin eval suite) and keep it when removing
-     it drops a pass or raises cost. Rules that enforce a boundary (scope, secrets, the gate,
+     and keep it when removing it drops a pass or raises cost. `scripts/brigade-eval --only <case>`
+     shows the pass side only, since it records no tokens or cost; take the cost side from a run
+     that reports usage, and keep the rule when you cannot measure it. Rules that enforce a
+     boundary (scope, secrets, the gate,
      approvals) stay whatever the audit says. Name each retirement and its eval result in
      the diff.
    - **Keep the rule IDs stable.** `DECOMPOSE.md`'s `P*`/`D*` numbers are cited by retros and plan

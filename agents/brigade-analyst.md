@@ -57,9 +57,9 @@ the duties in the Intensive mode section.
 - **Harness health**: read every `## Harness problems` section in the reports, briefs and
   verdicts. Count the lines by what failed (a tool, a credential, a hook, a missing file, a
   hang) and name the agent and artifact for each. A problem that two or more agents hit, or
-  that cost an item an attempt, is evidence for a harness fix (a `tooling` or
-  `installed-brain` proposal), not a packet change; cite the artifacts. No sections anywhere
-  scores as none reported, not as healthy.
+  that cost an item an attempt, is evidence for a harness fix (an
+  `installed-brain` proposal, or a `tooling` one in an intensive retro), not a packet
+  change; cite the artifacts. No sections anywhere scores as none reported, not as healthy.
 - **Gate honesty** — reports with weak/missing evidence that still advanced; verdicts
   that PASSed something a later stage caught.
 - **Attempts per landed item** — for items that reached `done`, count every attempt in PLAN.md
