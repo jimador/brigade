@@ -51,6 +51,17 @@
 //   G4 with cwd in a subfolder, that subfolder's .claude/agents wins over the checkout root's
 //   G5 a .claude/agents folder below cwd is never scanned
 //   G6 a CLAUDE_PROJECT_DIR that shares no git folder with the agent's checkout is ignored
+//
+// The execute workflow opens each item agent's prompt with a "Brigade station: <id>" line, and the
+// hook reads it from the agent's own transcript to pick that station's budgets.
+//   D1 a clone named by two stations takes the budgets of the station that dispatched it
+//   D2 a marker for a station whose budgets are off keeps the agent silent, and so does one whose map skips the clone
+//   D3 the workflow layout (subagents/workflows/<run>/) and array content are read
+//   D4 no transcript gives today's rule
+//   D5 a station id the config does not list gives today's rule
+//   D6 a marker only in the fourth user entry is ignored
+//   D7 a plugin agent dispatched under a station takes that station's budgets
+//   D8 the real workflow layout, a harness preamble then two-space-indented prompt lines, is read
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -785,6 +796,140 @@ test('G6 a CLAUDE_PROJECT_DIR in an unrelated repo is ignored', () => {
   const r = fire(env, { ...clone('stray1'), cwd: worktree }, { extraEnv: { CLAUDE_PROJECT_DIR: other } })
   assert.equal(r.status, 0)
   assert.equal(r.out, '')
+})
+
+// Writes a fake transcript folder the way Claude Code lays one out and returns the parent
+// session's transcript_path. The agent's own file goes to <session>/subagents/agent-<id>.jsonl,
+// or under subagents/workflows/<run>/ when a run is given. Each entry is either a user message's
+// content (a string or an array of blocks) or { assistant: text } for an assistant turn between them.
+function transcript(env, id, entries, { run: runId = null } = {}) {
+  const dir = path.join(env.base, 'transcripts')
+  const session = path.join(dir, 'session1')
+  const sub = runId ? path.join(session, 'subagents', 'workflows', runId) : path.join(session, 'subagents')
+  fs.mkdirSync(sub, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'session1.jsonl'), '')
+  const lines = entries.map((e) => (e && e.assistant !== undefined
+    ? { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: e.assistant }] } }
+    : { type: 'user', message: { role: 'user', content: e } }))
+  fs.writeFileSync(path.join(sub, `agent-${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  return path.join(dir, 'session1.jsonl')
+}
+
+// Two stations that both name the clone, with different budgets. Without a marker alpha wins,
+// being first by name, and its 5-turn reserve puts the final warning at 15. Media's wrap-up point
+// of 0.5 puts its warnings at 10 and 17, so the notice shows which station sized the clone.
+function twoStations(env, extra = {}) {
+  fs.writeFileSync(path.join(env.project, 'brigade.config-alpha.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { finalReserve: 5 } }))
+  fs.writeFileSync(path.join(env.project, 'brigade.config-media.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { softFraction: 0.5 } }))
+  for (const [id, config] of Object.entries(extra)) {
+    fs.writeFileSync(path.join(env.project, `brigade.config-${id}.json`), JSON.stringify(config))
+  }
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+}
+const ALPHA_RULE = /^Turns available: this run has 20 turns\. A final warning comes at turn 15\./
+const MEDIA_RULE = /^Turns available: this run has 20 turns\. A wrap-up warning comes at turn 10 and a final one at turn 17\./
+
+test("D1 a clone named by two stations takes the dispatching station's budgets", () => {
+  const env = setup()
+  twoStations(env)
+  const tp = transcript(env, 'd1', ['Brigade station: media\nScout the acme repo.'])
+  const r = fire(env, { ...clone('d1'), transcript_path: tp })
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), MEDIA_RULE)
+  // The same clone with no marker still goes by the first station in name order.
+  assert.match(context(fire(env, clone('d1-plain')).out), ALPHA_RULE)
+})
+
+test('D2 a marker for a station whose budgets are off keeps the agent silent', () => {
+  const env = setup()
+  twoStations(env, { quiet: { models: { scout: 'acme-scout-clone' }, budgets: { enabled: false } } })
+  const tp = transcript(env, 'd2', ['Brigade station: quiet\nScout the acme repo.'])
+  assert.deepEqual(runWith(env, { ...clone('d2'), transcript_path: tp }, 20, {}), {})
+  const cookTp = transcript(env, 'd2-cook', ['Brigade station: quiet\nCook the acme item.'])
+  assert.deepEqual(runWith(env, { ...cook('d2-cook'), transcript_path: cookTp }, 60, {}), {})
+})
+
+test('D2 a clone that the dispatching station does not name stays silent', () => {
+  const env = setup()
+  twoStations(env, { other: { budgets: { finalReserve: 2 } } })
+  const tp = transcript(env, 'd2-other', ['Brigade station: other\nScout the acme repo.'])
+  assert.deepEqual(runWith(env, { ...clone('d2-other'), transcript_path: tp }, 20, {}), {})
+})
+
+test('D3 the workflow layout and array content are read', () => {
+  const env = setup()
+  twoStations(env)
+  const tp = transcript(env, 'd3', [[{ type: 'text', text: 'Brigade station: media\nScout the acme repo.' }]], { run: 'wf_run7' })
+  const r = fire(env, { ...clone('d3'), transcript_path: tp })
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), MEDIA_RULE)
+})
+
+test("D4 no transcript gives today's rule", () => {
+  const env = setup()
+  twoStations(env)
+  const missing = path.join(env.base, 'transcripts', 'nobody.jsonl')
+  assert.match(context(fire(env, { ...clone('d4'), transcript_path: missing }).out), ALPHA_RULE)
+  assert.match(context(fire(env, { ...clone('d4-none'), transcript_path: 42 }).out), ALPHA_RULE)
+})
+
+test('D4 a FIFO where the transcript should be is skipped, not read', () => {
+  const env = setup()
+  twoStations(env)
+  const tp = transcript(env, 'other', ['Brigade station: media'])
+  const made = spawnSync('mkfifo', [path.join(env.base, 'transcripts', 'session1', 'subagents', 'agent-d4-fifo.jsonl')], { encoding: 'utf8' })
+  assert.equal(made.status, 0, made.stderr)
+  const r = fire(env, { ...clone('d4-fifo'), transcript_path: tp }, { timeout: 15000 })
+  assert.equal(r.status, 0, 'the hook finished instead of hanging on the FIFO')
+  assert.match(context(r.out), ALPHA_RULE)
+})
+
+test("D5 a station id the config does not list gives today's rule", () => {
+  const env = setup()
+  twoStations(env)
+  const tp = transcript(env, 'd5', ['Brigade station: nosuch\nScout the acme repo.'])
+  assert.match(context(fire(env, { ...clone('d5'), transcript_path: tp }).out), ALPHA_RULE)
+})
+
+test('D6 a marker only in the fourth user entry is ignored', () => {
+  const env = setup()
+  twoStations(env)
+  const tp = transcript(env, 'd6', [
+    'First message.', { assistant: 'ok' },
+    'Second message.', { assistant: 'ok' },
+    [{ type: 'text', text: 'Third message.' }], { assistant: 'ok' },
+    'Brigade station: media',
+  ])
+  assert.match(context(fire(env, { ...clone('d6'), transcript_path: tp }).out), ALPHA_RULE)
+})
+
+test("D7 a plugin agent dispatched under a station takes that station's budgets", () => {
+  const env = setup()
+  fs.writeFileSync(path.join(env.project, 'brigade.config-media.json'), JSON.stringify({ budgets: { softFraction: 0.5 } }))
+  const tp = transcript(env, 'd7', ['Brigade station: media\nCook the acme item.'])
+  const r = fire(env, { ...cook('d7'), transcript_path: tp })
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), /^Turns available: this run has 60 turns\. A wrap-up warning comes at turn 30 and a final one at turn 57\./)
+  // With no marker the cook keeps the default answer's wrap-up point of 45.
+  assert.match(context(fire(env, cook('d7-plain')).out), /A wrap-up warning comes at turn 45 /)
+})
+
+test('D8 the real workflow layout, with an indented prompt after a harness preamble, is read', () => {
+  const env = setup()
+  twoStations(env)
+  const tp = transcript(env, 'd8', [
+    '[Workflow harness - user request] The harness relays the user request, indented below.\n  scout the acme repo',
+    '[Workflow harness - computed task] The task text below was computed at runtime by a workflow script.\n' +
+      '\n' +
+      '  Brigade station: media\n' +
+      '  You are scouting ONE question in an automated pipeline.\n' +
+      '  Write your brief to /path/to/repo/.brigade/brief.md',
+  ], { run: 'wf_abc123' })
+  const r = fire(env, { ...clone('d8'), transcript_path: tp })
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), MEDIA_RULE)
 })
 
 test('doctor rejects out-of-range budgets', () => {

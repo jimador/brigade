@@ -23,6 +23,9 @@
 // a marker file, <id>.start, <id>.soft or <id>.final, and only the call that creates the marker
 // sends the notice, so it goes out once however the calls overlap.
 //
+// An agent the execute workflow dispatched is sized by its own station: the hook reads the
+// station's id from the first lines of the agent's transcript and takes that station's budgets.
+//
 // Claude Code only. Codex hook parity is unverified.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -136,23 +139,133 @@ function brigadeConfig(args, project, deadline = Date.now() + 5000) {
 // wait so a slow config is quick to fake. Real runs never set it.
 const CLONE_LOOKUP_MS = Number(process.env.BRIGADE_TURN_BUDGET_TEST_LOOKUP_MS) || 10000
 
+// True when a models map gives some role to this agent name.
+const namesAgent = (models, name) => !!models && typeof models === 'object' && Object.values(models).includes(name)
+
+// The ids of every station brigade-config lists for one config location. Throws on any failure,
+// like brigadeConfig itself.
+function stationIds(project, deadline) {
+  const { stations } = brigadeConfig(['stations'], project, deadline)
+  return stations.map((s) => s && s.id).filter((id) => typeof id === 'string')
+}
+
 // Which models map names this agent for a role: null when none does, { station: null } when the
 // default answer does, or { station: id } for the first station, in name order, whose map does.
 // brigade-config sorts station names only within each config location, so the hook sorts them
 // again: without that, a station in an earlier location would win over one whose name comes first.
-// The operator may have set the clone up for the default station or only for one other station, and the caller needs to know which, because that same station's
-// budgets size the clone. Any failure counts as not named, so an agent we can't be sure about
-// stays silent.
+// The operator may have set the clone up for the default station or only for one other station,
+// and the caller needs to know which, because that same station's budgets size the clone. Any
+// failure counts as not named, so an agent we can't be sure about stays silent.
 function namedInModels(name, project, deadline = Date.now() + CLONE_LOOKUP_MS) {
-  const names = (models) => !!models && typeof models === 'object' && Object.values(models).includes(name)
   try {
-    if (names(brigadeConfig(['get', 'models'], project, deadline).value)) return { station: null }
-    const { stations } = brigadeConfig(['stations'], project, deadline)
-    const ids = stations.map((s) => s && s.id).filter((id) => typeof id === 'string').sort()
-    for (const id of ids) {
-      if (names(brigadeConfig(['get', 'models', '--station', id], project, deadline).value)) return { station: id }
+    if (namesAgent(brigadeConfig(['get', 'models'], project, deadline).value, name)) return { station: null }
+    for (const id of stationIds(project, deadline).sort()) {
+      if (namesAgent(brigadeConfig(['get', 'models', '--station', id], project, deadline).value, name)) return { station: id }
     }
   } catch { /* silent */ }
+  return null
+}
+
+// The execute workflow starts every item agent's prompt with a line "Brigade station: <id>", naming
+// the station the item runs in. The hook input says which agent made the call but not which station
+// sent it, so the hook reads that line back from the agent's own transcript. Claude Code has already
+// written that file by the agent's first tool call. The workflow harness indents every line of the
+// prompt it passes on, so leading spaces are allowed. Only the first three user entries count,
+// because the prompt is always among them and anything later could be text the agent read.
+const STATION_LINE = /^\s*Brigade station: ([A-Za-z0-9._-]+)\s*$/
+const TRANSCRIPT_BYTES = 256 * 1024
+const RUN_FOLDERS = 200
+
+// Up to the first TRANSCRIPT_BYTES of a file as text, or null when it is missing or not a regular
+// file. The file is opened without waiting, so a FIFO left where a transcript should be can't hang
+// the hook, and it is checked to be a regular file before anything is read.
+function readHead(file) {
+  let fd
+  try { fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)) } catch { return null }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return null
+    const buf = Buffer.alloc(TRANSCRIPT_BYTES)
+    let got = 0
+    while (got < buf.length) {
+      const n = fs.readSync(fd, buf, got, buf.length - got, got)
+      if (n === 0) break
+      got += n
+    }
+    return buf.toString('utf8', 0, got)
+  } catch {
+    return null
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+// The start of this agent's own transcript, or null when it can't be found. The session's
+// transcript_path is <dir>/<session>.jsonl. An Agent-tool subagent writes to
+// <dir>/<session>/subagents/agent-<id>.jsonl, and a workflow agent to a run folder under
+// subagents/workflows/. Only the first RUN_FOLDERS run folders are looked at, so a session with a
+// huge number of runs can't slow the hook down. The id has already passed the NAME check, so it
+// can't climb out of the folder.
+function agentTranscript(transcriptPath, id) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath) return null
+  const sub = path.join(path.dirname(transcriptPath), path.basename(transcriptPath, '.jsonl'), 'subagents')
+  const direct = readHead(path.join(sub, `agent-${id}.jsonl`))
+  if (direct !== null) return direct
+  let runs
+  try { runs = fs.opendirSync(path.join(sub, 'workflows')) } catch { return null }
+  try {
+    for (let i = 0; i < RUN_FOLDERS; i++) {
+      const run = runs.readSync()
+      if (!run) break
+      const text = readHead(path.join(sub, 'workflows', run.name, `agent-${id}.jsonl`))
+      if (text !== null) return text
+    }
+  } finally {
+    runs.closeSync()
+  }
+  return null
+}
+
+// The station named by the "Brigade station:" line in the agent's first three user entries, or
+// null when there is none. User content is either a string or a list of blocks, and only text
+// blocks are read. Lines that don't parse, including one cut off at the read limit, are skipped.
+// Any failure means no station.
+function dispatchStation(transcriptPath, id) {
+  try {
+    const text = agentTranscript(transcriptPath, id)
+    if (text === null) return null
+    let users = 0
+    for (const line of text.split('\n')) {
+      let entry
+      try { entry = JSON.parse(line) } catch { continue }
+      if (!entry || entry.type !== 'user') continue
+      const content = entry.message && entry.message.content
+      const texts = typeof content === 'string'
+        ? [content]
+        : Array.isArray(content)
+          ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text)
+          : []
+      for (const t of texts) {
+        for (const l of t.split('\n')) {
+          const m = STATION_LINE.exec(l)
+          if (m) return m[1]
+        }
+      }
+      if (++users >= 3) break
+    }
+  } catch { /* no station */ }
+  return null
+}
+
+// The config folder whose brigade-config lists this station, the checkout first and then the main
+// checkout when that is another folder, or null when neither does. A plugin agent takes its budgets
+// from there. Both asks share one CLONE_LOOKUP_MS, so a slow config can't hold up the tool for long.
+function stationHome(station, { project, checkout }) {
+  const deadline = Date.now() + CLONE_LOOKUP_MS
+  for (const place of project !== checkout ? [checkout, project] : [checkout]) {
+    try {
+      if (stationIds(place, deadline).includes(station)) return place
+    } catch { /* not listed here */ }
+  }
   return null
 }
 
@@ -202,27 +315,56 @@ function projectAgentDirs(cwd, { project, checkout }) {
   return roots.map((root) => path.join(root, '.claude', 'agents'))
 }
 
+// Which config folder names a clone, and for which station: { config, station } or null. The
+// checkout's own config is asked first. Only when it doesn't name the clone, and the main checkout
+// is a different folder, is the main checkout's config asked, so a local-only setting there still
+// covers worktrees.
+//
+// When the agent's prompt named the station that dispatched it, that station decides, in whichever
+// of the two folders lists it: the clone is covered only when that station's models map names it,
+// and stays silent otherwise. A station neither folder lists is ignored, and the usual rules apply.
+//
+// Each folder gets one CLONE_LOOKUP_MS for every config call made there, starting at its first
+// call, so a slow checkout config can't use up the time the fallback needs. That keeps the whole
+// check at most twice CLONE_LOOKUP_MS, plus 8 seconds of git calls, well inside the 60 seconds
+// Claude Code gives the hook.
+function cloneNamed(name, station, { project, checkout }) {
+  const places = project !== checkout ? [checkout, project] : [checkout]
+  const deadlines = new Map()
+  const deadline = (place) => {
+    if (!deadlines.has(place)) deadlines.set(place, Date.now() + CLONE_LOOKUP_MS)
+    return deadlines.get(place)
+  }
+  if (station) {
+    let listed = false
+    for (const place of places) {
+      try {
+        if (!stationIds(place, deadline(place)).includes(station)) continue
+        listed = true
+        const models = brigadeConfig(['get', 'models', '--station', station], place, deadline(place)).value
+        if (namesAgent(models, name)) return { config: place, station }
+      } catch { /* not named here */ }
+    }
+    if (listed) return null
+  }
+  for (const place of places) {
+    const named = namedInModels(name, place, deadline(place))
+    if (named) return { config: place, station: named.station }
+  }
+  return null
+}
+
 // A clone agent's maxTurns, plus the folder and station whose config named it, or null when it
 // isn't one or its definition doesn't set maxTurns. A clone counts only when a models map names it
 // for some role, so any other agent (a general-purpose helper, another plugin's agent) stays
-// silent. The checkout's own config is asked first. Only when it doesn't name the clone, and the
-// main checkout is a different folder, is the main checkout's config asked, so a local-only
-// setting there still covers worktrees. Each ask gets its own CLONE_LOOKUP_MS, so a slow checkout
-// config can't use up the time the fallback needs. That makes the whole check at most twice
-// CLONE_LOOKUP_MS plus 8 seconds of git calls, well inside the 60 seconds Claude Code gives the hook.
+// silent.
 // Claude Code knows an agent by the name in its front matter, wherever the file sits under an
 // agents folder, so that is how its file is found. The folders go in the order Claude Code reads
 // them: cwd's .claude/agents and each parent's up to the checkout root, then the main checkout's,
 // then the user's folder. The first match is the definition Claude Code runs, so its maxTurns is
 // the answer even when it has none; a definition it hides is never used.
-function cloneMaxTurns(name, cwd, { project, checkout }) {
-  let configDir = checkout
-  let named = namedInModels(name, checkout, Date.now() + CLONE_LOOKUP_MS)
-  if (!named && project !== checkout) {
-    // The fallback gets a fresh deadline of its own, set only now.
-    configDir = project
-    named = namedInModels(name, project, Date.now() + CLONE_LOOKUP_MS)
-  }
+function cloneMaxTurns(name, cwd, { project, checkout }, station = null) {
+  const named = cloneNamed(name, station, { project, checkout })
   if (!named) return null
   const userDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
   const dirs = [...projectAgentDirs(cwd, { project, checkout }), path.join(userDir, 'agents')]
@@ -231,7 +373,7 @@ function cloneMaxTurns(name, cwd, { project, checkout }) {
       const front = frontMatter(file)
       if (nameOf(front) !== name) continue
       const maxTurns = maxTurnsOf(front)
-      return maxTurns ? { maxTurns, config: configDir, station: named.station } : null
+      return maxTurns ? { maxTurns, config: named.config, station: named.station } : null
     }
   }
   return null
@@ -325,11 +467,19 @@ function main() {
   if (fresh) {
     // Config comes from the checkout the agent runs in, so a worktree's own settings apply to it.
     // A clone that config doesn't name is also looked up in the main checkout's config, and then
-    // takes its budgets from that same folder and the station that named it.
+    // takes its budgets from that same folder and the station that named it. When the agent's
+    // prompt names the station that dispatched it, and the config lists that station, its budgets
+    // apply instead of the default answer's.
     const dirs = gitDirs(cwd)
-    const found = plugin
-      ? { maxTurns: maxTurnsFor(type), config: dirs.checkout, station: null }
-      : cloneMaxTurns(type, cwd, dirs)
+    let found
+    if (plugin) {
+      const maxTurns = maxTurnsFor(type)
+      const station = maxTurns ? dispatchStation(input.transcript_path, id) : null
+      const home = station ? stationHome(station, dirs) : null
+      found = { maxTurns, config: home || dirs.checkout, station: home ? station : null }
+    } else {
+      found = cloneMaxTurns(type, cwd, dirs, dispatchStation(input.transcript_path, id))
+    }
     const maxTurns = found ? found.maxTurns : null
     seed = { maxTurns, budgets: maxTurns ? readBudgets(found.config, found.station) : DEFAULTS }
   }
