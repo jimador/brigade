@@ -76,6 +76,26 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.59.0
+
+- touches: none
+- what (tests): `test/regression.sh` keeps its temp files and hook counters under its own
+  scratch directory, so two runs at once on one machine both pass.
+- what (validator): the Harness problems cap tracks code fences the way the rest of the
+  validator does, and only the workflow's real attribution footer, the body's last line,
+  escapes the count.
+- what (turn budget): the hook takes a per-agent lock, so parallel tool calls neither lose
+  counts nor repeat the first-call notice or a warning; and a user-level or project agent
+  that a config names in `models` gets the notice and warnings, sized from its own agent
+  file.
+- what (signing): cooks keep the repo's signing configuration for their own commits; a
+  packet line that turns signing off covers only commits a test or fixture makes in a
+  throwaway repository.
+- what (brain upgrade): retro heuristics folded into the skill, its companions, the packet
+  template and the agent files, including new rules P9 to P11 and D14 to D15 in
+  DECOMPOSE.md; the analyst counts workflow-rebuilt reports as harness problems.
+- Procedure only. Open work needs no edit.
+
 ### 0.58.0
 
 - touches: none
