@@ -6,6 +6,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/test/hermetic.sh"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/brigade-regression.XXXXXX")"
 trap 'rm -rf "$TMP_ROOT"' EXIT
+# The machine's temp folder as it was when the run started, so a test can check nothing lands there.
+ORIGINAL_TMPDIR="${TMPDIR:-}"
+# Every run gets its own temp folder inside its scratch directory. The post-cook hook keeps its
+# loop-guard counters in TMPDIR, so this gives each run its own counters and temp files: two runs
+# can share a machine without resetting each other's counters, and a run that crashes leaves
+# nothing behind for the next one to trip over.
+mkdir -p "$TMP_ROOT/tmp"
+export TMPDIR="$TMP_ROOT/tmp"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -5430,6 +5438,25 @@ assert "systemMessage" in d, d' || fail "hook kept blocking past the loop guard:
   [ -z "$out" ] || fail "hook produced output in a non-brigade repo: $out"
 }
 
+test_post_cook_guard_isolated() {
+  # The hook keeps its loop-guard counter in TMPDIR. This run points TMPDIR inside its own
+  # scratch folder, so the counter has to land there and never in the machine's shared temp
+  # folder, where a second run at the same time would reset or bump it.
+  fixture="$TMP_ROOT/post-cook-isolation"
+  mkdir -p "$fixture/.brigade/dishes/sample/reports"
+  own_guard="$TMP_ROOT/tmp/brigade-postcook-regression-isolation"
+  shared_guard="${ORIGINAL_TMPDIR:-/tmp}/brigade-postcook-regression-isolation"
+  rm -f "$shared_guard"
+
+  printf 'no frontmatter at all\n' >"$fixture/.brigade/dishes/sample/reports/bad-cook.md"
+  echo '{"agent_id":"regression-isolation"}' | CLAUDE_PROJECT_DIR="$fixture" "$ROOT/hooks/post-cook-validate.sh" >/dev/null
+  if [ -e "$shared_guard" ]; then
+    rm -f "$shared_guard"
+    fail "hook wrote its loop-guard counter to the shared temp folder: $shared_guard"
+  fi
+  [ -f "$own_guard" ] || fail "hook loop-guard counter is not under this run's scratch folder: $own_guard"
+}
+
 risk_run() { # brigade-risk against a fixture repo and an explicit policy file
   fixture="$1"
   policy="$2"
@@ -6738,6 +6765,7 @@ $hits"
 if [ "${BRIGADE_REGRESSION_ONLY_D:-0}" != 1 ]; then
   run_test test_plugin_manifests_validate
   run_test test_post_cook_validate_hook
+  run_test test_post_cook_guard_isolated
   run_test test_coord_watch_transitions
   run_test test_coord_single_writer_and_handoff
   run_test test_coord_recovers_malformed_lease

@@ -90,7 +90,9 @@ test/plugin-test.sh
 The gate starts by sourcing `test/hermetic.sh`, which clears `BRIGADE_STATION` and every
 `BRIGADE_USER_*` setting a Claude Code session with the plugin loaded exports, so it gives the
 same result from inside a session as from a plain shell. `test/regression.sh` does the same when
-run alone.
+run alone. The suite also points `TMPDIR` at a folder inside its own scratch directory, so its temp
+files and the post-cook hook's loop-guard counters stay with that run and go when it ends. Two
+runs at once, from different worktrees on one machine, are safe.
 
 Tests that time their work take their budgets from `test/timing.mjs`: a budget is what the test
 says on a quiet machine and stretches by the load average per core when the machine is busier
