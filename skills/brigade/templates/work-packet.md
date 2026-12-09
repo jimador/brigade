@@ -210,8 +210,8 @@ Every packet follows the M rules in `writing/ste-80.md`, with or without a prese
 break four of them most often. Use plain Markdown only. Use headings and fenced code, not
 XML-style tags. Name the action, not a tool, agent or model as a proper noun. Put in the
 packet everything that the reader needs, because the reader cannot ask a question.
-If the plan declares `writing: <preset>`, write the steps and hazards to the S rules in
-`writing/<preset>.md`.
+If the plan declares `writing: <preset>`, write each part of the packet to the rules
+`writing/<preset>.md` gives for it. Under `ste-80` that means the S rules for steps and hazards.
 
 1. **Explore (read-only, ≤ N files):** read the files listed above — nothing else. If
    reality contradicts this packet (missing file, different signature), STOP and report
@@ -294,9 +294,10 @@ adjacent bugs to leave alone (report them instead).
   item changes a signature other code constructs or calls, or the checkout last built another
   branch. Never `cmd | tail; echo $?`: pipe status masks the build's code. Leave the repo-wide
   suite out of Verify unless the plan schedules it at a wave boundary: `../DECOMPOSE.md` D7 puts
-  it in the packet that closes that wave. Otherwise it runs once on the delivery branch
-  (`../HANDOFF.md` § 1). A command the repo's configured cook gate already names needs no Verify
-  line, because the workflow adds that gate to every cook's Verify.
+  it in the packet that closes that wave. A wave run is extra. The final run on the delivery
+  branch still happens (`../HANDOFF.md` § 1), because later items land after the wave run. A
+  command the repo's configured cook gate already names needs no Verify line, because the
+  workflow adds that gate to every cook's Verify.
   Hand-picked tests sent dozens of red assertions to CI, per-cook full gates spent about 500 of
   669 cook minutes queued, and three landings failed on stale builds and passed on a clean rerun.
 - Can each test see what it claims? A gate built on `git diff` sees only tracked files: before
