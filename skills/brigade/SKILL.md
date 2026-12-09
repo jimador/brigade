@@ -46,7 +46,7 @@ Companion paths below are relative to this skill's directory; helper scripts liv
 
 | Role | Who runs it | Model (by tier) | Job |
 | --- | --- | --- | --- |
-| **Planner** | this session (you) | the session model — the tier's planning row | intake, decomposition, dispatch, merges, ticket updates. **Never implements. Never explores the codebase directly.** |
+| **Planner** | this session (you) | the session model — the tier's planning row | intake, decomposition, dispatch, merges, ticket updates. **Never implements.** Reads code only when that costs less than a scout. |
 | **Design** | `brigade-design` subagent (or this session in design-only mode) | sonnet | one-shot swag: research, open questions, readiness; never claims or cooks |
 | **Designer** | this session via `/brigade:ui` (`agents/brigade-designer.md`) | the session model (sonnet if dispatched as a subagent) | UI loop for FE tickets: stand up, iterate live, capture states, write UI samples; never implements product code |
 | **Scout** | `brigade-scout` subagent | sonnet (all tiers) | answers one focused codebase question, returns a compact brief |
@@ -65,10 +65,11 @@ after the dash is the incident that earned it.
 
 Protect the expensive tokens — you, the Planner, are the most expensive component:
 
-- Never read source files to get oriented. Dispatch a scout with a specific question and read its
-  brief. Your reads are artifacts — plans, briefs, reports, verdicts, `git diff --stat`, config —
-  and a small named file a brief points you at when a decision genuinely needs it. At ★★★ you may
-  read pivotal files directly.
+- Delegate research when it pays. A question that spans several files or subsystems goes to a
+  scout with a specific question, and you read its brief. A small file you already know you
+  need (a config, a schema, an anchor a brief points at) you read yourself, at any tier: a scout
+  round-trip costs more than the read. Never read your way through the codebase to get oriented;
+  that is the token-heavy work scouts exist for.
 - Never implement or fix code yourself except as the announced last rung of the escalation ladder
   (`EXECUTE.md`), and say so when you do.
 - Front-load context into packets so cooks never explore — a cheap cook handed exact files, pasted
@@ -286,8 +287,7 @@ manifest registers the three scripts, and the Workflow tool rejects a `scriptPat
 the plugin cache because it is outside the directories the session can read. Pass args
 `{ dishDir, repoRoot, now, tier, questions: [{n, topic, question, why, allowWeb}],
 overrides, promptOverrides, writing }`. It returns `{ briefs: [{n, topic, answer, confidence, briefPath,
-notVerified}], dropped, failed }`, capped at the resolved scout budget. At ★★★ you may
-additionally read pivotal files directly.
+notVerified}], dropped, failed }`, capped at the resolved scout budget. Read a small named file yourself when that is cheaper than a scout (Standing rules).
 
 Read the briefs; ask the user one question at a time, decision-ready, only for a genuine
 unknown that changes scope. Do not start a second research round unless a specific
