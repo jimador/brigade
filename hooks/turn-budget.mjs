@@ -15,8 +15,13 @@
 // sonnet scout clone) is covered too, sized from its own agent file. Claude Code reports such an
 // agent by its bare name, with no brigade: prefix. Whether an agent is covered is settled on its
 // first call and kept in its state, so the config lookup runs at an agent's start, not on every tool
-// call. First calls that land at the same moment may each run it, because the lookup sits outside
-// the lock so no call waits on it; only one result is kept.
+// call. First calls that land at the same moment may each run it, and the first to publish its
+// result wins; every call then goes by that one.
+//
+// There is no lock, so a paused or killed call can never hold up or break another. Each call
+// counts itself by appending one byte to <id>.calls and reading the file's size. Each notice has
+// a marker file, <id>.start, <id>.soft or <id>.final, and only the call that creates the marker
+// sends the notice, so it goes out once however the calls overlap.
 //
 // Claude Code only. Codex hook parity is unverified.
 import fs from 'node:fs'
@@ -108,8 +113,8 @@ function brigadeConfig(args, project, deadline = Date.now() + 5000) {
 }
 
 // How long the clone check may spend asking one config location, across every config call it
-// makes there. BRIGADE_TURN_BUDGET_TEST_LOOKUP_MS exists only for tests, like the reclaim pause:
-// it lets a test shrink the wait so a slow config is quick to fake. Real runs never set it.
+// makes there. BRIGADE_TURN_BUDGET_TEST_LOOKUP_MS exists only for tests: it lets a test shrink the
+// wait so a slow config is quick to fake. Real runs never set it.
 const CLONE_LOOKUP_MS = Number(process.env.BRIGADE_TURN_BUDGET_TEST_LOOKUP_MS) || 10000
 
 // Which models map names this agent for a role: null when none does, { station: null } when the
@@ -203,95 +208,60 @@ function readBudgets(project, station = null) {
   return out
 }
 
-// Sleeps without spinning the CPU. The hook is a short-lived process, so blocking is fine here.
-const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-
-const LOCK_WAIT_MS = 2000
-const LOCK_STALE_MS = 10000
-// Test-only: how long a hook waits between finding a lock stale and clearing it. The tests set it
-// so that several calls all see the same stale lock before any of them clears it, which is the
-// moment a careless reclaim goes wrong. Real runs never set it, so it is zero.
-const RECLAIM_PAUSE_MS = Number(process.env.BRIGADE_TURN_BUDGET_TEST_RECLAIM_PAUSE_MS) || 0
-
-// True when the lock was last touched long enough ago that its owner must be gone. The real work
-// takes milliseconds, so a lock this old was left by a process that was killed while holding it.
-function isStale(file) {
-  try { return Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS } catch { return false }
-}
-
-// Clears a lock its owner left behind, without ever clearing a lock someone took a moment ago.
-// Clearing needs care because of what happens when two calls both see the same old lock: the first
-// clears it and takes a fresh one, and if the second then clears by name on its old sighting, it
-// deletes that fresh lock and both calls update the count at once. So a call only clears the lock
-// while holding a second, short-lived lock, <id>.reclaim, and looks at the lock again under it: it
-// goes only if it is still old. Nobody can take a fresh lock while the old one is still in place,
-// and nobody else clears it while this call holds the reclaim lock, so what gets removed is the old
-// lock just looked at. Returns true when this call did the check, false when another call is doing
-// it, and null when the reclaim lock can't be made at all.
-function reclaim(lock) {
-  const guard = path.join(path.dirname(lock), path.basename(lock, '.lock') + '.reclaim')
-  let fd
-  try {
-    fd = fs.openSync(guard, 'wx')
-  } catch (err) {
-    if (err.code !== 'EEXIST') return null
-    // A reclaim takes microseconds, so a reclaim lock this old was left by a call killed halfway
-    // through one. Clear it, or this agent's lock could never be cleared again. This clear goes by
-    // name, but it can only go wrong after a kill inside that tiny window, and the caller waits a
-    // poll before it tries for the reclaim lock again.
-    if (isStale(guard)) fs.rmSync(guard, { force: true })
-    return false
-  }
-  try {
-    if (isStale(lock)) fs.rmSync(lock, { force: true })
-    return true
-  } finally {
-    fs.closeSync(fd)
-    fs.rmSync(guard, { force: true })
-  }
-}
-
-// Runs fn while holding <id>.lock, a file that only one process can create. When an agent makes
-// several tool calls at once, Claude Code starts one hook process per call, and without the lock
-// they all read the same count, all bump it to the same number, and all think they are call 1.
-// Returns false without running fn when the lock can't be had, so the caller stays silent.
-function withLock(lock, fn) {
-  const until = Date.now() + LOCK_WAIT_MS
-  let clearedStale = false
-  let fd
-  for (;;) {
-    try {
-      fd = fs.openSync(lock, 'wx')
-      break
-    } catch (err) {
-      if (err.code !== 'EEXIST') return false
-      // Try to clear a stale lock once; if a lock comes back after that, someone live has it.
-      if (!clearedStale && isStale(lock)) {
-        if (RECLAIM_PAUSE_MS) pause(RECLAIM_PAUSE_MS)
-        const checked = reclaim(lock)
-        if (checked === null) return false
-        if (checked) {
-          clearedStale = true
-          continue
-        }
-      }
-      if (Date.now() > until) return false
-      pause(20)
-    }
-  }
-  try {
-    fs.writeSync(fd, process.pid + '\n')
-    fn()
-    return true
-  } finally {
-    fs.closeSync(fd)
-    fs.rmSync(lock, { force: true })
-  }
-}
-
 const readState = (file) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
 }
+
+// Publishes this call's seed as <id>.json unless another call got there first. The seed is written
+// in full to a temp file named with this process's pid, then hard-linked into place: the link fails
+// when <id>.json already exists, so the first call to publish wins and nobody ever sees a half-written
+// file. The temp file goes either way. Any error other than losing the race is thrown, and the
+// caller stays silent.
+function publishSeed(file, seed) {
+  const temp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(temp, JSON.stringify(seed))
+  try {
+    fs.linkSync(temp, file)
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err
+  } finally {
+    fs.rmSync(temp, { force: true })
+  }
+}
+
+// Counts this call and returns the count. Each call appends one byte to <id>.calls in a single
+// write on a file opened for appending, which the system never interleaves, so after every call has
+// finished the file holds exactly one byte per call. The count is the size read straight after the
+// write. Two calls that overlap can read the same size, so a count can run a little ahead of the
+// call's real place, but never behind it: the call whose byte reaches a warning point always sees
+// that point or a later one.
+function countCall(calls) {
+  const fd = fs.openSync(calls, 'a')
+  try {
+    fs.writeSync(fd, '.')
+    return fs.fstatSync(fd).size
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+// Creates a notice's marker file and says whether this call made it. Only one process can create a
+// given file with the wx flag, so only one call ever wins a notice. Any error other than finding the
+// marker already there is thrown, and the caller stays silent.
+function claim(marker) {
+  try {
+    fs.closeSync(fs.openSync(marker, 'wx'))
+    return true
+  } catch (err) {
+    if (err.code === 'EEXIST') return false
+    throw err
+  }
+}
+
+// The markers a notice takes on its way out, its own last. A warning also takes the earlier notices'
+// markers, whether or not they are already there, so none of them can go out after it: a start notice
+// never follows a warning, and a late wrap-up warning never follows the final one.
+const MARKERS = { start: ['start'], soft: ['start', 'soft'], final: ['start', 'soft', 'final'] }
 
 function main() {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'))
@@ -305,8 +275,9 @@ function main() {
 
   const dir = path.join(process.env.CLAUDE_PLUGIN_DATA || os.tmpdir(), 'turn-budget')
   const file = path.join(dir, `${id}.json`)
-  // Work out the starting state first, outside the lock: it can run the config subprocess, and
-  // holding the lock through that would make every other call for this agent wait on it.
+  // The seed is the agent's maxTurns and budgets. Working it out can run the config subprocess, and
+  // nothing else waits on it: calls that start together may each work one out, and the first to
+  // publish wins.
   let seed = readState(file)
   const fresh = !seed
   if (fresh) {
@@ -318,22 +289,30 @@ function main() {
       ? { maxTurns: maxTurnsFor(type), config: dirs.checkout, station: null }
       : cloneMaxTurns(type, dirs)
     const maxTurns = found ? found.maxTurns : null
-    seed = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(found.config, found.station) : DEFAULTS, soft: false, final: false, start: false }
+    seed = { maxTurns, budgets: maxTurns ? readBudgets(found.config, found.station) : DEFAULTS }
   }
   // A plugin agent's file is cheap to read again, so a silent one saves nothing. A clone's first
   // call still goes on to save its decision, even a silent one, so later calls skip the config.
   if ((!seed.maxTurns || !seed.budgets.enabled) && !(fresh && !plugin)) return
 
   fs.mkdirSync(dir, { recursive: true })
-  let state, event, text
-  const locked = withLock(path.join(dir, `${id}.lock`), () => {
-    // Read again under the lock: another call may have written since the first read.
-    state = readState(file) || seed
-    ;({ event, text } = decide(state))
-    fs.writeFileSync(file, JSON.stringify(state))
-  })
-  if (!locked || !event) return
-  const { count, maxTurns } = state
+  if (fresh) {
+    // Whoever published first, every call goes by the seed that is now on disk.
+    publishSeed(file, seed)
+    seed = readState(file)
+    if (!seed) return
+  }
+  const { maxTurns, budgets } = seed
+  if (!maxTurns || !budgets.enabled) return
+
+  const count = countCall(path.join(dir, `${id}.calls`))
+  const { event, text } = noticeFor(count, maxTurns, budgets)
+  for (const name of MARKERS[event]) {
+    // The earlier markers only need to exist. The last one is this notice's own, and losing it
+    // means another call already sent this notice.
+    const won = claim(path.join(dir, `${id}.${name}`))
+    if (name === event && !won) return
+  }
 
   const stateDir = path.join(cwd, '.brigade')
   if (event !== 'start' && fs.existsSync(stateDir)) {
@@ -346,30 +325,27 @@ function main() {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } }))
 }
 
-// Counts this call and picks the message it should send, if any. Changes state in place.
-function decide(state) {
-  if (!state.maxTurns || !state.budgets.enabled) return { event: null, text: null }
-  state.count += 1
-  const { maxTurns, budgets, count } = state
+// The notice a call with this count would send: the final warning from the final point on, the
+// wrap-up warning from the wrap-up point on, and the start notice before that. Whether it goes out
+// depends on whether this call wins its marker. In a run of one call at a time, call 1 wins the
+// start notice, so it still goes out on call 1 and only there.
+function noticeFor(count, maxTurns, budgets) {
   const softAt = Math.ceil(maxTurns * budgets.softFraction)
   const finalAt = maxTurns - budgets.finalReserve
-  let event = null
-  let text = null
-  if (count >= finalAt && !state.final) {
-    event = 'final'; state.final = true
-    text = 'Final turns: write your report or brief now and stop.'
-  } else if (count >= softAt && count < finalAt && !state.soft) {
-    event = 'soft'; state.soft = true
-    text = `Turn budget: you have used ${count} of ${maxTurns} turns. Wrap up now: stop new work, commit what passes, and write your artifact. An incomplete report that names what is left, with status blocked, is the expected outcome; never claim done, skip the gate, or weaken a test to finish.`
-  } else if (count === 1 && !state.start) {
-    // The start notice only goes out when no warning claims call 1, and it is never logged.
-    // It only names the wrap-up warning when that warning can actually fire before the final one.
-    event = 'start'; state.start = true
-    text = softAt >= finalAt
-      ? `Turns available: this run has ${maxTurns} turns. A final warning comes at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
-      : `Turns available: this run has ${maxTurns} turns. A wrap-up warning comes at turn ${softAt} and a final one at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
+  if (count >= finalAt) {
+    return { event: 'final', text: 'Final turns: write your report or brief now and stop.' }
   }
-  return { event, text }
+  if (count >= softAt) {
+    return { event: 'soft', text: `Turn budget: you have used ${count} of ${maxTurns} turns. Wrap up now: stop new work, commit what passes, and write your artifact. An incomplete report that names what is left, with status blocked, is the expected outcome; never claim done, skip the gate, or weaken a test to finish.` }
+  }
+  // The start notice is never logged. It only names the wrap-up warning when that warning can
+  // actually fire before the final one.
+  return {
+    event: 'start',
+    text: softAt >= finalAt
+      ? `Turns available: this run has ${maxTurns} turns. A final warning comes at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
+      : `Turns available: this run has ${maxTurns} turns. A wrap-up warning comes at turn ${softAt} and a final one at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`,
+  }
 }
 
 try { main() } catch { /* never block a tool */ }

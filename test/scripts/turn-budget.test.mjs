@@ -17,11 +17,13 @@
 //   E7 when the wrap-up point is at or after the final point, the start notice names only the final warning
 //   I4 when the wrap-up point comes before the final point, the start notice and every other message are unchanged
 //   L1 calls that overlap for one agent are all counted, and the start notice goes out exactly once
-//   L2 a lock held by a live process makes the hook give up within its wait: exit 0, no output, no state written
-//   L3 a lock left behind by a killed process (older than 10 seconds) is cleared, and the hook carries on
-//   L4 when several calls find the same stale lock at once, only one clears it: one start notice, nothing lost
-//   L5 a call that saw a lock stale never deletes a fresh lock someone took after that sighting
-//   L6 a reclaim lock left behind by a killed call is cleared, so a stale lock can still be cleared
+//   N1 sixty calls in parallel bursts send one start, one wrap-up and one final notice and count to 60
+//   N2 a leftover <id>.lock or <id>.reclaim file changes nothing
+//   N3 no test run leaves a .lock or .reclaim file behind
+//   N4 when two first calls race to publish the agent's seed, both use the one published first
+//
+// There is no lock. The hook counts a call by appending one byte to <id>.calls and reading the
+// file's size, and sends a notice only when it is the call that creates that notice's marker file.
 //   C1 a user-level clone agent named in the config's models map gets the notice and warnings, sized from its own file
 //   C2 a project-level clone file wins over the user-level one
 //   C3 CLAUDE_CONFIG_DIR, when set, is where the user-level clone file is looked up
@@ -54,8 +56,12 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const HOOK = path.join(ROOT, 'hooks', 'turn-budget.mjs')
 
+// Every throwaway folder setup made, so N3 can look through them all at the end.
+const made = []
+
 function setup({ config = null, brigadeDir = true } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-budget-'))
+  made.push(base)
   const project = path.join(base, 'project')
   fs.mkdirSync(project)
   if (brigadeDir) fs.mkdirSync(path.join(project, '.brigade'))
@@ -77,6 +83,8 @@ function fire(env, input, { raw = null, pluginRoot = ROOT, extraEnv = {}, timeou
 
 const cook = (id = 'agent1') => ({ agent_id: id, agent_type: 'brigade:brigade-cook' }) // maxTurns 60
 const context = (out) => JSON.parse(out).hookSpecificOutput.additionalContext
+// How many calls the hook has counted for an agent: one byte per call in <id>.calls.
+const calls = (env, id) => fs.statSync(path.join(env.data, 'turn-budget', `${id}.calls`)).size
 const stateLines = (env) => {
   const f = path.join(env.project, '.brigade', 'state', 'turn-budget.jsonl')
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []
@@ -243,16 +251,11 @@ test('I1 an unwritable counter directory exits 0 with no output', () => {
   assert.deepEqual(spoke, {})
 })
 
-// Makes each hook wait 200 ms between finding the lock stale and clearing it, so every call that
-// saw the stale lock still acts on that old sighting after another call has taken a fresh lock.
-// Without it the gap between the check and the clear is too short to hit.
-const RECLAIM_ENV = { BRIGADE_TURN_BUDGET_TEST_RECLAIM_PAUSE_MS: '200' }
-
 // Starts one hook process without waiting for it, so several can overlap.
-function fireAsync(env, input, extraEnv = {}) {
+function fireAsync(env, input, extraEnv = {}, pluginRoot = ROOT) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [HOOK], {
-      env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: ROOT, CLAUDE_PLUGIN_DATA: env.data, ...extraEnv },
+      env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_DATA: env.data, ...extraEnv },
     })
     let out = ''
     child.stdout.on('data', (d) => { out += d })
@@ -267,7 +270,7 @@ test('L1 eight overlapping calls for a fresh agent send one start notice and cou
   for (const r of results) assert.equal(r.status, 0)
   const notices = results.filter((r) => r.out && context(r.out).startsWith('Turns available:'))
   assert.equal(notices.length, 1)
-  const count = () => JSON.parse(fs.readFileSync(path.join(env.data, 'turn-budget', 'race.json'), 'utf8')).count
+  const count = () => calls(env, 'race')
   assert.equal(count(), 8)
   // A lost count is rare in any one burst, so keep going in bursts of 8 up to call 56 and check
   // nothing went missing and the wrap-up warning at call 45 went out once.
@@ -280,99 +283,80 @@ test('L1 eight overlapping calls for a fresh agent send one start notice and cou
   assert.equal(warnings, 1)
 })
 
-test('L2 a lock that stays taken makes the hook exit 0 quietly without touching state', () => {
-  const env = setup()
-  const dir = path.join(env.data, 'turn-budget')
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'held.lock'), '12345\n')
-  const started = Date.now()
-  const r = fire(env, cook('held'))
-  assert.ok(Date.now() - started < 5000, 'the hook gave up within its wait')
-  assert.equal(r.status, 0)
-  assert.equal(r.out, '')
-  assert.equal(fs.existsSync(path.join(dir, 'held.json')), false)
-})
-
-test('L3 a lock older than 10 seconds is cleared and the start notice still goes out', () => {
-  const env = setup()
-  const dir = path.join(env.data, 'turn-budget')
-  fs.mkdirSync(dir, { recursive: true })
-  const lock = path.join(dir, 'stale.lock')
-  fs.writeFileSync(lock, '12345\n')
-  const old = new Date(Date.now() - 60_000)
-  fs.utimesSync(lock, old, old)
-  const r = fire(env, cook('stale'))
-  assert.equal(r.status, 0)
-  assert.match(context(r.out), /^Turns available:/)
-})
-
-test('L4 eight calls that all find the same stale lock clear it once, send one start notice and count to 8', async () => {
-  const env = setup()
-  const dir = path.join(env.data, 'turn-budget')
-  fs.mkdirSync(dir, { recursive: true })
-  // One burst hits the bad interleaving only some of the time, so run a few, each for a fresh agent.
-  for (let round = 1; round <= 5; round++) {
-    const id = `reclaim${round}`
-    const lock = path.join(dir, `${id}.lock`)
-    fs.writeFileSync(lock, '12345\n')
-    // Start all eight while the lock still looks live, so they sit polling it together. Then age it
-    // 60 seconds, as if its owner had been killed: every call notices within one 20 ms poll.
-    const calls = Array.from({ length: 8 }, () => fireAsync(env, cook(id), RECLAIM_ENV))
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    const old = new Date(Date.now() - 60_000)
-    fs.utimesSync(lock, old, old)
-    const results = await Promise.all(calls)
-    for (const r of results) assert.equal(r.status, 0)
-    const notices = results.filter((r) => r.out && context(r.out).startsWith('Turns available:'))
-    assert.equal(notices.length, 1, `round ${round}: start notices`)
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8')).count, 8, `round ${round}: count`)
-  }
-})
-
-test('L5 a call acting on an old sighting of a stale lock leaves a lock taken since then alone', async () => {
-  const env = setup()
-  const dir = path.join(env.data, 'turn-budget')
-  fs.mkdirSync(dir, { recursive: true })
-  const lock = path.join(dir, 'late.lock')
-  fs.writeFileSync(lock, '12345\n')
-  const old = new Date(Date.now() - 60_000)
-  fs.utimesSync(lock, old, old)
-  // This call sees the stale lock, then waits a second before clearing it.
-  const call = fireAsync(env, cook('late'), { BRIGADE_TURN_BUDGET_TEST_RECLAIM_PAUSE_MS: '1000' })
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  // Meanwhile another process clears the stale lock and takes a fresh one of its own.
-  fs.rmSync(lock)
-  fs.writeFileSync(lock, '23456\n', { flag: 'wx' })
-  const mine = fs.statSync(lock).ino
-  await new Promise((resolve) => setTimeout(resolve, 900))
-  // Past the waiting call's pause, the fresh lock must still be the one this test took.
-  assert.ok(fs.existsSync(lock) && fs.statSync(lock).ino === mine, 'the fresh lock was deleted')
-  fs.rmSync(lock)
-  const r = await call
-  assert.equal(r.status, 0)
-  assert.match(context(r.out), /^Turns available:/)
-})
-
-test('L6 a reclaim lock left behind by a killed call is cleared too, so a stale lock still goes', () => {
-  const env = setup()
-  const dir = path.join(env.data, 'turn-budget')
-  fs.mkdirSync(dir, { recursive: true })
-  const old = new Date(Date.now() - 60_000)
-  for (const name of ['stuck.lock', 'stuck.reclaim']) {
-    fs.writeFileSync(path.join(dir, name), '12345\n')
-    fs.utimesSync(path.join(dir, name), old, old)
-  }
-  const r = fire(env, cook('stuck'))
-  assert.equal(r.status, 0)
-  assert.match(context(r.out), /^Turns available:/)
-  assert.equal(fs.existsSync(path.join(dir, 'stuck.reclaim')), false)
-})
-
 // Writes an agent file with the given maxTurns into <dir>/agents/<name>.md.
 function agentFile(dir, name, maxTurns) {
   fs.mkdirSync(path.join(dir, 'agents'), { recursive: true })
   fs.writeFileSync(path.join(dir, 'agents', `${name}.md`), `---\nname: ${name}\nmaxTurns: ${maxTurns}\n---\nbody\n`)
 }
+
+test('N1 sixty calls in parallel bursts send one start, one wrap-up and one final notice and count to 60', async () => {
+  const env = setup()
+  // Any one burst only sometimes hits a bad interleaving, so run five rounds, each for a fresh agent.
+  for (let round = 1; round <= 5; round++) {
+    const id = `burst${round}`
+    const texts = []
+    for (let burst = 0; burst < 5; burst++) {
+      const results = await Promise.all(Array.from({ length: 12 }, () => fireAsync(env, cook(id))))
+      for (const r of results) assert.equal(r.status, 0)
+      for (const r of results) if (r.out) texts.push(context(r.out))
+    }
+    const kinds = texts.map((t) => t.split(':')[0]).sort()
+    assert.deepEqual(kinds, ['Final turns', 'Turn budget', 'Turns available'], `round ${round}: notices`)
+    assert.equal(calls(env, id), 60, `round ${round}: count`)
+  }
+})
+
+test('N2 a leftover lock and reclaim file change nothing', () => {
+  const env = setup()
+  const dir = path.join(env.data, 'turn-budget')
+  fs.mkdirSync(dir, { recursive: true })
+  // One looks freshly taken and one looks long abandoned; the hook pays no attention to either.
+  const lock = path.join(dir, 'left.lock')
+  const guard = path.join(dir, 'left.reclaim')
+  fs.writeFileSync(lock, '12345\n')
+  fs.writeFileSync(guard, '12345\n')
+  const old = new Date(Date.now() - 60_000)
+  fs.utimesSync(guard, old, old)
+  const spoke = run(env, cook('left'), 60)
+  assert.deepEqual(Object.keys(spoke), ['1', '45', '57'])
+  assert.equal(calls(env, 'left'), 60)
+  assert.equal(fs.readFileSync(lock, 'utf8'), '12345\n')
+  assert.equal(fs.readFileSync(guard, 'utf8'), '12345\n')
+  // Planted by this test, so cleared here; N3 checks the hook never leaves one of its own.
+  fs.rmSync(lock)
+  fs.rmSync(guard)
+})
+
+test('N4 two calls racing to publish the seed both use the one that got there first', async () => {
+  const env = setup()
+  // A stub brigade-config whose first caller is told budgets that put the final warning on call 1,
+  // and then waits a second before answering, so it publishes last. Every later caller is told a
+  // wrap-up point of 10 at once. A call that kept its own seed would send the final warning.
+  const root = path.join(env.base, 'racing-plugin')
+  agentFile(root, 'twenty', 20)
+  fs.mkdirSync(path.join(root, 'scripts'), { recursive: true })
+  const first = path.join(env.base, 'first-asker')
+  fs.writeFileSync(path.join(root, 'scripts', 'brigade-config'), `const fs = require('node:fs')
+let value = { softFraction: 0.5 }
+try {
+  fs.closeSync(fs.openSync(${JSON.stringify(first)}, 'wx'))
+  value = { finalReserve: 19 }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
+} catch { /* someone asked first */ }
+process.stdout.write(JSON.stringify({ value }))
+`)
+  const input = { agent_id: 'seed1', agent_type: 'brigade:twenty' }
+  const results = await Promise.all([1, 2].map(() => fireAsync(env, input, {}, root)))
+  for (const r of results) assert.equal(r.status, 0)
+  const said = results.filter((r) => r.out).map((r) => context(r.out))
+  assert.equal(said.length, 1, JSON.stringify(said))
+  assert.match(said[0], /^Turns available: this run has 20 turns\. A wrap-up warning comes at turn 10 and a final one at turn 17\./)
+  const dir = path.join(env.data, 'turn-budget')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'seed1.json'), 'utf8')).budgets.softFraction, 0.5)
+  assert.equal(calls(env, 'seed1'), 2)
+  // Both temp files were removed, the losing one included.
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), [])
+})
 
 // Like run, but passes options through to fire.
 function runWith(env, input, n, opts) {
@@ -699,4 +683,20 @@ test('doctor rejects out-of-range budgets', () => {
   assert.match(r.stderr + r.stdout, /budgets\.softFraction/)
   assert.match(r.stderr + r.stdout, /budgets\.finalReserve/)
   assert.match(r.stderr + r.stdout, /budgets\.enabled/)
+})
+
+test('N3 no test run leaves a lock or reclaim file behind', () => {
+  // Runs last, so it sees what every earlier test left in its data folder.
+  const left = []
+  const walk = (d) => {
+    let entries
+    try { entries = fs.readdirSync(d, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      if (e.isDirectory()) walk(path.join(d, e.name))
+      else if (/\.(lock|reclaim)$/.test(e.name)) left.push(path.join(d, e.name))
+    }
+  }
+  for (const base of made) walk(path.join(base, 'data'))
+  assert.ok(made.length > 40, 'the earlier tests made their folders')
+  assert.deepEqual(left, [])
 })
