@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// PostToolUse hook (matcher "*"): warns a running brigade subagent as it nears its maxTurns.
+// PostToolUse hook (matcher "*"): tells a running brigade subagent its turn budget on its
+// first tool call, then warns it as it nears its maxTurns.
 //
 // Counts tool calls per agent_id. Tool calls are at least the turns, so a warning never
-// comes late. Fires once at the soft point and once at the final point by returning
-// additionalContext, which reaches the subagent. Silent for the main session and for any
+// comes late. On the first call it says how many turns the run has and where the warnings
+// land, so the agent can plan against the real limit. After that it warns once at the soft
+// point and once at the final point. Every message goes out as additionalContext, which
+// reaches the subagent. Silent for the main session and for any
 // agent that is not a brigade agent. Any error exits 0 with no output: it never blocks a tool.
 // Every brigade: agent whose file sets maxTurns is covered, the busser (brigade:brigade-busser)
 // included, with no list to keep in step.
@@ -55,7 +58,7 @@ function main() {
   try { state = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* first call */ }
   if (!state) {
     const maxTurns = maxTurnsFor(type)
-    state = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(cwd) : DEFAULTS, soft: false, final: false }
+    state = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(cwd) : DEFAULTS, soft: false, final: false, start: false }
   }
   if (!state.maxTurns || !state.budgets.enabled) return
 
@@ -71,13 +74,17 @@ function main() {
   } else if (count >= softAt && count < finalAt && !state.soft) {
     event = 'soft'; state.soft = true
     text = `Turn budget: you have used ${count} of ${maxTurns} turns. Wrap up now: stop new work, commit what passes, and write your artifact. An incomplete report that names what is left, with status blocked, is the expected outcome; never claim done, skip the gate, or weaken a test to finish.`
+  } else if (count === 1 && !state.start) {
+    // The start notice only goes out when no warning claims call 1, and it is never logged.
+    event = 'start'; state.start = true
+    text = `Turns available: this run has ${maxTurns} turns. A wrap-up warning comes at turn ${softAt} and a final one at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
   }
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(file, JSON.stringify(state))
   if (!event) return
 
   const stateDir = path.join(cwd, '.brigade')
-  if (fs.existsSync(stateDir)) {
+  if (event !== 'start' && fs.existsSync(stateDir)) {
     try {
       fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true })
       fs.appendFileSync(path.join(stateDir, 'state', 'turn-budget.jsonl'),

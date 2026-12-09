@@ -10,6 +10,10 @@
 //   E3 each warning appends one line to <cwd>/.brigade/state/turn-budget.jsonl
 //   E4 budgets.enabled false is silent
 //   I1 exit 0 with no output on any internal error, including garbage stdin
+//   E5 call 1 tells the agent its budget and where the soft and final warnings land
+//   E6 the start notice fires at most once per agent_id, only on call 1
+//   I2 the start notice writes no state line; only soft and final are logged
+//   I3 when a warning fires on call 1, that warning goes out and the start notice does not
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -95,7 +99,7 @@ test('R2 an agent file with no maxTurns is silent', () => {
 test('E1 soft warning fires exactly once, at call 45 of 60, with the specified text', () => {
   const env = setup()
   const spoke = run(env, cook(), 56)
-  assert.deepEqual(Object.keys(spoke), ['45'])
+  assert.deepEqual(Object.keys(spoke), ['1', '45'])
   const text = context(spoke[45])
   assert.equal(JSON.parse(spoke[45]).hookSpecificOutput.hookEventName, 'PostToolUse')
   assert.match(text, /^Turn budget: you have used 45 of 60 turns\. Wrap up now: stop new work, commit what passes, and write your artifact\./)
@@ -105,7 +109,7 @@ test('E1 soft warning fires exactly once, at call 45 of 60, with the specified t
 test('E2 final warning fires exactly once, at call 57 of 60', () => {
   const env = setup()
   const spoke = run(env, cook(), 60)
-  assert.deepEqual(Object.keys(spoke), ['45', '57'])
+  assert.deepEqual(Object.keys(spoke), ['1', '45', '57'])
   assert.equal(context(spoke[57]), 'Final turns: write your report or brief now and stop.')
 })
 
@@ -114,7 +118,7 @@ test('E1 counters are per agent_id and the heavy agent uses its own maxTurns', (
   run(env, cook('a'), 44)
   const heavy = { agent_id: 'h', agent_type: 'brigade:brigade-cook-heavy' } // maxTurns 80, soft 60
   const spoke = run(env, heavy, 60)
-  assert.deepEqual(Object.keys(spoke), ['60'])
+  assert.deepEqual(Object.keys(spoke), ['1', '60'])
   assert.match(context(spoke[60]), /used 60 of 80 turns/)
   assert.match(context(fire(env, cook('a')).out), /used 45 of 60 turns/)
 })
@@ -122,7 +126,7 @@ test('E1 counters are per agent_id and the heavy agent uses its own maxTurns', (
 test('E1 config softFraction and finalReserve move the warning points', () => {
   const env = setup({ config: { budgets: { softFraction: 0.5, finalReserve: 10 } } })
   const spoke = run(env, cook(), 60)
-  assert.deepEqual(Object.keys(spoke), ['30', '50'])
+  assert.deepEqual(Object.keys(spoke), ['1', '30', '50'])
 })
 
 test('E3 each warning appends one state line when .brigade exists', () => {
@@ -142,8 +146,42 @@ test('E3 each warning appends one state line when .brigade exists', () => {
 test('E3 no .brigade directory means no state file, and the warning still fires', () => {
   const env = setup({ brigadeDir: false })
   const spoke = run(env, cook(), 45)
-  assert.deepEqual(Object.keys(spoke), ['45'])
+  assert.deepEqual(Object.keys(spoke), ['1', '45'])
   assert.equal(fs.existsSync(path.join(env.project, '.brigade')), false)
+})
+
+test('E5 start notice fires once, at call 1, with the budget numbers', () => {
+  const env = setup()
+  const spoke = run(env, cook(), 3)
+  assert.deepEqual(Object.keys(spoke), ['1'])
+  assert.equal(context(spoke[1]), 'Turns available: this run has 60 turns. A wrap-up warning comes at turn 45 and a final one at turn 57. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.')
+})
+
+test("E5 the heavy agent's notice names its own budget", () => {
+  const env = setup()
+  const spoke = run(env, { agent_id: 'h1', agent_type: 'brigade:brigade-cook-heavy' }, 1)
+  assert.match(context(spoke[1]), /^Turns available: this run has 80 turns\. A wrap-up warning comes at turn 60 and a final one at turn 77\./)
+})
+
+test('I2 the start notice writes no state line', () => {
+  const env = setup()
+  run(env, cook(), 1)
+  assert.deepEqual(stateLines(env), [])
+})
+
+test('I3 a budget whose final warning lands on call 1 sends only the final warning', () => {
+  const env = setup()
+  const root = path.join(env.base, 'plugin')
+  fs.mkdirSync(path.join(root, 'agents'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'agents', 'tiny.md'), '---\nname: tiny\nmaxTurns: 4\n---\nbody\n')
+  const spoke = {}
+  for (let i = 1; i <= 3; i++) {
+    const r = fire(env, { agent_id: 't1', agent_type: 'brigade:tiny' }, { pluginRoot: root })
+    assert.equal(r.status, 0)
+    if (r.out) spoke[i] = r.out
+  }
+  assert.deepEqual(Object.keys(spoke), ['1'])
+  assert.equal(context(spoke[1]), 'Final turns: write your report or brief now and stop.')
 })
 
 test('E4 budgets.enabled false is silent and writes no state', () => {
