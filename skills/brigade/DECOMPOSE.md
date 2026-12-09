@@ -89,11 +89,12 @@ scout claim is an inference to re-derive, not a fact to paste.
   defect under three dependent items.
 - **P3 (universal) — Exhaustiveness claims are re-derived.** "All call sites" comes from your own grep at
   packet-write time, never from a brief or review: grep the bare identifier case-insensitively
-  and paste every hit with a keep or change ruling; the plan check runs its own search. Every hit
-  belongs to some item's files: the declaration site of what a packet extends, each reader of a
-  changed format, each hit of a whole-tree Verify grep, and each test that pins what the item
-  changes (an enumerated set it widens or narrows, an assertion it reverses), listed with the one
-  edit allowed there. Re-run the scans before each later wave, since landed items add readers.
+  and paste every hit with a keep or change ruling; the plan check runs its own search. Only a hit
+  ruled change belongs to some item's files: the declaration site of what a packet extends, each
+  reader of a changed format, each hit of a whole-tree Verify grep, and each test that pins what the
+  item changes (an enumerated set it widens or narrows, an assertion it reverses), listed with the
+  one edit allowed there. A hit ruled keep stays in the audit and needs no owner. Re-run the scans
+  before each later wave, since landed items add readers.
   Every copied list so far has been short, a literal-case grep missed a lower-cased call site,
   and unowned hits, pins included, blocked three of four cooks in one dish.
 - **P4 (universal) — Parity claims are checked against base.** Verify "matches today's behavior" against
@@ -220,9 +221,10 @@ scout claim is an inference to re-derive, not a fact to paste.
   ruling that a later implementation item will own, which D8 gives no packet yet at
   `level: contracts`, may name that item's id as a provisional owner; its packet and acceptance
   line are due when `level: implementation` opens. The plan check traces each row and ruling; an
-  orphan is Blocking, meaning one with no owner at all, or one no packet line owns at
-  `level: implementation`. Sixteen items passed review alone while two writers keyed one
-  session two ways, and a cap dropped the one ticket a sibling promised to keep.
+  orphan is Blocking, meaning a row or ruling with no owner, or one whose owner has to be a packet
+  line (at `level: implementation`, or a contract item cooked in the current wave) and has none.
+  Sixteen items passed review alone while two writers keyed one session two ways, and a cap dropped
+  the one ticket a sibling promised to keep.
 - **D15 (code): Size PR layers before dispatch.** Forecast each item's changed lines with its
   tests, sum them per PR or stack layer, and split any over the repo's PR size limit into stacked
   layers along contract seams before the first cook. Each layer leaves main coherent if the stack
