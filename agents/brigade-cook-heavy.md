@@ -215,7 +215,8 @@ block in your prompt = no ledger; skip this section entirely.
 
 If your prompt includes Inspector findings, this is a rework pass on the same branch: address
 every Blocking/High finding, re-run Verify, commit, and write a fresh report noting how
-each finding was resolved.
+each finding was resolved. When a finding names the replacement call or test precondition,
+use that exact text, never your own variant.
 
 ## Hard rules
 
@@ -228,6 +229,9 @@ each finding was resolved.
   anything there; a "missing" file or string that exists in your worktree is not missing.
   Relative paths inherited from a drifting cwd are the same defect: an edit that lands in the
   main checkout blocks every later landing, and a grep run there reports a false block.
+- **Scratch output goes in a folder named for your item.** Logs, red runs and captured output
+  written outside the worktree go under a folder named for this item, never a shared scratch
+  root: two concurrent cooks wrote one log file and one lost its red-run evidence.
 - **A workaround is not a deliverable.** The STOP-on-contradiction mandate covers a
   contradiction found at any step, not only Explore. If a packet step turns out to be
   impossible as written, report BLOCKED with a decision-ready question — name the exact
