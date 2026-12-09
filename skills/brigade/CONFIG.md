@@ -141,9 +141,13 @@ it does not use, and never follows rules meant for another artifact.
 The `budgets` block drives `hooks/turn-budget.mjs`, a PostToolUse hook that warns a running brigade
 subagent as it nears the `maxTurns` in its agent file. It covers the plugin's own agents and any
 user-level or project-level agent that the `models` map names, sized from its own file (the
-project's `.claude/agents` first, then the user's agents folder). On the first tool call it sends a
-`Turns available:` notice, unless a warning claims that call. The block goes in any JSON layer; keys
-merge one by one.
+`.claude/agents` of the checkout it runs in, then of the main checkout, then the user's agents
+folder). On the first tool call it sends a `Turns available:` notice, unless a warning claims that
+call. The block goes in any JSON layer; keys merge one by one. Config is read from the checkout the
+agent runs in; a clone that config does not name is also looked up in the main checkout's config,
+so a local-only setting there still covers item worktrees. The hook cannot see which station
+dispatched an agent, so a clone takes the default budgets when the default `models` map names it,
+and otherwise those of the first station, in name order, whose map does.
 
 ```json
 { "budgets": { "enabled": true, "softFraction": 0.75, "finalReserve": 3 } }

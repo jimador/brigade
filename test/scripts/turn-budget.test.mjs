@@ -37,6 +37,9 @@
 //   C13 a clone named only in one station's models map takes its budgets from that station
 //   C14 an agent definition in the worktree the clone runs in wins over the main checkout's and the user's
 //   C15 a name line with a trailing YAML comment still names the clone; a # inside quotes is part of the name
+//   C16 config comes from the checkout the agent runs in, so a linked worktree's own config can switch budgets off
+//   C17 a maxTurns line with a trailing YAML comment still sizes the clone
+//   C18 checkout paths are kept exactly as git prints them, so a worktree folder ending in a space is found
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -578,6 +581,50 @@ test('C15 a name line with a trailing comment still names the clone', () => {
   fs.writeFileSync(path.join(agents, 'a-cook.md'), '---\nname: "acme-cook-clone # not a comment"\nmaxTurns: 30\n---\nbody\n')
   fs.writeFileSync(path.join(agents, 'b-cook.md'), '---\nname: acme-cook-clone\nmaxTurns: 14\n---\nbody\n')
   assert.match(context(fire(env, clone('cm2', 'acme-cook-clone')).out), /^Turns available: this run has 14 turns./)
+})
+
+// A git repo in the throwaway project with one commit, plus a linked worktree at <base>/<name>.
+// Detached, so a folder name that is not a valid branch name still works.
+function repoWithWorktree(env, name) {
+  git(env, 'init', '-q')
+  fs.writeFileSync(path.join(env.project, 'README.md'), 'acme\n')
+  git(env, 'add', 'README.md')
+  git(env, 'commit', '-q', '-m', 'init')
+  const worktree = path.join(env.base, name)
+  git(env, 'worktree', 'add', '-q', '--detach', worktree)
+  return worktree
+}
+
+test("C16 a linked worktree's own config silences a built-in cook", () => {
+  const env = setup()
+  const worktree = repoWithWorktree(env, 'worktree')
+  // Only the worktree switches budgets off; the main checkout has no budgets setting at all.
+  fs.writeFileSync(path.join(worktree, 'brigade.config.json'), JSON.stringify({ budgets: { enabled: false } }))
+  const r = fire(env, { ...cook('wt-quiet'), cwd: worktree })
+  assert.equal(r.status, 0)
+  assert.equal(r.out, '')
+  // The same cook in the main checkout still hears its notice, so the silence came from the worktree.
+  assert.match(context(fire(env, cook('main-loud')).out), /^Turns available: this run has 60 turns\./)
+})
+
+test('C17 a maxTurns line with a trailing comment still sizes the clone', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  const agents = path.join(env.home, '.claude', 'agents')
+  fs.mkdirSync(agents, { recursive: true })
+  fs.writeFileSync(path.join(agents, 'scout.md'), '---\nname: acme-scout-clone\nmaxTurns: 20 # turn cap\n---\nbody\n')
+  assert.match(context(fire(env, clone('mt1')).out), /^Turns available: this run has 20 turns\./)
+})
+
+test('C18 a worktree path ending in a space still finds its own agent file', () => {
+  const env = setup()
+  const worktree = repoWithWorktree(env, 'worktree ')
+  fs.writeFileSync(path.join(env.project, '.brigade', 'config.local.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' } }))
+  agentFile(path.join(worktree, '.claude'), 'acme-scout-clone', 33)
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const r = fire(env, { ...clone('wt-space'), cwd: worktree })
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), /^Turns available: this run has 33 turns\./)
 })
 
 test('doctor rejects out-of-range budgets', () => {

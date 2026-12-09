@@ -37,9 +37,10 @@ function frontMatter(file) {
   return front ? front[1] : null
 }
 
-// The maxTurns line of a front matter block, or null when it has none.
+// The maxTurns line of a front matter block, or null when it has none. A YAML comment after the
+// number is fine, so "maxTurns: 20 # turn cap" still reads as 20.
 function maxTurnsOf(front) {
-  const m = front && /^maxTurns:\s*(\d+)\s*$/m.exec(front)
+  const m = front && /^maxTurns:\s*(\d+)(?:[ \t]+#.*)?\s*$/m.exec(front)
   return m ? Number(m[1]) : null
 }
 
@@ -64,12 +65,12 @@ function maxTurnsFor(agentType) {
   return maxTurnsIn(path.join(PLUGIN_ROOT, 'agents', `${name}.md`))
 }
 
-// Two folders for an agent working in cwd, from one git call. project is the folder whose config
-// applies. Item work runs in git worktrees, and the git-excluded local config only lives in the
-// main checkout, so when cwd is inside a worktree (or any checkout) of a repo, this is the main
-// checkout: the folder that holds the shared .git. Anything else, a bare repo, no git at all, or
-// a slow git, leaves it at cwd. checkout is the root of the checkout cwd sits in, which for item
-// work is the worktree itself; it falls back to cwd when git can't say.
+// Two folders for an agent working in cwd, from one git call. checkout is the root of the checkout
+// cwd sits in, which for item work is the worktree itself; its config is the one that applies, and
+// it falls back to cwd when git can't say. project is the main checkout, the folder that holds the
+// shared .git, and only matters as a fallback when looking for clones: the git-excluded local
+// config only lives there, so it should still cover clones working in item worktrees. A bare repo,
+// no git at all, or a slow git leaves project at cwd.
 function gitDirs(cwd) {
   let out = ''
   try {
@@ -81,7 +82,11 @@ function gitDirs(cwd) {
     // plain failure keeps what it printed. A timeout or a missing git keeps nothing.
     if (typeof err.status === 'number' && typeof err.stdout === 'string') out = err.stdout
   }
-  const [common, top] = out.split('\n').map((line) => line.trim())
+  // Paths are kept exactly as git printed them, since a folder name can end in a space. Only the
+  // empty field after the last newline is dropped.
+  const lines = out.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  const [common, top] = lines
   return {
     project: common && path.basename(common) === '.git' ? path.dirname(common) : cwd,
     checkout: top || cwd,
@@ -109,8 +114,7 @@ const CLONE_LOOKUP_MS = 10000
 // only for one other station, and the caller needs to know which, because that same station's
 // budgets size the clone. Any failure counts as not named, so an agent we can't be sure about
 // stays silent.
-function namedInModels(name, project) {
-  const deadline = Date.now() + CLONE_LOOKUP_MS
+function namedInModels(name, project, deadline = Date.now() + CLONE_LOOKUP_MS) {
   const names = (models) => !!models && typeof models === 'object' && Object.values(models).includes(name)
   try {
     if (names(brigadeConfig(['get', 'models'], project, deadline).value)) return { station: null }
@@ -135,26 +139,35 @@ function* markdownFiles(dir, depth = 0) {
   for (const e of entries) if (e.isDirectory()) yield* markdownFiles(path.join(dir, e.name), depth + 1)
 }
 
-// A clone agent's maxTurns and the station that named it, or null when it isn't one or its
-// definition doesn't set maxTurns. A clone counts only when a models map names it for some role,
-// so any other agent (a general-purpose helper, another plugin's agent) stays silent. Claude Code
-// knows an agent by the name in its front matter, wherever the file sits under an agents folder,
-// so that is how its file is found. The session's own checkout comes first, since that is the
+// A clone agent's maxTurns, plus the folder and station whose config named it, or null when it
+// isn't one or its definition doesn't set maxTurns. A clone counts only when a models map names it
+// for some role, so any other agent (a general-purpose helper, another plugin's agent) stays
+// silent. The checkout's own config is asked first. Only when it doesn't name the clone, and the
+// main checkout is a different folder, is the main checkout's config asked, so a local-only
+// setting there still covers worktrees. Both asks share one deadline, so the whole check still
+// fits in CLONE_LOOKUP_MS. Claude Code knows an agent by the name in its front matter, wherever the
+// file sits under an agents folder, so that is how its file is found. The session's own checkout comes first, since that is the
 // project Claude Code runs in even when it is a worktree, then the main checkout, then the user's
 // folder. The first match is the definition Claude Code runs, so its maxTurns is the answer even
 // when it has none; a definition it hides is never used.
 function cloneMaxTurns(name, { project, checkout }) {
-  const named = namedInModels(name, project)
+  const deadline = Date.now() + CLONE_LOOKUP_MS
+  let configDir = checkout
+  let named = namedInModels(name, checkout, deadline)
+  if (!named && project !== checkout) {
+    configDir = project
+    named = namedInModels(name, project, deadline)
+  }
   if (!named) return null
-  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
+  const userDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
   const roots = checkout === project ? [project] : [checkout, project]
-  const dirs = [...roots.map((root) => path.join(root, '.claude', 'agents')), path.join(configDir, 'agents')]
+  const dirs = [...roots.map((root) => path.join(root, '.claude', 'agents')), path.join(userDir, 'agents')]
   for (const dir of dirs) {
     for (const file of markdownFiles(dir)) {
       const front = frontMatter(file)
       if (nameOf(front) !== name) continue
       const maxTurns = maxTurnsOf(front)
-      return maxTurns ? { maxTurns, station: named.station } : null
+      return maxTurns ? { maxTurns, config: configDir, station: named.station } : null
     }
   }
   return null
@@ -280,12 +293,15 @@ function main() {
   let seed = readState(file)
   const fresh = !seed
   if (fresh) {
-    // Config comes from the main checkout even when the agent works in an item worktree.
-    // A clone is sized by the budgets of the station that named it.
+    // Config comes from the checkout the agent runs in, so a worktree's own settings apply to it.
+    // A clone that config doesn't name is also looked up in the main checkout's config, and then
+    // takes its budgets from that same folder and the station that named it.
     const dirs = gitDirs(cwd)
-    const found = plugin ? { maxTurns: maxTurnsFor(type), station: null } : cloneMaxTurns(type, dirs)
+    const found = plugin
+      ? { maxTurns: maxTurnsFor(type), config: dirs.checkout, station: null }
+      : cloneMaxTurns(type, dirs)
     const maxTurns = found ? found.maxTurns : null
-    seed = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(dirs.project, found.station) : DEFAULTS, soft: false, final: false, start: false }
+    seed = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(found.config, found.station) : DEFAULTS, soft: false, final: false, start: false }
   }
   // A plugin agent's file is cheap to read again, so a silent one saves nothing. A clone's first
   // call still goes on to save its decision, even a silent one, so later calls skip the config.
