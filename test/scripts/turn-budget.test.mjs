@@ -30,6 +30,10 @@
 //   C6 the first call's coverage decision is kept in the agent's state, so a later config change does not flip it
 //   C7 a brigade: agent never asks the config for the models map
 //   C8 a config that answers with bad JSON leaves a clone silent with exit 0
+//   C9 a clone run from a git worktree answers to the main checkout's config, local layer included, for models and budgets
+//   C10 a clone named only in one station's models map is covered
+//   C11 a clone's file is found by its front matter name, in a subfolder too, not by its file name
+//   C12 the first definition found wins: a project one with no maxTurns leaves the clone silent
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -459,6 +463,60 @@ test('C8 a config that answers with bad JSON leaves a clone silent with exit 0',
   const { root, calls } = fakePlugin(env, 'not json')
   assert.deepEqual(runWith(env, clone(), 5, { pluginRoot: root }), {})
   assert.deepEqual(calls(), ['models'])
+})
+
+// Runs git in the throwaway project with a test identity and no signing, away from the real
+// user's git config.
+function git(env, ...args) {
+  const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=alex', '-c', 'user.email=alex@example.com', ...args], {
+    cwd: env.project, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: env.home, GIT_CONFIG_NOSYSTEM: '1' },
+  })
+  assert.equal(r.status, 0, r.stderr)
+}
+
+test("C9 a clone working in a git worktree is covered by the main checkout's local config", () => {
+  const env = setup()
+  git(env, 'init', '-q')
+  fs.writeFileSync(path.join(env.project, 'README.md'), 'acme\n')
+  git(env, 'add', 'README.md')
+  git(env, 'commit', '-q', '-m', 'init')
+  const worktree = path.join(env.base, 'worktree')
+  git(env, 'worktree', 'add', '-q', worktree)
+  // The local layer is git-excluded in real projects, so only the main checkout has it.
+  fs.writeFileSync(path.join(env.project, '.brigade', 'config.local.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { softFraction: 0.5 } }))
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const r = fire(env, { ...clone('wt1'), cwd: worktree })
+  assert.equal(r.status, 0)
+  // The wrap-up point at turn 10 shows the budgets came from the main checkout too.
+  assert.match(context(r.out), /^Turns available: this run has 20 turns\. A wrap-up warning comes at turn 10 and a final one at turn 17\./)
+})
+
+test("C10 a clone named only in one station's models map is covered", () => {
+  const env = setup()
+  fs.writeFileSync(path.join(env.project, 'brigade.config-acme.json'), JSON.stringify({ models: { scout: 'acme-scout-clone' } }))
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const spoke = run(env, clone('st1'), 1)
+  assert.match(context(spoke[1]), /^Turns available: this run has 20 turns\./)
+})
+
+test('C11 a clone file in a subfolder is found by its front matter name, not its file name', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  const agents = path.join(env.home, '.claude', 'agents')
+  fs.mkdirSync(path.join(agents, 'sub'), { recursive: true })
+  fs.writeFileSync(path.join(agents, 'sub', 'whatever.md'), '---\nname: acme-scout-clone\nmaxTurns: 18\n---\nbody\n')
+  // A file named after the clone that defines some other agent is not the clone.
+  fs.writeFileSync(path.join(agents, 'acme-scout-clone.md'), '---\nname: acme-other\nmaxTurns: 30\n---\nbody\n')
+  const spoke = run(env, clone('sub1'), 1)
+  assert.match(context(spoke[1]), /^Turns available: this run has 18 turns\./)
+})
+
+test('C12 a project definition with no maxTurns shadows a user one that has it, so the clone stays silent', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone' } } })
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 18)
+  fs.mkdirSync(path.join(env.project, '.claude', 'agents'), { recursive: true })
+  fs.writeFileSync(path.join(env.project, '.claude', 'agents', 'acme-scout-clone.md'), '---\nname: acme-scout-clone\n---\nbody\n')
+  assert.deepEqual(run(env, clone('sh1'), 20), {})
 })
 
 test('doctor rejects out-of-range budgets', () => {

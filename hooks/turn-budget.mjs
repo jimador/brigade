@@ -29,15 +29,29 @@ const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT ||
 
 const NAME = /^[A-Za-z0-9_-]+$/
 
-// Reads the maxTurns line from an agent file's front matter. Null when the file is missing or
-// has no such line.
-function maxTurnsIn(file) {
+// The front matter block of an agent file, or null when the file is missing or has none.
+function frontMatter(file) {
   let text
   try { text = fs.readFileSync(file, 'utf8') } catch { return null }
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
-  const m = front && /^maxTurns:\s*(\d+)\s*$/m.exec(front[1])
+  return front ? front[1] : null
+}
+
+// The maxTurns line of a front matter block, or null when it has none.
+function maxTurnsOf(front) {
+  const m = front && /^maxTurns:\s*(\d+)\s*$/m.exec(front)
   return m ? Number(m[1]) : null
 }
+
+// The name line of a front matter block, without any quotes around it, or null.
+function nameOf(front) {
+  const m = front && /^name:\s*(.*?)\s*$/m.exec(front)
+  return m ? m[1].replace(/^(['"])(.*)\1$/, '$2') : null
+}
+
+// Reads the maxTurns line from an agent file's front matter. Null when the file is missing or
+// has no such line.
+const maxTurnsIn = (file) => maxTurnsOf(frontMatter(file))
 
 function maxTurnsFor(agentType) {
   const name = agentType.slice('brigade:'.length)
@@ -45,36 +59,90 @@ function maxTurnsFor(agentType) {
   return maxTurnsIn(path.join(PLUGIN_ROOT, 'agents', `${name}.md`))
 }
 
-// Asks brigade-config for one merged setting and returns its value. Throws on any failure,
-// including a slow config, so callers decide what silence means.
-function configValue(key, cwd) {
-  const raw = execFileSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', 'brigade-config'), 'get', key, '--json'], {
-    env: { ...process.env, BRIGADE_PROJECT_DIR: cwd }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
-  })
-  return JSON.parse(raw).value
+// The folder whose config applies to an agent working in cwd. Item work runs in git worktrees,
+// and the git-excluded local config only lives in the main checkout, so when cwd is inside a
+// worktree (or any checkout) of a repo, this is the main checkout: the folder that holds the
+// shared .git. Anything else, a bare repo, no git at all, or a slow git, leaves it at cwd.
+function projectDir(cwd) {
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000,
+    }).trim()
+    if (path.basename(common) === '.git') return path.dirname(common)
+  } catch { /* not a git checkout */ }
+  return cwd
 }
 
-// The maxTurns of a clone agent, or null when it isn't one. A clone counts only when the models
-// map names it for some role, so any other agent (a general-purpose helper, another plugin's
-// agent) stays silent. Its file is looked up in the project first, then in the user's Claude
-// config folder, and the first one with a maxTurns line wins.
-function cloneMaxTurns(name, cwd) {
+// Runs one brigade-config command with --json and returns the parsed answer. Throws on any
+// failure, including a slow config, so callers decide what silence means. A deadline, when given,
+// caps the wait so a run of these calls can't hold up the tool for long.
+function brigadeConfig(args, project, deadline = Date.now() + 5000) {
+  const timeout = Math.min(5000, deadline - Date.now())
+  if (timeout <= 0) throw new Error('out of time')
+  const raw = execFileSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', 'brigade-config'), ...args, '--json'], {
+    env: { ...process.env, BRIGADE_PROJECT_DIR: project }, stdio: ['ignore', 'pipe', 'ignore'], timeout,
+  })
+  return JSON.parse(raw)
+}
+
+// Asks brigade-config for one merged setting and returns its value.
+const configValue = (key, project) => brigadeConfig(['get', key], project).value
+
+// How long the whole clone check may take, across every config call it makes.
+const CLONE_LOOKUP_MS = 10000
+
+// True when some station's models map names this agent for a role. The operator may have set
+// the clone up for the default station or only for one other station, so this asks for the
+// default answer first and then for each station any config location defines. Any failure
+// counts as not named, so an agent we can't be sure about stays silent.
+function namedInModels(name, project) {
+  const deadline = Date.now() + CLONE_LOOKUP_MS
+  const names = (models) => !!models && typeof models === 'object' && Object.values(models).includes(name)
   try {
-    const models = configValue('models', cwd)
-    if (!models || typeof models !== 'object' || !Object.values(models).includes(name)) return null
-  } catch { return null }
+    if (names(brigadeConfig(['get', 'models'], project, deadline).value)) return true
+    const { stations } = brigadeConfig(['stations'], project, deadline)
+    for (const { id } of stations) {
+      if (typeof id !== 'string') continue
+      if (names(brigadeConfig(['get', 'models', '--station', id], project, deadline).value)) return true
+    }
+  } catch { /* silent */ }
+  return false
+}
+
+// Every markdown file under dir, this folder's files first and then each subfolder, all in name
+// order, so the same tree always gives the same answer. Symlinked folders are skipped so a loop
+// can't trap the hook, and the depth is capped for the same reason.
+function* markdownFiles(dir, depth = 0) {
+  let entries
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  for (const e of entries) if (!e.isDirectory() && e.name.endsWith('.md')) yield path.join(dir, e.name)
+  if (depth >= 8) return
+  for (const e of entries) if (e.isDirectory()) yield* markdownFiles(path.join(dir, e.name), depth + 1)
+}
+
+// The maxTurns of a clone agent, or null when it isn't one or doesn't set one. A clone counts
+// only when a models map names it for some role, so any other agent (a general-purpose helper,
+// another plugin's agent) stays silent. Claude Code knows an agent by the name in its front
+// matter, wherever the file sits under an agents folder, so that is how its file is found: the
+// project's agents first, then the user's. The first match is the definition Claude Code runs,
+// so its maxTurns is the answer even when it has none; a definition it hides is never used.
+function cloneMaxTurns(name, project) {
+  if (!namedInModels(name, project)) return null
   const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
-  for (const dir of [path.join(cwd, '.claude'), configDir]) {
-    const turns = maxTurnsIn(path.join(dir, 'agents', `${name}.md`))
-    if (turns) return turns
+  for (const dir of [path.join(project, '.claude', 'agents'), path.join(configDir, 'agents')]) {
+    for (const file of markdownFiles(dir)) {
+      const front = frontMatter(file)
+      if (nameOf(front) === name) return maxTurnsOf(front)
+    }
   }
   return null
 }
 
-function readBudgets(cwd) {
+function readBudgets(project) {
   const out = { ...DEFAULTS }
   try {
-    const v = configValue('budgets', cwd) || {}
+    const v = configValue('budgets', project) || {}
     if (typeof v.enabled === 'boolean') out.enabled = v.enabled
     if (typeof v.softFraction === 'number' && v.softFraction > 0 && v.softFraction < 1) out.softFraction = v.softFraction
     if (Number.isInteger(v.finalReserve) && v.finalReserve >= 1) out.finalReserve = v.finalReserve
@@ -189,8 +257,10 @@ function main() {
   let seed = readState(file)
   const fresh = !seed
   if (fresh) {
-    const maxTurns = plugin ? maxTurnsFor(type) : cloneMaxTurns(type, cwd)
-    seed = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(cwd) : DEFAULTS, soft: false, final: false, start: false }
+    // Config comes from the main checkout even when the agent works in an item worktree.
+    const project = projectDir(cwd)
+    const maxTurns = plugin ? maxTurnsFor(type) : cloneMaxTurns(type, project)
+    seed = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(project) : DEFAULTS, soft: false, final: false, start: false }
   }
   // A plugin agent's file is cheap to read again, so a silent one saves nothing. A clone's first
   // call still goes on to save its decision, even a silent one, so later calls skip the config.
