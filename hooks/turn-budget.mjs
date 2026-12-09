@@ -76,8 +76,11 @@ function main() {
     text = `Turn budget: you have used ${count} of ${maxTurns} turns. Wrap up now: stop new work, commit what passes, and write your artifact. An incomplete report that names what is left, with status blocked, is the expected outcome; never claim done, skip the gate, or weaken a test to finish.`
   } else if (count === 1 && !state.start) {
     // The start notice only goes out when no warning claims call 1, and it is never logged.
+    // It only names the wrap-up warning when that warning can actually fire before the final one.
     event = 'start'; state.start = true
-    text = `Turns available: this run has ${maxTurns} turns. A wrap-up warning comes at turn ${softAt} and a final one at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
+    text = softAt >= finalAt
+      ? `Turns available: this run has ${maxTurns} turns. A final warning comes at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
+      : `Turns available: this run has ${maxTurns} turns. A wrap-up warning comes at turn ${softAt} and a final one at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
   }
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(file, JSON.stringify(state))

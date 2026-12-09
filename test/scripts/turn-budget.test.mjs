@@ -14,6 +14,8 @@
 //   E6 the start notice fires at most once per agent_id, only on call 1
 //   I2 the start notice writes no state line; only soft and final are logged
 //   I3 when a warning fires on call 1, that warning goes out and the start notice does not
+//   E7 when the wrap-up point is at or after the final point, the start notice names only the final warning
+//   I4 when the wrap-up point comes before the final point, the start notice and every other message are unchanged
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -161,6 +163,13 @@ test("E5 the heavy agent's notice names its own budget", () => {
   const env = setup()
   const spoke = run(env, { agent_id: 'h1', agent_type: 'brigade:brigade-cook-heavy' }, 1)
   assert.match(context(spoke[1]), /^Turns available: this run has 80 turns\. A wrap-up warning comes at turn 60 and a final one at turn 77\./)
+})
+
+test('E7 a budget with no room for the wrap-up warning announces only the final one', () => {
+  const env = setup({ config: { budgets: { softFraction: 0.75, finalReserve: 15 } } })
+  const spoke = run(env, cook(), 1)
+  assert.deepEqual(Object.keys(spoke), ['1'])
+  assert.equal(context(spoke[1]), 'Turns available: this run has 60 turns. A final warning comes at turn 45. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.')
 })
 
 test('I2 the start notice writes no state line', () => {
