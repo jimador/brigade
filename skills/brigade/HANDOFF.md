@@ -55,7 +55,9 @@ Build the checklist (one row per acceptance criterion across all items, one row 
 ticket test plan item by id, plus ticket-level success criteria) and dispatch `brigade-inspector` in Mode 4 with it, the delivery worktree,
 the gate commands, stage or run instructions when the deliverable runs, the earlier verdicts of
 reworked items (`reports/<item>-verdict-<n>.md`), and the output path
-`reports/acceptance-verdict.md`. Never run the pass yourself. The prompt requires:
+`reports/acceptance-verdict.md`, and the resolved `rules.verdict` sentences from
+`brigade-config writing --json`, appended to the prompt as the workflows do. Never run the pass
+yourself. The prompt requires:
 
 - Exactly one verdict per criterion: VERIFIED (human-openable evidence attached),
   COVERED-BY-GATE (name the covering test or journey), or NOT VERIFIED (what was observed).
@@ -130,7 +132,14 @@ template).
    reaches storage) for the next reviewer to attack. A round that finds only forms the schema
    or contract never prescribes ends the loop: file them as one ticket. Four findings over three
    rounds were forms of one invariant, a regex regressed four times before a scanner replaced it,
-   and thirteen rounds hardened a merge model that was itself the defect.
+   and thirteen rounds hardened a merge model that was itself the defect; in 0.59.0, rounds 4 to 6
+    found no errors and 11 of their 19 findings were caused by the last fixes or by repeated
+    recorded decisions. A round with no `error` in which at least half the confirmed findings are
+    regressions from the last fix range or new forms of findings already recorded as decisions also
+    ends the loop: record them as decisions, file them as one follow-up ticket, and ask the operator
+    whether to ship. Findings about the wording of prompt or doc text go to that kind of ticket
+    after the first round that fixed wording, because each rewording gives the next round new text
+    to attack.
 5. Record every round in `reports/red-team-<head7>.md` (`red_team` in `SCHEMAS.md`) and run
    `brigade-validate` on it. `verdict: clean` only when no `error` and no undecided
    `warning` survives on that head.
@@ -347,7 +356,9 @@ item was small) adversarial review silently disappears and nothing tells you.
 
 Every one of them gets a fresh reviewer: dispatch `brigade-inspector` yourself, per item,
 before landing, on sonnet or stronger, and write its verdict to `reports/<item>-verdict.md`
-exactly as the Workflow would. You never write a verdict, review your own diff in its place,
+exactly as the Workflow would. Append the resolved `rules.verdict` sentences from
+`brigade-config writing --json` to its prompt, as the workflows do. You never write a verdict,
+review your own diff in its place,
 or mark an item self-verified — a dish that landed four items that way shipped with zero
 verdicts while every item read `done`. A docs-only or comment-only diff is still a diff; the
 inspector pass is cheap there, and no size or file class waives it. What you do check before

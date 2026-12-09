@@ -138,7 +138,10 @@ Resolve once per dish with `brigade-config writing --json`, which prints
 `{ preset, presetFile, rules, checks }`. Each rule set goes only to the agent that writes
 that artifact: `report` to the cook, `verdict` to the inspector, `brief` to the scout, and
 `packet`, `plan`, `ticket_comment`, `pr_body` to you. An agent never pays context for rules
-it does not use, and never follows rules meant for another artifact.
+it does not use, and never follows rules meant for another artifact. When the Planner
+dispatches an agent directly rather than through a workflow, it appends the resolved rules for
+that agent's output artifact (`rules.report`, `rules.verdict` or `rules.brief`) the way the
+workflows do.
 
 ## Turn budgets
 
