@@ -69,6 +69,9 @@ the installed copy**:
 2. Gather the evidence base: the full live heuristic set via the configured KB search
    (or `skills/brigade/policies/heuristics.md` + `LEARNINGS.md`), plus recent `analyst.md`
    reports from active repos. Soft-fail optional graph tooling if the KB CLI exposes it.
+   Run the prompt audits too, as candidates rather than verdicts: `/doctor prompt-audit` in a
+   Claude Code session audits the skills and agents, and `/claude-api prompt-audit` audits the
+   workflow prompts in `workflows/config.js`. Skip either one that is not installed and say so.
 3. Synthesize: which heuristics have earned a place in the brain (recurring, evidence-
    backed) vs. stay repo-local vs. contradict each other (surface contradictions to the
    user — don't average them). Then edit the source SKILL, its companions (`DECOMPOSE.md`, `EXECUTE.md`, `HANDOFF.md`), agents, or templates: tighten the
@@ -95,6 +98,14 @@ the installed copy**:
      it, but never let it swallow the rule either.
    - **Retire superseded text.** A rule a later rule strictly covers comes out. Say so in
      the diff, so the user can veto a retirement they disagree with.
+   - **Retire what the model outgrew.** A rule earned on an older or smaller model than the
+     one that now runs that role (a re-check ritual, a scripted step order, a mandatory
+     delegation, an emphasis word) is a retirement candidate, and so is one an audit flags.
+     Retire it only on eval evidence: run the surface's eval cases with and without the rule
+     (`scripts/brigade-eval --only <case>` or the plugin eval suite) and keep it when removing
+     it drops a pass or raises cost. Rules that enforce a boundary (scope, secrets, the gate,
+     approvals) stay whatever the audit says. Name each retirement and its eval result in
+     the diff.
    - **Keep the rule IDs stable.** `DECOMPOSE.md`'s `P*`/`D*` numbers are cited by retros and plan
      checks. Amend a rule under its existing ID; only a genuinely new rule takes a new one,
      appended rather than renumbered.
