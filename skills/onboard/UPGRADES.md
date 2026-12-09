@@ -76,6 +76,22 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.58.0
+
+- touches: none
+- what (turn budget): a budgeted brigade subagent gets a `Turns available:` notice on its
+  first tool call naming its budget and both warning points, so it can plan around the real
+  limit. The soft and final warnings are unchanged, and the notice is not logged.
+- what (harness problems): reports, briefs and verdicts may close with an optional
+  `## Harness problems` section, one line per tool, credential, hook or missing-file failure,
+  capped at 8 lines by `brigade-validate`. The cook, scout and inspector prompts and the
+  dispatch schema blocks describe it, and the analyst scores harness health from it.
+- what (planner): the Planner delegates research when it pays instead of never reading code.
+  A small named file it may read itself at any tier; research across files still goes to scouts.
+- what (brain upgrade): RETRO.md lets a brain upgrade retire a rule a current model has
+  outgrown, on eval evidence, and names the prompt audits as inputs.
+- Procedure only. Open work needs no edit.
+
 ### 0.57.1
 
 - touches: none
