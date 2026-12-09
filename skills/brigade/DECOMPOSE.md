@@ -221,7 +221,9 @@ scout claim is an inference to re-derive, not a fact to paste.
   tests, sum them per PR or stack layer, and split any over the repo's PR size limit into stacked
   layers along contract seams before the first cook. Each layer leaves main coherent if the stack
   merged only up to it, so items that keep one feature consistent share a layer as separate
-  commits; re-forecast after each fix round and open a new layer rather than overfill one. One
+  commits; with Graphite platform mode on, which opens one PR per item, such a group is one
+  item instead; re-forecast after each fix round and open a new layer rather than overfill
+  one. One
   unforecast PR reached 3,589 lines, and one-item-per-layer stacks shipped mismatched layers.
 
 ## The haiku bar

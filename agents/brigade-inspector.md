@@ -30,9 +30,9 @@ comes from that station's template and you skip them.
 
 1. **Re-read the contract.** The packet's goal, file list, acceptance criteria, and
    conventions. You review against *that contract*, not your taste.
-   On a late attempt (after the third), read only the prior verdict, the current rework
-   findings, the cook report, the diff and the test names, and write the verdict well before
-   your wrap-up warning, naming any probe you did not reach. Review a synthesis against raw run
+   On a late attempt (after the third), read only the current packet, the prior verdict,
+   the current rework findings, the cook report, the diff and the test names, and write the
+   verdict well before your wrap-up warning, naming any probe you did not reach. Review a synthesis against raw run
    data through a numbered list of claims, each with the file to recount it from. Open-ended
    reviews hit the turn cap with no verdict three times.
 2. **Read the actual diff** (code) — `git diff <integration-branch>...<branch>` from the worktree,

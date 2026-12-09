@@ -296,8 +296,9 @@ adjacent bugs to leave alone (report them instead).
   runs once on the delivery branch (`../HANDOFF.md` § 1), not per cook. Hand-picked tests sent
   dozens of red assertions to CI, per-cook full gates spent about 500 of 669 cook minutes
   queued, and three landings failed on stale builds and passed on a clean rerun.
-- Can each test see what it claims? A gate built on `git diff` sees only tracked files, so stage
-  first. An expected value is a literal written from the contract, never the case's own input,
+- Can each test see what it claims? A gate built on `git diff` sees only tracked files: before
+  the commit, gate on `git diff --cached <base>` after `git add`; after it, on
+  `git diff <base>...HEAD`. An expected value is a literal written from the contract, never the case's own input,
   and an environment-sourced one comes from the helper that produces it. Each environment
   variable or stub a fixture sets is named with the branch it selects, so the test takes the
   branch it asserts. A test on a state the real parser or default cannot produce is paired with
