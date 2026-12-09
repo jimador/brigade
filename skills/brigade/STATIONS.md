@@ -484,7 +484,9 @@ handoff. Full rules: `HANDOFF.md` § 4.
 
 Every station works in git, and every cook works in a worktree. The `worktreeRoot` setting
 picks where worktrees go (default `.brigade/worktrees` in the repo); `brigade-config get
-worktreeRoot` prints the absolute path in use.
+worktreeRoot` prints the absolute path in use. When the repo's build tool scans the whole tree
+(a project graph, a workspace glob), set `worktreeRoot` outside the repo or remove landed item
+worktrees before a full gate: nested worktrees once joined a project graph and broke the gate.
 
 ## Station agents
 

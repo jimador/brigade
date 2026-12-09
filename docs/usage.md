@@ -139,7 +139,7 @@ It compares the plan against the base branch (the plan's `delivery_branch`, fall
 
 **The Verify runner.** Premises and Verify blocks run in a temporary detached worktree of the base, reset before each packet so nothing leaks between them. Each Verify block runs as one script with lines in order, so `cd` and variables carry over, and `set -e` is turned back off after every line so an expected failure never ends the block. Each premise and block gets 60 seconds. `--no-exec` skips running them.
 
-**Pin warnings.** A pin warning names the test files that mention a file the item edits but are not in its file list. The cook may have to change behavior those tests pin, so either add the tests to the item or confirm they should stay untouched.
+**Pin warnings.** A pin warning names the test files that mention a file the item edits but are not in its file list. The check reads only this plugin's own test folders (`test/regression.sh`, `test/scripts`, `test/board`), so in other repos the P3 grep is the pin check. The cook may have to change behavior those tests pin, so either add the tests to the item or confirm they should stay untouched.
 
 Exit codes: 0 means no findings (warnings allowed), 1 means findings, 2 means a usage or I/O error. Every finding needs a disposition row in the plan, like any plan-check finding.
 
@@ -204,6 +204,6 @@ You say `brigade ACME-142`. The ticket reads "Add CSV export to the orders page"
    - **premise:** `grep -q 'export function listOrders' src/orders/query.ts`
    ```
 
-   `brigade-rehearse` passes, apart from one pin warning: `test/orders/page.test.tsx` mentions the page the button item edits. The Planner adds that test to the item's files. You approve the plan.
+   `brigade-rehearse` passes, apart from one pin warning (the check reads only this plugin's own test folders, so elsewhere the P3 grep finds the same test): `test/orders/page.test.tsx` mentions the page the button item edits. The Planner adds that test to the item's files. You approve the plan.
 4. **Execute.** The serializer lands first, then the endpoint after one inspector FAIL (a missing header), then the button.
 5. **Handoff.** `./test/gate.sh` prints `GATE OK`, the acceptance pass verifies all four criteria, the red team comes back clean, and a PR opens from `feat/orders-csv-export` with ACME-142 in review.
