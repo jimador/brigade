@@ -16,12 +16,15 @@
 //   I3 when a warning fires on call 1, that warning goes out and the start notice does not
 //   E7 when the wrap-up point is at or after the final point, the start notice names only the final warning
 //   I4 when the wrap-up point comes before the final point, the start notice and every other message are unchanged
+//   L1 calls that overlap for one agent are all counted, and the start notice goes out exactly once
+//   L2 a lock held by a live process makes the hook give up within its wait: exit 0, no output, no state written
+//   L3 a lock left behind by a killed process (older than 10 seconds) is cleared, and the hook carries on
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -213,6 +216,64 @@ test('I1 an unwritable counter directory exits 0 with no output', () => {
   fs.writeFileSync(env.data, 'a file, not a directory')
   const spoke = run(env, cook(), 50)
   assert.deepEqual(spoke, {})
+})
+
+// Starts one hook process without waiting for it, so several can overlap.
+function fireAsync(env, input) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [HOOK], {
+      env: { PATH: process.env.PATH, HOME: env.home, CLAUDE_PLUGIN_ROOT: ROOT, CLAUDE_PLUGIN_DATA: env.data },
+    })
+    let out = ''
+    child.stdout.on('data', (d) => { out += d })
+    child.on('close', (status) => resolve({ status, out }))
+    child.stdin.end(JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', cwd: env.project, ...input }))
+  })
+}
+
+test('L1 eight overlapping calls for a fresh agent send one start notice and count to 8', async () => {
+  const env = setup()
+  const results = await Promise.all(Array.from({ length: 8 }, () => fireAsync(env, cook('race'))))
+  for (const r of results) assert.equal(r.status, 0)
+  const notices = results.filter((r) => r.out && context(r.out).startsWith('Turns available:'))
+  assert.equal(notices.length, 1)
+  const count = () => JSON.parse(fs.readFileSync(path.join(env.data, 'turn-budget', 'race.json'), 'utf8')).count
+  assert.equal(count(), 8)
+  // A lost count is rare in any one burst, so keep going in bursts of 8 up to call 56 and check
+  // nothing went missing and the wrap-up warning at call 45 went out once.
+  let warnings = 0
+  for (let round = 2; round <= 7; round++) {
+    const burst = await Promise.all(Array.from({ length: 8 }, () => fireAsync(env, cook('race'))))
+    warnings += burst.filter((r) => r.out && context(r.out).startsWith('Turn budget:')).length
+    assert.equal(count(), round * 8)
+  }
+  assert.equal(warnings, 1)
+})
+
+test('L2 a lock that stays taken makes the hook exit 0 quietly without touching state', () => {
+  const env = setup()
+  const dir = path.join(env.data, 'turn-budget')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'held.lock'), '12345\n')
+  const started = Date.now()
+  const r = fire(env, cook('held'))
+  assert.ok(Date.now() - started < 5000, 'the hook gave up within its wait')
+  assert.equal(r.status, 0)
+  assert.equal(r.out, '')
+  assert.equal(fs.existsSync(path.join(dir, 'held.json')), false)
+})
+
+test('L3 a lock older than 10 seconds is cleared and the start notice still goes out', () => {
+  const env = setup()
+  const dir = path.join(env.data, 'turn-budget')
+  fs.mkdirSync(dir, { recursive: true })
+  const lock = path.join(dir, 'stale.lock')
+  fs.writeFileSync(lock, '12345\n')
+  const old = new Date(Date.now() - 60_000)
+  fs.utimesSync(lock, old, old)
+  const r = fire(env, cook('stale'))
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), /^Turns available:/)
 })
 
 test('doctor rejects out-of-range budgets', () => {

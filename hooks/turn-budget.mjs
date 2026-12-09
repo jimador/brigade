@@ -45,6 +45,55 @@ function readBudgets(cwd) {
   return out
 }
 
+// Sleeps without spinning the CPU. The hook is a short-lived process, so blocking is fine here.
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+const LOCK_WAIT_MS = 2000
+const LOCK_STALE_MS = 10000
+
+// Runs fn while holding <id>.lock, a file that only one process can create. When an agent makes
+// several tool calls at once, Claude Code starts one hook process per call, and without the lock
+// they all read the same count, all bump it to the same number, and all think they are call 1.
+// Returns false without running fn when the lock can't be had, so the caller stays silent.
+function withLock(lock, fn) {
+  const until = Date.now() + LOCK_WAIT_MS
+  let clearedStale = false
+  let fd
+  for (;;) {
+    try {
+      fd = fs.openSync(lock, 'wx')
+      break
+    } catch (err) {
+      if (err.code !== 'EEXIST') return false
+      // A lock this old was left by a process that was killed while holding it, since the real
+      // work takes milliseconds. Clear it once; if it comes back, someone live has it.
+      if (!clearedStale) {
+        try {
+          if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
+            clearedStale = true
+            fs.rmSync(lock, { force: true })
+            continue
+          }
+        } catch { /* it went away on its own; just try again */ }
+      }
+      if (Date.now() > until) return false
+      pause(20)
+    }
+  }
+  try {
+    fs.writeSync(fd, process.pid + '\n')
+    fn()
+    return true
+  } finally {
+    fs.closeSync(fd)
+    fs.rmSync(lock, { force: true })
+  }
+}
+
+const readState = (file) => {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
+}
+
 function main() {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'))
   const { agent_id: id, agent_type: type } = input
@@ -54,14 +103,40 @@ function main() {
 
   const dir = path.join(process.env.CLAUDE_PLUGIN_DATA || os.tmpdir(), 'turn-budget')
   const file = path.join(dir, `${id}.json`)
-  let state = null
-  try { state = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { /* first call */ }
-  if (!state) {
+  // Work out the starting state first, outside the lock: it can run the config subprocess, and
+  // holding the lock through that would make every other call for this agent wait on it.
+  let seed = readState(file)
+  if (!seed) {
     const maxTurns = maxTurnsFor(type)
-    state = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(cwd) : DEFAULTS, soft: false, final: false, start: false }
+    seed = { count: 0, maxTurns, budgets: maxTurns ? readBudgets(cwd) : DEFAULTS, soft: false, final: false, start: false }
   }
-  if (!state.maxTurns || !state.budgets.enabled) return
+  if (!seed.maxTurns || !seed.budgets.enabled) return
 
+  fs.mkdirSync(dir, { recursive: true })
+  let state, event, text
+  const locked = withLock(path.join(dir, `${id}.lock`), () => {
+    // Read again under the lock: another call may have written since the first read.
+    state = readState(file) || seed
+    ;({ event, text } = decide(state))
+    fs.writeFileSync(file, JSON.stringify(state))
+  })
+  if (!locked || !event) return
+  const { count, maxTurns } = state
+
+  const stateDir = path.join(cwd, '.brigade')
+  if (event !== 'start' && fs.existsSync(stateDir)) {
+    try {
+      fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true })
+      fs.appendFileSync(path.join(stateDir, 'state', 'turn-budget.jsonl'),
+        JSON.stringify({ agent_id: id, agent_type: type, event, count, maxTurns, at: new Date().toISOString() }) + '\n')
+    } catch { /* the warning still goes out */ }
+  }
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } }))
+}
+
+// Counts this call and picks the message it should send, if any. Changes state in place.
+function decide(state) {
+  if (!state.maxTurns || !state.budgets.enabled) return { event: null, text: null }
   state.count += 1
   const { maxTurns, budgets, count } = state
   const softAt = Math.ceil(maxTurns * budgets.softFraction)
@@ -82,19 +157,7 @@ function main() {
       ? `Turns available: this run has ${maxTurns} turns. A final warning comes at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
       : `Turns available: this run has ${maxTurns} turns. A wrap-up warning comes at turn ${softAt} and a final one at turn ${finalAt}. Spend the turns the work needs, and have your report, brief or verdict written before the final warning.`
   }
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(state))
-  if (!event) return
-
-  const stateDir = path.join(cwd, '.brigade')
-  if (event !== 'start' && fs.existsSync(stateDir)) {
-    try {
-      fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true })
-      fs.appendFileSync(path.join(stateDir, 'state', 'turn-budget.jsonl'),
-        JSON.stringify({ agent_id: id, agent_type: type, event, count, maxTurns, at: new Date().toISOString() }) + '\n')
-    } catch { /* the warning still goes out */ }
-  }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } }))
+  return { event, text }
 }
 
 try { main() } catch { /* never block a tool */ }
