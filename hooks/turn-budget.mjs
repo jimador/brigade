@@ -14,7 +14,9 @@
 // A user-level or project-level clone that the config's models map names for a role (say a
 // sonnet scout clone) is covered too, sized from its own agent file. Claude Code reports such an
 // agent by its bare name, with no brigade: prefix. Whether an agent is covered is settled on its
-// first call and kept in its state, so the config lookup runs once per agent, not per tool call.
+// first call and kept in its state, so the config lookup runs at an agent's start, not on every tool
+// call. First calls that land at the same moment may each run it, because the lookup sits outside
+// the lock so no call waits on it; only one result is kept.
 //
 // Claude Code only. Codex hook parity is unverified.
 import fs from 'node:fs'
