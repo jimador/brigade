@@ -70,6 +70,14 @@ Conventions for all types:
   type below.
 - Evidence is verbatim command output, never paraphrase.
 - Length budgets are ceilings, not targets — hitting one means summarize, not overflow.
+- An optional `## Harness problems` section may close a report, a brief or a verdict: one line per
+  problem with the harness the agent worked in, not with the work. Examples: a tool that failed or
+  returned nothing it should have, a credential that was missing or refused, a hook that blocked or
+  rewrote a command, a file the dispatch named that does not exist, a command that hung. Each line
+  names the tool or resource, what happened, and what the agent did instead. Leave the section out
+  when nothing went wrong. Packet problems go in `## Confusions` or `## Blocked`, and code findings
+  go in `## Findings`, never here. At most 8 non-empty lines; the analyst counts these across a
+  dish.
 
 ## Type registry
 
