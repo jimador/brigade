@@ -96,6 +96,10 @@ the installed copy**:
      bullet: the imperative first, the war story that earned it as a trailing clause.
      Evidence is what stops a plausible exception from talking the rule away — never delete
      it, but never let it swallow the rule either.
+   - **Examples are copied.** Every example in a template, schema or preset is copied as
+     written, so make each one obey the rule it sits under and use only wording you want
+     repeated: every packet under one preset copied a sample step's phrase, and nine artifacts
+     copied a fenced envelope.
    - **Retire superseded text.** A rule a later rule strictly covers comes out. Say so in
      the diff, so the user can veto a retirement they disagree with.
    - **Retire what the model outgrew.** A rule earned on an older or smaller model than the
