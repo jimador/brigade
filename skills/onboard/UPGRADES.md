@@ -76,6 +76,21 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.59.1
+
+- touches: none
+- what (turn budget): the hook counts with appended records and claims each notice with a marker
+  file, so there is no lock to go stale. It handles newline paths, bare and separate git folders,
+  and nested agent folders, and it sizes an agent by the station that dispatched it.
+- what (execute workflow): each item prompt carries the station line the hook reads. Dish paths
+  are absolute, a valid report or verdict left in the item worktree is recovered, every rebuilt
+  report is recorded in PLAN.md, and an item is blocked when its delivery branch moved under it.
+- what (handoff): red-team loops end when they mostly find the last fixes' regressions or
+  recorded repeats. Directly dispatched agents get the writing rules.
+- what (planning prompts): the packet template and DECOMPOSE.md D14 and P3 lose the
+  contradictions the 0.59.0 review found.
+- Procedure only. Open work needs no edit.
+
 ### 0.59.0
 
 - touches: none
