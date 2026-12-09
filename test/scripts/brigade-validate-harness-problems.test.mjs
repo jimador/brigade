@@ -11,9 +11,12 @@
 //       words are not checked.
 //   E2  the section starts only at a line that is exactly `## Harness problems` once trailing
 //       spaces are trimmed, and never inside a fenced code block. A longer heading or a heading
-//       quoted in a fence is not the section.
+//       quoted in a fence is not the section. A fence closes only on a bare run of the same
+//       character at least as long as the one that opened it, so a ``` line inside a ````
+//       block, or a ~~~ line inside a ``` block, is just content.
 //   E3  the attribution line a workflow adds when it writes a file out for an agent is not
-//       counted, but it can't hide a ninth line either.
+//       counted, but it can't hide a ninth line either. Only the last line of the file gets that
+//       pass: a line further up that starts with the same words is counted like any other.
 //
 // Each test writes a throwaway document and runs the real validator on it.
 // Run with `node --test test/scripts/*.test.mjs`.
@@ -190,4 +193,32 @@ test('E2 the heading inside a code fence is not the section', () => {
   const r = run(text)
   assert.equal(r.code, 0, r.out)
   assert.doesNotMatch(r.out, /Harness problems/)
+})
+
+// A report whose evidence quotes a fenced block that holds `inner` and then a nine-line
+// Harness problems section, so the heading only counts if `inner` wrongly closes the fence.
+function quotedHarness(open, inner, close) {
+  const quoted = Array.from({ length: 9 }, (_, i) => `- quoted-${i + 1}: an example line.`).join('\n')
+  const text = report().replace('# pass 1\n', `# pass 1\n${open}\n${inner}\n## Harness problems\n${quoted}\n${close}\n`)
+  assert.ok(text.includes(`${inner}\n## Harness problems`), 'fixture lost its fence')
+  return text
+}
+
+test('E2 a three-backtick line inside a four-backtick block does not close it', () => {
+  const r = run(quotedHarness('````', '```', '````'))
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /Harness problems/)
+})
+
+test('E2 a tilde line inside a backtick block does not close it', () => {
+  const r = run(quotedHarness('```', '~~~', '```'))
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /Harness problems/)
+})
+
+test('E3 a ninth line that starts with the attribution phrase is counted', () => {
+  const ninth = 'Transcribed verbatim by the workflow is how this tool failed'
+  const r = run(report(harness(8) + ninth + '\n\n## Notes\nNothing else went wrong.\n'))
+  assert.equal(r.code, 1, r.out)
+  assert.ok(r.out.includes('report "## Harness problems" has 9 non-empty lines; budget is 8'), r.out)
 })

@@ -944,24 +944,31 @@ function sectionLines(body, heading) {
 
 // Returns the lines of the real `## Harness problems` section, or null when there isn't one: a
 // longer heading that starts the same way doesn't count, and neither does a heading quoted inside
-// a code fence.
+// a code fence. The returned list's `toEnd` is true when the section runs to the end of the body.
+// Fences work as they do in fencedSectionLines: only a bare run of the same character at least as
+// long as the opener closes one, so a ``` line inside a ```` block is just content.
 function harnessSectionLines(body) {
-  let fence = false
+  let fence = null
   let out = null
   for (const l of body) {
-    const t = l.trimStart()
-    if (t.startsWith('```') || t.startsWith('~~~')) {
-      fence = !fence
+    const marker = l.match(FENCE)
+    if (marker) {
+      if (fence === null) fence = marker[1]
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === '') fence = null
       if (out) out.push(l)
       continue
     }
-    if (!fence && l.startsWith('## ')) {
-      if (out) return out
+    if (fence === null && l.startsWith('## ')) {
+      if (out) {
+        out.toEnd = false
+        return out
+      }
       if (l.trimEnd() === '## Harness problems') out = []
       continue
     }
     if (out) out.push(l)
   }
+  if (out) out.toEnd = true
   return out
 }
 
@@ -2632,10 +2639,14 @@ function validateFile(file, ticketPath = null) {
   // The optional Harness problems section lists what went wrong with the agent's tools or
   // environment, one line each. Cap it so it stays a list the analyst can count. The attribution
   // line a workflow adds when it writes the file out for an agent isn't the agent's, so skip it.
+  // That line is always the last one in the file, so only the file's last non-empty line gets the
+  // pass, and only when the section runs to the end; any other line starting that way counts.
   if (['report', 'brief', 'verdict'].includes(doc)) {
     const harness = harnessSectionLines(body)
     if (harness !== null) {
-      const n = harness.filter((l) => l.trim() !== '' && !l.trimStart().startsWith('Transcribed verbatim by the workflow')).length
+      let n = harness.filter((l) => l.trim() !== '').length
+      const last = [...harness].reverse().find((l) => l.trim() !== '')
+      if (harness.toEnd && last !== undefined && last.trimStart().startsWith('Transcribed verbatim by the workflow')) n -= 1
       if (n > 8) problems.push(`${doc} "## Harness problems" has ${n} non-empty lines; budget is 8`)
     }
   }
