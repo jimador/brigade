@@ -1081,14 +1081,16 @@ order and stop at the first failure.
      validator's line, so the planner can re-run the Inspector against the real diff.${verdictReconstruction
        ? ` Structured verdict data was handed to you; record it in your returned detail as UNVERIFIED context, but it does not authorize landing and must not be written to ${verdictPath}.`
        : ``}
-${reportCopy ? `   - Report missing, and only then: first look for the cook's own report at the same place in
+${reportCopy ? `   - Report missing or invalid: first look for the cook's own report at the same place in
      the item worktree, where a cook whose shell started in the worktree may have written it.
-     Run exactly this one command, unchanged apart from the validator path rule above:
-       ${recoverCopyCommand(reportPath, reportCopy, 'report')}
+     Run exactly this one command, unchanged apart from the validator path rule above. When the
+     copy there passes the validator, it moves an invalid ${reportPath} aside to a .replaced
+     name and copies the worktree file in; it never touches a report that already passes:
+       ${recoverCopyCommand(reportPath, reportCopy, 'report', { replaceInvalid: true })}
      When it prints a recovered: line, the validator already passed that copy, so use it
      instead of rebuilding it: run the validator on ${reportPath} again, write no
-     reconstruction, put the recovered: line in your detail, and go on. When it prints
-     anything else, handle the report as below.
+     reconstruction, put the kept: and recovered: lines in your detail, and go on. When it
+     prints no recovered: line, handle the report as below.
 ` : ''}   - Report missing or invalid: ${reportReconstruction
        ? `if the file exists but is invalid, first move it aside so the cook's own text survives. Run exactly this one command, unchanged; it picks ${reportPath}.invalid, or ${reportPath}.invalid-<n> with the next free n when an earlier rebuild already took that name:\n       if [ -e '${reportPath}' ]; then k='${reportPath}.invalid'; n=2; while [ -e "$k" ]; do k='${reportPath}.invalid-'"$n"; n=$((n + 1)); done; mv '${reportPath}' "$k" && echo "kept: $k"; fi\n     Then write the block below to ${reportPath}, since the cook returned this report but never wrote a valid file, and put the line \`reconstructed_by: steward\` inside its frontmatter so a later reader can tell it was recovered from a return value rather than written by the cook itself. A report records what happened; it does not authorize anything, which is why recovering one is safe where recovering a verdict is not. Then continue.\n\nREPORT RECONSTRUCTION:\n${reportReconstruction}`
        : `no structured cook data was handed to you for self-healing, so treat that as the artifact-missing outcome: do NOT land, return ok: false with detail naming the missing or invalid artifact and the validator's line.`}
@@ -1186,12 +1188,23 @@ const worktreeCopyOf = (worktreePath, dishPath) => {
   return root && typeof dishPath === 'string' && dishPath.startsWith(`${root}/`) ? worktreePath + dishPath.slice(root.length) : null
 }
 
-// One shell line that copies a worktree copy to the dish path, only when the dish path holds no
-// file and the validator prints its clean ok line for the copy. noclobber keeps it from writing
-// over a file that turns up in between. It prints "recovered: <copy>" when it copied.
-const recoverCopyCommand = (dishPath, copy, doc) => {
+// One shell line that copies a worktree copy to the dish path when the validator prints its clean
+// ok line for the copy. noclobber keeps it from writing over a file that turns up in between, and
+// it prints "recovered: <copy>" when it copied. By default it only fills a missing dish file. With
+// replaceInvalid it also takes the place of a dish file the validator rejects: that file moves to
+// <dish path>.replaced, or .replaced-<n> with the next free n, and the line prints "kept: <name>".
+// A valid dish file is never touched. The kept name avoids .invalid on purpose, because
+// brigade-validate reads a <report>.invalid beside a report as the mark of a rebuild, and a
+// recovered report is the cook's own.
+const recoverCopyCommand = (dishPath, copy, doc, { replaceInvalid = false } = {}) => {
   const dir = dishPath.replace(/\/[^/]*$/, '')
-  return `if [ ! -e '${dishPath}' ] && [ -f '${copy}' ] && ${VALIDATOR} '${copy}' | grep -q '^ok .*(${doc})$'; then mkdir -p '${dir}' && (set -o noclobber; cat '${copy}' > '${dishPath}') && echo 'recovered: ${copy}'; else echo 'no worktree copy used'; fi`
+  const ok = `grep -q '^ok .*(${doc})$'`
+  const copyIn = `mkdir -p '${dir}' && (set -o noclobber; cat '${copy}' > '${dishPath}') && echo 'recovered: ${copy}'`
+  if (!replaceInvalid) {
+    return `if [ ! -e '${dishPath}' ] && [ -f '${copy}' ] && ${VALIDATOR} '${copy}' | ${ok}; then ${copyIn}; else echo 'no worktree copy used'; fi`
+  }
+  const keep = `{ [ ! -e '${dishPath}' ] || { k='${dishPath}.replaced'; n=2; while [ -e "$k" ]; do k='${dishPath}.replaced-'"$n"; n=$((n + 1)); done; mv '${dishPath}' "$k" && echo "kept: $k"; }; }`
+  return `if [ -e '${dishPath}' ] && ${VALIDATOR} '${dishPath}' | ${ok}; then echo 'no worktree copy used: the dish file is already valid'; elif [ -f '${copy}' ] && ${VALIDATOR} '${copy}' | ${ok}; then ${keep} && ${copyIn}; else echo 'no worktree copy used'; fi`
 }
 
 // Checks that the inspector's verdict file is really on disk before anything lands. The
@@ -2332,7 +2345,8 @@ async function runItem(item, promises) {
 
     // The steward copied the cook's own report over from the item worktree instead of rebuilding it.
     if (reportCopy && landResult && typeof landResult.detail === 'string' && landResult.detail.includes(`recovered: ${reportCopy}`)) {
-      blog('steward', `recovered ${item.slug}'s report from the item worktree: ${reportCopy} copied to ${reportPath}, no rebuild`)
+      const kept = (landResult.detail.match(/kept: (\S+)/) || [])[1]
+      blog('steward', `recovered ${item.slug}'s report from the item worktree: ${reportCopy} copied to ${reportPath}, no rebuild${kept ? `; the invalid report it replaced is kept as ${kept}` : ''}`)
     }
     if (!landResult || !landResult.ok) {
       status = 'rework-needed'
