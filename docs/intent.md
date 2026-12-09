@@ -15,8 +15,8 @@ looking for context nobody gave it, or stops early and ships work nobody verifie
 
 ## The bet
 
-One session plans once and never explores or implements again; cheaper subagents carry every
-token-heavy step. A decomposition that clears a mechanical bar (named files, pasted contracts,
+One session plans once and never implements; cheaper subagents carry every token-heavy step,
+and the planner reads code itself only when that costs less than sending a scout. A decomposition that clears a mechanical bar (named files, pasted contracts,
 an exact Verify command) is what turns a cheap cook into a reliable one. An adversarial gate
 that demands real command evidence is what makes the resulting diff trustworthy. State kept on
 disk, not in the conversation, is what makes any session resumable after a crash, a restart or

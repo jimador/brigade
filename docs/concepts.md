@@ -25,7 +25,7 @@ ticket -> scouts (briefs) -> planner (PLAN.md: DAG of work items)
 
 ## Roles
 
-**Planner.** Your Claude Code session. It claims the ticket, decides what research is needed, writes the plan, dispatches the fleet and hands off. It never implements and never explores the codebase itself, because it runs on the most expensive model. See [Architecture](architecture.md).
+**Planner.** Your Claude Code session. It claims the ticket, decides what research is needed, writes the plan, dispatches the fleet and hands off. It never implements, and it leaves research that spans the codebase to scouts because it runs on the most expensive model; it reads a small file itself when that costs less than a scout. See [Architecture](architecture.md).
 
 **Scout and brief.** A scout is a read-only subagent that answers one focused question about the codebase. Its answer is a brief: a short file with the contracts it found pasted in and the exact places it looked. See [Artifacts](artifacts.md).
 

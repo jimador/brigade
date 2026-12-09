@@ -9,7 +9,7 @@ This page walks one ticket from "go" to an open pull request: what to say, what 
 
 ## Who you are talking to
 
-You talk to the **Planner**, which is your Claude Code session itself. It never reads source to get oriented and never writes product code. It plans, dispatches subagents, reads their artifacts and reports back. Scouts research, cooks implement in their own git worktrees, and an inspector reviews every diff before it lands.
+You talk to the **Planner**, which is your Claude Code session itself. It never writes product code, and it sends scouts to research the codebase rather than reading its way through it, reading a small file itself only when that is cheaper. It plans, dispatches subagents, reads their artifacts and reports back. Scouts research, cooks implement in their own git worktrees, and an inspector reviews every diff before it lands.
 
 A **dish** is one ticket cooked to completion. Everything Brigade writes for it lives under `.brigade/dishes/<dish-slug>/`, which is never committed.
 
