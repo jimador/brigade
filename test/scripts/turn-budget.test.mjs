@@ -34,6 +34,9 @@
 //   C10 a clone named only in one station's models map is covered
 //   C11 a clone's file is found by its front matter name, in a subfolder too, not by its file name
 //   C12 the first definition found wins: a project one with no maxTurns leaves the clone silent
+//   C13 a clone named only in one station's models map takes its budgets from that station
+//   C14 an agent definition in the worktree the clone runs in wins over the main checkout's and the user's
+//   C15 a name line with a trailing YAML comment still names the clone; a # inside quotes is part of the name
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -517,6 +520,64 @@ test('C12 a project definition with no maxTurns shadows a user one that has it, 
   fs.mkdirSync(path.join(env.project, '.claude', 'agents'), { recursive: true })
   fs.writeFileSync(path.join(env.project, '.claude', 'agents', 'acme-scout-clone.md'), '---\nname: acme-scout-clone\n---\nbody\n')
   assert.deepEqual(run(env, clone('sh1'), 20), {})
+})
+
+test("C13 a clone named only in one station takes that station's budgets", () => {
+  // The station switches budgets off, so the clone it names stays silent.
+  const off = setup()
+  fs.writeFileSync(path.join(off.project, 'brigade.config-acme.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { enabled: false } }))
+  agentFile(path.join(off.home, '.claude'), 'acme-scout-clone', 20)
+  assert.deepEqual(run(off, clone('st-off'), 20), {})
+  assert.deepEqual(stateLines(off), [])
+
+  // The station keeps 5 turns in reserve, so the final warning lands at 15, not 17.
+  const env = setup()
+  fs.writeFileSync(path.join(env.project, 'brigade.config-acme.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone' }, budgets: { finalReserve: 5 } }))
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const spoke = run(env, clone('st-reserve'), 20)
+  assert.match(context(spoke[1]), /^Turns available: this run has 20 turns. A final warning comes at turn 15./)
+  assert.deepEqual(Object.keys(spoke), ['1', '15'])
+  assert.equal(context(spoke[15]), 'Final turns: write your report or brief now and stop.')
+})
+
+test("C14 a worktree's own agent definition wins over the user one", () => {
+  const env = setup()
+  git(env, 'init', '-q')
+  fs.writeFileSync(path.join(env.project, 'README.md'), 'acme\n')
+  git(env, 'add', 'README.md')
+  git(env, 'commit', '-q', '-m', 'init')
+  const worktree = path.join(env.base, 'worktree')
+  git(env, 'worktree', 'add', '-q', worktree)
+  fs.writeFileSync(path.join(env.project, '.brigade', 'config.local.json'),
+    JSON.stringify({ models: { scout: 'acme-scout-clone', cook: 'acme-cook-clone' } }))
+  agentFile(path.join(worktree, '.claude'), 'acme-scout-clone', 33)
+  agentFile(path.join(env.home, '.claude'), 'acme-scout-clone', 20)
+  const r = fire(env, { ...clone('wt-own'), cwd: worktree })
+  assert.equal(r.status, 0)
+  assert.match(context(r.out), /^Turns available: this run has 33 turns./)
+
+  // With no definition in the worktree, the main checkout's still beats the user's.
+  agentFile(path.join(env.project, '.claude'), 'acme-cook-clone', 25)
+  agentFile(path.join(env.home, '.claude'), 'acme-cook-clone', 20)
+  const main = fire(env, { ...clone('wt-main', 'acme-cook-clone'), cwd: worktree })
+  assert.equal(main.status, 0)
+  assert.match(context(main.out), /^Turns available: this run has 25 turns./)
+})
+
+test('C15 a name line with a trailing comment still names the clone', () => {
+  const env = setup({ config: { models: { scout: 'acme-scout-clone', cook: 'acme-cook-clone' } } })
+  const agents = path.join(env.home, '.claude', 'agents')
+  fs.mkdirSync(agents, { recursive: true })
+  fs.writeFileSync(path.join(agents, 'scout.md'), '---\nname: acme-scout-clone # personal clone\nmaxTurns: 18\n---\nbody\n')
+  assert.match(context(fire(env, clone('cm1')).out), /^Turns available: this run has 18 turns./)
+
+  // Inside quotes a # is part of the name, so this file does not define acme-cook-clone, and the
+  // one after it in name order does.
+  fs.writeFileSync(path.join(agents, 'a-cook.md'), '---\nname: "acme-cook-clone # not a comment"\nmaxTurns: 30\n---\nbody\n')
+  fs.writeFileSync(path.join(agents, 'b-cook.md'), '---\nname: acme-cook-clone\nmaxTurns: 14\n---\nbody\n')
+  assert.match(context(fire(env, clone('cm2', 'acme-cook-clone')).out), /^Turns available: this run has 14 turns./)
 })
 
 test('doctor rejects out-of-range budgets', () => {
