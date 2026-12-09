@@ -209,6 +209,8 @@ a trailer, not even one its own session suggests. With the quoted line as the on
 cook has to choose between the packet and its session; a vague "the session's trailer" left one
 inspector failing a commit for having none while another passed it, and a retry made one up.
 
+- Commit signing: a convention that turns off signing for fixture commits applies only to commits a test or fixture makes inside a throwaway repository. It never covers the cook's own commit, and that own commit keeps the repo's signing configuration.
+
 ### Out of scope
 
 Name the tempting-but-forbidden things explicitly: files not to touch, refactors not to do,
