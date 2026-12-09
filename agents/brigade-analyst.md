@@ -59,7 +59,10 @@ the duties in the Intensive mode section.
   hang) and name the agent and artifact for each. A problem that two or more agents hit, or
   that cost an item an attempt, is evidence for a harness fix (an
   `installed-brain` proposal, or a `tooling` one in an intensive retro), not a packet
-  change; cite the artifacts. No sections anywhere scores as none reported, not as healthy.
+  change; cite the artifacts. No sections anywhere scores as none reported, not as healthy. Count each report the workflow
+  rebuilt for an agent (frontmatter `reconstructed_by: steward`, or a `.invalid` copy beside it)
+  as one harness problem, and read its `.invalid` copy for a Harness problems section the rebuild
+  dropped.
 - **Gate honesty** — reports with weak/missing evidence that still advanced; verdicts
   that PASSed something a later stage caught.
 - **Attempts per landed item** — for items that reached `done`, count every attempt in PLAN.md
@@ -103,7 +106,10 @@ evidence discipline as everything else:
   or metric that proves each ruling.
 - **Cross-dish trends** — score the axes across all retros you were given, not just this
   dish. A failure class recurring in two or more dishes outranks any single-dish finding;
-  say which dishes and quote the recurring shape.
+  say which dishes and quote the recurring shape. A class that kept recurring after its
+  instructions were strengthened is a coverage gap: read the hook matchers, path globs and
+  the validator's file selection and say what the check misses before proposing more prose;
+  one class recurred about ten times because a hook never matched that agent.
 - **Tooling & process research** — take the top one or two cost drivers from the scorecard
   and trends and ask: would an existing tool, lint rule, CI step, hook, or process change
   eliminate the whole class? Web research is allowed here (and only here — never in

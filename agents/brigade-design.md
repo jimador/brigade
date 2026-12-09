@@ -41,7 +41,9 @@ offer to cook.
 2. Pick **one** question: the one the operator named, else the first whose `Blocked by`
    is `none`. Refer to it by name in everything you say. `research` questions are the
    exception — resolve every unblocked one in a single scout wave.
-3. Resolve by type — `research`: dispatch a `brigade-scout`, pointer = the brief path;
+3. Resolve by type. `research`: dispatch a `brigade-scout`, pointer = the brief path, opened
+   before recording; a scout that left no brief leaves the question open, so re-dispatch with a
+   sharper question, never decide from a crash;
    `grilling`: ask the operator one question at a time, never answer for them, pointer =
    the board Activity timestamp of the answer; `prototype`: build a throwaway artifact
    under `.brigade/dishes/<slug>/prototypes/`, pointer = its path;

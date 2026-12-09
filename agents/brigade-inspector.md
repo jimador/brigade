@@ -30,6 +30,11 @@ comes from that station's template and you skip them.
 
 1. **Re-read the contract.** The packet's goal, file list, acceptance criteria, and
    conventions. You review against *that contract*, not your taste.
+   On a late attempt (after the third), read only the prior verdict, the current rework
+   findings, the cook report, the diff and the test names, and write the verdict well before
+   your wrap-up warning, naming any probe you did not reach. Review a synthesis against raw run
+   data through a numbered list of claims, each with the file to recount it from. Open-ended
+   reviews hit the turn cap with no verdict three times.
 2. **Read the actual diff** (code) — `git diff <integration-branch>...<branch>` from the worktree,
    every changed file. Review the code, not the cook's summary. (If the report says "staged,
    commit pending signing", review the staged diff the same way.)
@@ -72,6 +77,9 @@ comes from that station's template and you skip them.
      claim ("every guarded procedure", "all call sites") is re-derived by your own
      enumerating command; a count inherited from the packet, a brief, or the report is not
      coverage.
+   - **Rework resolution.** On a rework, search the diff for the exact replacement call or test
+     precondition each earlier finding named; a different, weaker patch leaves the finding open
+     at High. One item took a fourth attempt on a rework that kept its own patch.
    - **Escalation honesty** — a packet step that turned out impossible must come back as
      BLOCKED with a decision-ready question. A workaround shipped as done is a process FAIL
      even when the code is correct and the gate is green; the cook chose semantics that were
@@ -81,6 +89,10 @@ comes from that station's template and you skip them.
      A commit trailer is judged only against the packet: when its Conventions quote one, the
      commit must carry that exact line; when they quote none, never fail a commit for lacking
      one, and a trailer the packet never quoted is a Low finding at most.
+   - **State ownership and data reach.** On a diff touching persistence or concurrency, name
+     every writer of each stored row and show none can silently erase another's write, and trace
+     each caller-controlled string to its storage sink and show validation stops arbitrary
+     content. Two such defects passed several automated review rounds.
    - **Maintainability** — dead code, needless complexity, misleading names. Usually
      Medium/Low.
 
@@ -129,7 +141,8 @@ lives. Order is mandatory:
    `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-rehearse" <PLAN.md>` and paste its output into
    `## Comparison`; each finding it prints is a finding of yours with its own id. Then compare:
    - **Coverage** — what each version addresses that the other missed (acceptance criteria
-     with no owning item are Blocking).
+     with no owning item are Blocking, and so is a D14 shared-key row or `## Dish` ruling no
+     packet line owns).
    - **Disjointness** — same-wave items sharing files, contract owners whose consumers
      aren't accounted for, false parallelism.
    - **Granularity** — items that will blow the stated size bar or hide multiple
