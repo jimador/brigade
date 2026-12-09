@@ -46,9 +46,10 @@ Resolve the writing settings once, at decomposition: run `brigade-config writing
 which prints `{ preset, presetFile, rules, checks }`.
 
 - **A preset is on** (`preset` is not `none`): read `presetFile` once, write
-  `writing: <preset>` in the PLAN.md frontmatter, and write every packet to it — S rules for
-  steps and hazards, C rules for contracts and acceptance criteria. `brigade-validate` then
-  warns on each miss.
+  `writing: <preset>` in the PLAN.md frontmatter, and write every packet to it, following the
+  rules the file gives for each part (under `ste-80`, S rules for steps and hazards and C rules
+  for contracts and acceptance criteria). `brigade-validate` then warns on each miss of a check
+  the preset turns on.
 - **Team rules:** when `rules.packet` or `rules.plan` is not empty, apply those sentences to
   every packet or to the plan body.
 - **The M rules bind every packet, preset or not:** plain Markdown, no XML-style tags, no
@@ -214,12 +215,13 @@ scout claim is an inference to re-derive, not a fact to paste.
   sibling caps or filters, `## Dish` carries a `### Shared keys` table: one row per value, every
   writer and reader, a real sample per writer, what each producer does on each terminal state,
   and the promise pasted into the capping packet with a test at the smallest size. Every row
-  and `## Dish` ruling names its owner. At `level: implementation` the owner is a packet and its
-  acceptance line. At `level: contracts`, where D8 allows no implementation packet yet, a row or
-  ruling that a later item will own names that item's id as a provisional owner, and its packet
-  and acceptance line are due when `level: implementation` opens. The plan check traces each row
-  and ruling; an orphan is Blocking, meaning one with no owner at all, or one no packet line owns
-  at `level: implementation`. Sixteen items passed review alone while two writers keyed one
+  and `## Dish` ruling names its owner. At `level: implementation`, and for a contract item cooked
+  in the current wave at either level, the owner is a packet and its acceptance line. Only a row or
+  ruling that a later implementation item will own, which D8 gives no packet yet at
+  `level: contracts`, may name that item's id as a provisional owner; its packet and acceptance
+  line are due when `level: implementation` opens. The plan check traces each row and ruling; an
+  orphan is Blocking, meaning one with no owner at all, or one no packet line owns at
+  `level: implementation`. Sixteen items passed review alone while two writers keyed one
   session two ways, and a cap dropped the one ticket a sibling promised to keep.
 - **D15 (code): Size PR layers before dispatch.** Forecast each item's changed lines with its
   tests, sum them per PR or stack layer, and split any over the repo's PR size limit into stacked
