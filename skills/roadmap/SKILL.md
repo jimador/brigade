@@ -69,7 +69,9 @@ One lease guards the whole roadmap folder and every ticket it publishes:
   and its last heartbeat, and let the operator decide. Never break it without their explicit
   approval (`COORDINATION.md` in the brigade skill).
 - A ticket already claimed by a dish (its own lease, or status past `todo`) is never mutated
-  from a roadmap session; record it in the round report instead.
+  from a roadmap session; record it in the round report instead. A parent ticket this roadmap
+  published (an epic, feature or story with children) is exempt from the status half: refresh
+  still moves it to its derived status (§ Roll-up) unless a dish holds a lease on it.
 
 ## Batches
 
@@ -98,8 +100,8 @@ the batch is written, and are never reused, even when a proposed batch is abando
 **Publishing a ticket** is the one operation that can double up after a crash. Before creating
 a ticket, search the board for one whose `roadmap` and `node` keys (or first `## Context` line)
 already name this node; if one exists, record it as the receipt instead of creating a second.
-After creating, write the ticket id into the node's `ticket` and the ticket's status into
-`status`. On a markdown board the linking pass (§ 5 step 8) prints `duplicate_ticket` when two
+After creating, write the ticket id into the node's `ticket` and `backlog` into its
+`status`: a node holds brigade's status word, never the board's. On a markdown board the linking pass (§ 5 step 8) prints `duplicate_ticket` when two
 tickets name one node: show both to the operator and keep the one the node's `ticket` names.
 
 ## 1. Intent
@@ -188,8 +190,9 @@ and starts at the board's word for `backlog` from the status mapping in `.brigad
 `Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by
 <ticket ids>`, followed by ` | start <date> | due <date>` when the node has them. Markdown
 boards also get the frontmatter keys `roadmap`, `node`, `level`, `epic`, `parent_ticket` (a
-wikilink to the parent node's ticket, `"[[ACME-1]]"`; none on an epic), `blocked_by` (a list
-of wikilinks), `satisfies`, and `start` and `due` copied from the node when it has them
+wikilink to the parent node's ticket note by its file name without `.md`, such as
+`"[[ACME-1]]"`; none on an epic), `blocked_by` (a list
+of wikilinks, named the same way), `satisfies`, and `start` and `due` copied from the node when it has them
 (`sources/TEMPLATE.md` in the brigade skill). Ticket bodies are for humans: plain language,
 no local paths, no brigade jargon, no secrets.
 
@@ -279,7 +282,7 @@ Repeat rounds while the operator wants to continue. One round, one confirmation.
 - **Stop when asked or when done** — the roadmap is complete only when
   `brigade-roadmap check --complete <dir>` exits 0 (parked branches count as incomplete):
   no open branches, every inventory row
-  covered or excluded, every accepted requirement satisfied by a leaf, every ready leaf
+  covered or excluded, every accepted requirement satisfied by a leaf, every ready leaf and every split node
   published.
 
 ## Resume
@@ -303,8 +306,9 @@ Resume is mechanical. Never re-grill, re-inventory or re-confirm what a batch al
 Bring node status in from the board, then bring parent tickets up to date:
 
 - Markdown boards: `brigade-roadmap sync <dir> --board <board_dir>` copies each published
-  ticket's status into its node. Other sources: read each published ticket's status through
-  the adapter and write it into the node through an `update_node` batch.
+  ticket's status into its node, mapped back to brigade's word. Other sources: read each
+  published ticket's status through the adapter, map the board's word back to brigade's through
+  the status mapping, and write that into the node through an `update_node` batch.
 - `brigade-roadmap status <dir>` prints the derived status of each epic, of each feature and
   story that has a ticket, and which requirements are met (every satisfying leaf done). Parent
   status and "met" are derived; never write them into a node.

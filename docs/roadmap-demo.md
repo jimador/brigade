@@ -186,6 +186,12 @@ unsatisfied_requirement: R-5: accepted requirement with no leaf satisfying it
 unsatisfied_requirement: R-6: accepted requirement with no leaf satisfying it
 unpublished_leaf: T-9: ready leaf has no ticket
 unpublished_leaf: T-10: ready leaf has no ticket
+unpublished_parent: F-1: split feature has no ticket
+unpublished_parent: F-2: split feature has no ticket
+unpublished_parent: F-3: split feature has no ticket
+unpublished_parent: F-5: split feature has no ticket
+unpublished_parent: F-7: split feature has no ticket
+unpublished_parent: S-1: split story has no ticket
 ```
 
 It exits 1, and that is the point. Every line is a to-do with a reason:
@@ -194,6 +200,7 @@ It exits 1, and that is the point. Every line is a to-do with a reason:
 - `uncovered_inventory` flags I-9, the landing pad registry nobody owns yet, and I-10, the vendor flight plan endpoint. F-4 does cover I-10, but F-4 is parked, and a parked branch covers nothing: nobody has committed to that work.
 - `unsatisfied_requirement` names the commitments with no leaf behind them: wind holds (R-5) and landing pads (R-6).
 - `unpublished_leaf` lists ready work that isn't on the board yet: T-9 (push positions every 5 seconds) and T-10 (abort on a geofence breach). Their prerequisites are published, so they can go out in the next publish batch.
+- `unpublished_parent` lists the split nodes with no ticket: features F-1, F-2, F-3, F-5 and F-7, and story S-1. The demo split them before roadmaps published every level. They go out in the next publish batch, parents first.
 
 A roadmap is finished when this command exits 0. Until then, it tells you exactly why not.
 

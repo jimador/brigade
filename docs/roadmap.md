@@ -114,7 +114,7 @@ Every level reaches the board. An epic publishes when the epics batch creates it
 
 - creates a top-level ticket (never a subtask) at the board's word for `backlog` from the status mapping in `.brigade/config.md`;
 - puts the roadmap context line first under `## Context`;
-- on markdown boards, also writes the frontmatter keys `roadmap`, `node`, `level`, `epic`, `parent_ticket`, `blocked_by` and `satisfies`, plus `start` and `due` when the node has them. `parent_ticket` and `blocked_by` are wikilinks such as `"[[ACME-7]]"`, so Obsidian can follow them;
+- on markdown boards, also writes the frontmatter keys `roadmap`, `node`, `level`, `epic`, `parent_ticket`, `blocked_by` and `satisfies`, plus `start` and `due` when the node has them. `parent_ticket` and `blocked_by` are wikilinks to the ticket's note by its file name, such as `"[[ACME-7]]"`, so Obsidian can follow them;
 - writes the new ticket id back into the node's `ticket`.
 
 The context line is the portable record every source understands:
@@ -243,6 +243,7 @@ Fails on duplicate ids, dangling references, parent and dependency cycles (with 
 | `uncovered_inventory` | no node covers the row and no decision excludes it; a parked branch covers nothing |
 | `unsatisfied_requirement` | an accepted requirement no leaf satisfies |
 | `unpublished_leaf` | a ready leaf with no ticket |
+| `unpublished_parent` | a split node (epic, feature or story) with no ticket |
 
 `--complete --board <board_dir>` also runs the links check against that board. `--json` prints `ok` and a `problems` list instead of text.
 
@@ -262,7 +263,7 @@ For each node with a `ticket`, finds the matching ticket file in a markdown boar
 
 ### links
 
-For every published node, each `depends_on` node that is also published must appear in the dependent ticket's `blocked_by`: on the board file with `--board`, otherwise in the node's own `blocked_by`. With `--board` it also checks that each ticket's `parent_ticket` names its parent node's ticket (`missing_parent_ticket`) and that no two tickets name the same node (`duplicate_ticket`). Wikilinks and bare ids both count. A split prerequisite stands for its leaves. A prerequisite leaf with no ticket yet prints a `pending:` line, which is not a failure. Run it after every publish batch.
+For every published node, each `depends_on` node that is also published must appear in the dependent ticket's `blocked_by`: on the board file with `--board`, otherwise in the node's own `blocked_by`. With `--board` it also checks that each ticket's `parent_ticket` names its parent node's ticket (`missing_parent_ticket`) and that no two tickets name the same node (`duplicate_ticket`). Wikilinks and bare ids both count, and a wikilink may name the ticket's note by its file name. A split prerequisite stands for its leaves. A prerequisite leaf with no ticket yet prints a `pending:` line, which is not a failure. Run it after every publish batch.
 
 ## See the roadmap as a page
 

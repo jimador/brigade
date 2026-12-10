@@ -86,7 +86,9 @@ only versioned headings, so it is never applied before then.
   derived status.
 - what (scripts): `brigade-roadmap links` reads wikilinks and bare ids, and with `--board` reports
   `missing_parent_ticket` and `duplicate_ticket`; `status` lists published features and stories.
-  `brigade-validate` checks a node's optional `start` and `due` dates.
+  `brigade-validate` checks a node's optional `start` and `due` dates. `check --complete` reports
+  `unpublished_parent` for a split node with no ticket, and a wikilink may name a ticket's note by
+  its file name.
 - what (sources): the markdown adapters list the new keys; Notion and ClickUp keep the hierarchy
   in the Context line only.
 - find: roadmaps with a `drill: split` feature or story node whose `ticket` is empty.
