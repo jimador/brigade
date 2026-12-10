@@ -88,8 +88,10 @@ Producer: humans, idea intake, or a grooming pass. Consumer: Planner (intake), D
 On markdown boards (local/obsidian), frontmatter carries at least: `id`, `title`, `status`
 (`backlog|scoping|design|todo|in_progress|in_review|rework|merging|done|blocked`), `assignee`,
 optional `kind`, `worker`, `workspace`, `project`, `repo`. A ticket published from a roadmap also
-carries optional `roadmap` (slug), `node` (node id), `epic` (the epic's ticket id), `parent_ticket`,
-`blocked_by` (list of ticket ids) and `satisfies` (list of requirement ids); intake treats an
+carries optional `roadmap` (slug), `node` (node id), `level` (`epic|feature|story|task`), `epic` (the
+epic's ticket id), `parent_ticket` (a wikilink to the parent node's ticket, such as `"[[ACME-1]]"`, left
+out on an epic), `blocked_by` (a list of wikilinks to tickets; bare ids are still read), `satisfies`
+(list of requirement ids), and `start` and `due` (ISO dates copied from the node); intake treats an
 unfinished `blocked_by` ticket as a readiness question. Brigade's body contract remains these
 sections in order (a well-groomed ticket makes Phase 0–2 dramatically cheaper):
 
@@ -1080,7 +1082,7 @@ at nothing, cycles and coverage gaps are `brigade-roadmap check`'s job.
 ### `roadmap_node` — one epic, feature, story or task (`<roadmap>/nodes/<id>.md`)
 
 Producer: Planner, through confirmed batches. Consumers: `brigade-roadmap`, the board projection
-(a published leaf becomes a ticket), the operator.
+(each published node becomes a ticket), the operator.
 
 ---
 doc: roadmap_node
@@ -1100,6 +1102,8 @@ depends_on: [T-2]                  # node ids
 repo: /path/to/repo                # required when drill is leaf
 ticket: ""                         # board ticket id once published
 status: ""                         # ticket status once published (ticket vocabulary), else ""
+start: ""                          # ISO date the work starts, or "" when unknown
+due: ""                            # ISO date it is due, or ""; never before start
 size_swag: S                       # XS|S|M|L|XL|unknown
 sources:
   - briefs/3-sales-tables.md
@@ -1107,9 +1111,10 @@ sources:
 
 A node requires only `id`, `level`, `title` and `drill`, plus `parent` on anything below an epic
 and `repo` when `drill` is `leaf`. Every other key may be left out and then means its empty value:
-`[]` for the lists, `""` for `ticket` and `status`, `unknown` for `size_swag`. A key that is
+`[]` for the lists, `""` for `ticket`, `status`, `start` and `due`, `unknown` for `size_swag`. A key that is
 written is still checked: lists must be lists, `status` uses the ticket vocabulary, `size_swag`
-its enum.
+its enum, and `start` and `due` are real `YYYY-MM-DD` dates with `due` never before `start`. Set
+them only from a date the operator gave.
 
 Body sections, in order: a leaf carries the ticket body contract, `## Goal`, `## Context`,
 `## Acceptance criteria`, `## Constraints`, `## Out of scope`; any other node carries `## Goal`

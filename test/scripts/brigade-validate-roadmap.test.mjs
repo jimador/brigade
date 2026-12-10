@@ -8,7 +8,7 @@
 //   E2  a node needs only id, level, title and drill, plus parent below an epic and repo on a
 //       leaf; ids are E-/F-/S-/T- plus a counter of any length; any other key may be left out,
 //       and a key that is written is still checked; its sections depend on whether it is a leaf;
-//       budget 60 lines.
+//       budget 60 lines; start and due are ISO dates or empty, and due is never before start.
 //   E3  a batch's state, each operation's op and target, the receipts list and its two sections.
 //   E4  a roadmap directory argument, and the default sweep of .brigade/roadmaps/*/, validate
 //       ROADMAP.md, nodes/, batches/ and briefs/.
@@ -291,6 +291,31 @@ test('E2: status uses the ticket vocabulary or is empty; size_swag is enum-check
   assertClean(doc(LEAF_FM.replace('status: ""', 'status: in_review'), LEAF_BODY), 'leaf with status')
   assertFails(doc(LEAF_FM.replace('status: ""', 'status: shipped'), LEAF_BODY), 'invalid roadmap_node status: shipped')
   assertFails(doc(LEAF_FM.replace('size_swag: S', 'size_swag: huge'), LEAF_BODY), 'invalid roadmap_node size_swag: huge')
+})
+
+// Dates on a node: start and due are optional, a written value must be a real YYYY-MM-DD date,
+// and due may not come before start.
+//   D1  start and due may be left out, or written as "".
+//   D2  a written value must be a real calendar date in YYYY-MM-DD form.
+//   D3  when both are valid dates, due earlier than start fails; equal dates pass.
+test('E2: start and due are ISO dates or empty, and due is never before start', () => {
+  const dated = (start, due) => LEAF_FM.replace('size_swag: S', `start: ${start}\ndue: ${due}\nsize_swag: S`)
+  // D1: left out, or empty
+  assertClean(doc(LEAF_FM, LEAF_BODY), 'no dates')
+  assertClean(doc(dated('""', '""'), LEAF_BODY), 'empty dates')
+  assertClean(doc(LEAF_FM.replace('size_swag: S', 'due: ""\nsize_swag: S'), LEAF_BODY), 'empty due only')
+  // D2: pass
+  assertClean(doc(dated('2027-01-04', '2027-01-04'), LEAF_BODY), 'plain date')
+  assertClean(doc(dated('"2027-01-04"', '"2027-01-04"'), LEAF_BODY), 'quoted date')
+  assertClean(doc(dated('2028-02-29', '2028-02-29'), LEAF_BODY), 'leap day')
+  // D2: fail, with the exact problem text
+  for (const bad of ['2027-1-4', '2027-02-30', 'next week', '2027-01-04T10:00:00Z']) {
+    assertFails(doc(dated(bad, ''), LEAF_BODY), `roadmap_node start must be an ISO date like 2027-01-04, or empty (got ${bad})`)
+    assertFails(doc(dated('', bad), LEAF_BODY), `roadmap_node due must be an ISO date like 2027-01-04, or empty (got ${bad})`)
+  }
+  // D3: equal dates pass, one day earlier fails with the exact text
+  assertClean(doc(dated('2027-01-04', '2027-01-04'), LEAF_BODY), 'due equal to start')
+  assertFails(doc(dated('2027-01-05', '2027-01-04'), LEAF_BODY), 'roadmap_node due 2027-01-04 is before start 2027-01-05')
 })
 
 test('E2: body sections follow the drill state', () => {

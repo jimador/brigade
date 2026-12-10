@@ -1631,6 +1631,14 @@ const SYSTEM_ACCESS = ['ok', 'missing']
 const NODE_ID = /^[EFST]-\d+$/
 const NODE_LEVELS = { E: 'epic', F: 'feature', S: 'story', T: 'task' }
 const NODE_DRILLS = ['open', 'split', 'leaf', 'parked']
+
+// True for a real calendar date written as YYYY-MM-DD. The shape is checked first, then the
+// date must survive a round trip, so 2027-02-30 (which JavaScript would roll into March) fails.
+function isIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const d = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value
+}
 const TICKET_STATUSES = ['backlog', 'scoping', 'design', 'todo', 'in_progress', 'in_review', 'rework', 'merging',
   'done', 'blocked']
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'unknown']
@@ -1809,6 +1817,16 @@ function checkRoadmapNode(fm, body, problems) {
   const status = plainValue(fm, 'status')
   if (status !== null && status !== '' && !TICKET_STATUSES.includes(status)) {
     problems.push(`invalid roadmap_node status: ${status} (allowed: ${TICKET_STATUSES.join('|')}, or empty before publish)`)
+  }
+  const start = plainValue(fm, 'start')
+  const due = plainValue(fm, 'due')
+  for (const [key, value] of [['start', start], ['due', due]]) {
+    if (value !== null && value !== '' && !isIsoDate(value)) {
+      problems.push(`roadmap_node ${key} must be an ISO date like 2027-01-04, or empty (got ${value})`)
+    }
+  }
+  if (start && due && isIsoDate(start) && isIsoDate(due) && due < start) {
+    problems.push(`roadmap_node due ${due} is before start ${start}`)
   }
   const size = plainValue(fm, 'size_swag')
   if (size !== null && !SIZES.includes(size)) problems.push(`invalid roadmap_node size_swag: ${size} (allowed: ${SIZES.join('|')})`)
