@@ -145,3 +145,8 @@ jq -n --arg db "$DATABASE_ID" --arg title "$TITLE" --arg todo "$TODO_STATUS" --a
 
 Put the spec/acceptance criteria in a follow-up `PATCH /v1/blocks/<page_id>/children` call
 with paragraph blocks, or simply as the first comment.
+
+Roadmap tickets (`TEMPLATE.md` § Roadmap tickets) use this same op with the board's word for
+`backlog` from the status mapping in place of `$TODO_STATUS`. Each one is a top-level page;
+Notion gets no properties for the roadmap's level, parent, blockers or dates, which live only
+in the `## Context` marker line.

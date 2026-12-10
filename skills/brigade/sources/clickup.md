@@ -92,6 +92,11 @@ jq -n --arg name "$TITLE" --arg status "$TODO_STATUS" --argjson uid "$USER_ID" \
 
 Put the spec in `description` (markdown supported via `markdown_description`).
 
+Roadmap tickets (`TEMPLATE.md` § Roadmap tickets) use this same op with the board's word for
+`backlog` from the status mapping in place of `$TODO_STATUS`. Each one is a top-level task,
+never a subtask; ClickUp gets no custom fields for the roadmap's level, parent, blockers or
+dates, which live only in the `## Context` marker line.
+
 ## Known gotchas (verified)
 
 - Statuses are per-list; always resolve the mapping against the actual target list.

@@ -270,7 +270,7 @@ record one decision per overlap in PLAN.md: absorb (fold in, comment and close t
 ticket), cross-reference (comment linking both), or leave (checked, unrelated). An
 unreconciled overlap is a readiness failure.
 
-A ticket carrying `roadmap`/`blocked_by` with an unfinished blocker is a readiness question for the operator: ask whether to wait for the blocker, or go ahead anyway and record why.
+A ticket carrying `roadmap`/`blocked_by` with an unfinished blocker is a readiness question for the operator: ask whether to wait for the blocker, or go ahead anyway and record why.  A `blocked_by` entry may be a wikilink, `"[[ACME-7]]"`, which names ticket `ACME-7`.
 
 Derive `<dish-slug>` per `COORDINATION.md` and create `.brigade/dishes/<dish-slug>/`.
 
@@ -446,7 +446,7 @@ Brigade thinks in six abstract statuses, plus an optional seventh; `.brigade/con
 them to the source's native names once, at init: `todo → in_progress → in_review → done`,
 plus `blocked`, plus `rework` (a reviewer sent the PR back; a board without it uses the
 `in_progress` status), plus the optional `merging` (a human approved the PR and the Planner
-may land it; unmapped means the human merges).
+may land it; unmapped means the human merges). Every status a dish or a roadmap writes is the native name the map gives.
 
 Move the ticket at exactly three moments — first dispatch (`in_progress`), handoff
 (`in_review`), human accept (`done`) — plus `blocked` whenever readiness fails. A reviewer
