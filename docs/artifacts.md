@@ -87,7 +87,7 @@ It exits 0 when everything conforms, 1 on violations and 2 on a usage error. `/b
 
 ## ticket
 
-The shape Brigade expects from a source ticket. On a markdown board the frontmatter carries at least `id`, `title`, `status`, `assignee`, plus optional `kind`, `worker`, `workspace`, `project` and `repo`. A ticket published from a roadmap also carries `roadmap`, `node`, `epic`, `parent_ticket`, `blocked_by` and `satisfies`.
+The shape Brigade expects from a source ticket. On a markdown board the frontmatter carries at least `id`, `title`, `status`, `assignee`, plus optional `kind`, `worker`, `workspace`, `project` and `repo`. A ticket published from a roadmap also carries `roadmap`, `node`, `level`, `epic`, `parent_ticket`, `blocked_by` and `satisfies`, plus `start` and `due` when the roadmap knows them; `parent_ticket` and `blocked_by` hold wikilinks such as `"[[ACME-7]]"`.
 
 Body sections in order: `## Goal`, `## Context`, `## Acceptance criteria`, `## Constraints`, `## Out of scope`, and optionally `## Proposed breakdown`, `## UI samples` and `## Original request`. A ticket without a Goal or Acceptance criteria fails intake: groom it first. See [Grooming](grooming.md).
 

@@ -68,16 +68,18 @@ Brigade picks it up from there.
 
 ## Roadmap tickets
 
-When `/brigade:roadmap` publishes a roadmap, each epic and leaf becomes its own top-level
-ticket, never a subtask. Every source writes the roadmap context as the first line under the
-ticket's `## Context` heading:
+When `/brigade:roadmap` publishes a roadmap, every published node becomes its own top-level
+ticket, never a subtask: epics, the features and stories it split, and ready leaves. Every
+source writes the roadmap context as the first line under the ticket's `## Context` heading:
 
 ```text
-Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by <ticket ids>
+Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by <ticket ids>[ | start <date> | due <date>]
 ```
 
 That line is the portable record. Native relations such as blocks, parent links and labels
-are optional and adapter-specific.
+are optional and adapter-specific. Notion and ClickUp boards get no properties or subtasks for
+the roadmap: the level, parent, blockers and dates live only in that line. Status words come
+from the board's status mapping.
 
 Markdown boards (local and Obsidian) also carry the roadmap in frontmatter. Every key is
 optional and left out when unused:
@@ -85,11 +87,13 @@ optional and left out when unused:
 | Key | Holds |
 | --- | --- |
 | `roadmap` | the roadmap slug the ticket belongs to |
-| `node` | the roadmap node id, an epic or a leaf |
+| `node` | the roadmap node id |
+| `level` | the node's level: `epic`, `feature`, `story` or `task` |
 | `epic` | the id of the epic the node sits under |
-| `parent_ticket` | the ticket id of the parent ticket, always a top-level ticket |
-| `blocked_by` | a list of ticket ids this ticket waits on |
+| `parent_ticket` | a wikilink to the parent node's ticket, such as `"[[ACME-1]]"`; left out on an epic |
+| `blocked_by` | a list of wikilinks to the tickets this ticket waits on; bare ids are still read |
 | `satisfies` | a list of requirement ids (R-ids) this ticket delivers |
+| `start`, `due` | ISO dates copied from the node when the roadmap has them |
 
 See [Roadmaps](roadmap.md) for how the graph is built and published.
 
