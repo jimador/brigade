@@ -76,6 +76,23 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.60.0
+
+- touches: roadmaps
+- what (roadmap publish): every settled level reaches the board. Epics publish when created,
+  features and stories when split, leaves when ready, each as a top-level ticket with `level`,
+  `parent_ticket` and `blocked_by` as wikilinks, and `start` and `due` when the node has them.
+  Status words come from the board's status mapping, and a refresh moves parent tickets to their
+  derived status.
+- what (scripts): `brigade-roadmap links` reads wikilinks and bare ids, and with `--board` reports
+  `missing_parent_ticket` and `duplicate_ticket`; `status` lists published features and stories.
+  `brigade-validate` checks a node's optional `start` and `due` dates.
+- what (sources): the markdown adapters list the new keys; Notion and ClickUp keep the hierarchy
+  in the Context line only.
+- find: roadmaps with a `drill: split` feature or story node whose `ticket` is empty.
+- change: publish each one in the roadmap's next confirmed batch, parents first, then run the
+  linking pass. Published tickets with bare ids stay valid and need no edit.
+
 ### 0.59.1
 
 - touches: none
