@@ -78,7 +78,7 @@ Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | 
 
 That line is the portable record. Native relations such as blocks, parent links and labels
 are optional and adapter-specific. Notion and ClickUp boards get no properties or subtasks for
-the roadmap: the level, parent, blockers and dates live only in that line. Status words come
+the roadmap: the parent, blockers and dates live only in that line. Status words come
 from the board's status mapping.
 
 Markdown boards (local and Obsidian) also carry the roadmap in frontmatter. Every key is
