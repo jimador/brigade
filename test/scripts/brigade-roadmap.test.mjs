@@ -18,7 +18,8 @@
 //      from the board file whose frontmatter id matches into the node, reporting changes, and
 //      never edits the board. Board words go back to brigade statuses through the status
 //      mapping in the nearest .brigade/config.md above <dir> (`--config <path>` overrides).
-//   E4 ensures: `status <dir>` prints derived status per epic and per requirement.
+//   E4 ensures: `status <dir>` prints derived status per epic and per requirement, and lists
+//      each feature or story that has a ticket and children under `features and stories:`.
 //   E5 ensures: `links [--json] <dir> [--board <board_dir>]` lists, for every published node,
 //      each published `depends_on` prerequisite missing from the ticket's `blocked_by` on the
 //      board (or from the node's own `blocked_by` with no board), and exits 1 when any is. A
@@ -448,6 +449,35 @@ test('E4 status prints derived status per epic and per requirement', () => {
   const after = run('status', dir).lines.map((l) => l.trim().split(/\s+/).slice(0, 2).join(' '))
   assert.ok(after.includes('E-1 done'), after.join('\n'))
   assert.ok(after.includes('R-2 met'), after.join('\n'))
+})
+
+// Clauses for the features-and-stories section of `status`.
+//   S1 ensures: after the epic lines and before `requirements:`, one line per non-epic node that
+//      has children and a ticket, in id order, under a `features and stories:` heading.
+//   S2 ensures: when no node qualifies, neither the heading nor any line is printed.
+//   S3 ensures: a node with a ticket but no children is not listed.
+test('E4 status lists published features and stories after the epics', () => {
+  // S2: the unmodified fixture has no ticketed parent, so no heading and no lines.
+  const plain = run('status', path.join(FIXTURES, 'valid'))
+  assert.equal(plain.code, 0, plain.err)
+  assert.ok(!plain.lines.includes('features and stories:'), plain.out)
+
+  const dir = copy('valid')
+  setFrontmatter(dir, 'nodes/F-1.md', 'ticket', 'ACME-2')
+  setFrontmatter(dir, 'nodes/F-2.md', 'ticket', 'ACME-3')
+  const r = run('status', dir)
+  assert.equal(r.code, 0, r.err)
+  const head = r.lines.indexOf('features and stories:')
+  const reqs = r.lines.indexOf('requirements:')
+  assert.ok(head > 0 && reqs > head, r.out)
+  // S1: the heading follows the last epic line, and the first row is F-1 with its derived status.
+  assert.equal(r.lines[head - 1].trim().split(/\s+/)[0], 'E-2', r.out)
+  const section = r.lines.slice(head + 1, reqs).map((l) => l.trim().split(/\s+/).slice(0, 2))
+  assert.deepEqual(section[0], ['F-1', 'in_progress'], r.out)
+  // S3: F-2 has a ticket but no children, so it is not listed.
+  assert.equal(section.length, 1, r.out)
+  assert.ok(!r.out.includes('F-2'), r.out)
+  assert.equal(r.lines[reqs], 'requirements:', r.out)
 })
 
 // T-2 and T-3 both depend on T-1 (ticket ACME-7); this publishes them as ACME-8 and ACME-9.

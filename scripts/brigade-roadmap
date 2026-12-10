@@ -43,8 +43,9 @@
 //       published before its prerequisite never had the link written.
 //
 //   status <dir>
-//       The derived status of every epic (from its children) and every requirement (met when
-//       every leaf that satisfies it is done).
+//       The derived status of every epic (from its children), every feature and story that has
+//       a ticket and children, and every requirement (met when every leaf that satisfies it is
+//       done).
 //
 // Exit codes: 0 fine, 1 problems found (check), a frontier the roadmap cannot answer (next),
 // tickets sync or links could not match, or missing links (links), 2 usage or I/O error.
@@ -563,12 +564,21 @@ function runStatus(dir) {
   const model = load(dir)
   for (const w of model.errors) console.error(`warning: ${w}`)
   const cov = coverage(model)
-  const epics = nodeList(model).filter((n) => n.level === 'epic' || (!n.level && /^E-/.test(n.id)))
+  const isEpic = (n) => n.level === 'epic' || (!n.level && /^E-/.test(n.id))
+  const epics = nodeList(model).filter(isEpic)
   console.log('epics:')
   if (epics.length === 0) console.log('  none')
   for (const n of epics) {
     const derived = cov.parentStatus[n.id] || n.status.trim().toLowerCase().replace(/[\s-]+/g, '_') || 'backlog'
     console.log(`  ${n.id.padEnd(6)} ${derived.padEnd(11)} ${n.title}`)
+  }
+  const published = nodeList(model).filter((n) => !isEpic(n) && n.ticket && children(model, n.id).length > 0)
+  if (published.length > 0) {
+    console.log('features and stories:')
+    for (const n of published) {
+      const derived = cov.parentStatus[n.id] || 'backlog'
+      console.log(`  ${n.id.padEnd(6)} ${derived.padEnd(11)} ${n.title}`)
+    }
   }
   console.log('requirements:')
   if (model.requirements.length === 0) console.log('  none')
