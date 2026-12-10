@@ -104,28 +104,30 @@ Each round:
 5. **Check.** The Planner writes the drafts into a temporary copy of the roadmap and runs `brigade-roadmap check` on it. Every problem is fixed or turned into an open question before you see the batch.
 6. **Confirm once.** You see the batch: per node, split or leaf, the children or the leaf's goal and criteria, the inspector rulings and any new open questions. One yes covers the whole round.
 7. **Apply.** Operations run in order, each read back before its receipt is written.
-8. **Publish ready leaves.** See the next section.
+8. **Publish.** See the next section.
 
 Repeat rounds as long as you want to. One round, one confirmation.
 
-### 7. Publish ready leaves as tickets
+### 7. Publish the breakdown as tickets
 
-A leaf that passes `check` and has no ticket goes into a publish batch. Publishing:
+Every level reaches the board. An epic publishes when the epics batch creates it, a feature or story when a round splits it, and a leaf once it passes `check`. Open and parked nodes below an epic wait. Parents publish before their children. Publishing:
 
-- creates a top-level ticket (never a subtask) with planning status `backlog`;
+- creates a top-level ticket (never a subtask) at the board's word for `backlog` from the status mapping in `.brigade/config.md`;
 - puts the roadmap context line first under `## Context`;
-- on markdown boards, also writes the frontmatter keys `roadmap`, `node`, `epic`, `parent_ticket`, `blocked_by` and `satisfies`;
+- on markdown boards, also writes the frontmatter keys `roadmap`, `node`, `level`, `epic`, `parent_ticket`, `blocked_by` and `satisfies`, plus `start` and `due` when the node has them. `parent_ticket` and `blocked_by` are wikilinks such as `"[[ACME-7]]"`, so Obsidian can follow them;
 - writes the new ticket id back into the node's `ticket`.
 
 The context line is the portable record every source understands:
 
 ```text
-Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by <ticket ids>
+Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by <ticket ids>[ | start <date> | due <date>]
 ```
 
-Leaves publish in dependency order, prerequisites first. A leaf whose `depends_on` names an unpublished node waits. A leaf whose prerequisite is published carries that ticket id in `blocked_by`. A split prerequisite counts as published once every leaf under it is, and the dependent lists all of those leaves' tickets.
+Notion and ClickUp boards get the same top-level tickets with this line and no extra properties or subtasks.
 
-Before creating a ticket, the Planner searches the board for one that already names the node, so a crash mid-publish never makes duplicates. After every publish batch on a markdown board it runs the linking pass, `brigade-roadmap links <dir> --board <board_dir>`, and proposes any missing `blocked_by` edits in the same confirmed batch.
+Leaves publish in dependency order, prerequisites first. A leaf whose `depends_on` names an unpublished node waits. A leaf whose prerequisite is published links that ticket in `blocked_by`. A split prerequisite counts as published once every leaf under it is, and the dependent links all of those leaves' tickets.
+
+Before creating a ticket, the Planner searches the board for one that already names the node, so a crash mid-publish never makes duplicates. After every publish batch on a markdown board it runs the linking pass, `brigade-roadmap links <dir> --board <board_dir>`, proposes any missing `blocked_by` or `parent_ticket` edits in the same confirmed batch, and shows you any `duplicate_ticket` line, two tickets that name one node.
 
 ### Resume and refresh
 
@@ -135,7 +137,7 @@ Resume is mechanical: nothing that a batch already applied is re-grilled, re-inv
 2. Any batch at `state: approved` was confirmed but not finished. It is replayed: operations with a receipt are read back, operations without one are applied. A `proposed` batch is never applied without your confirmation.
 3. The frontier comes from `brigade-roadmap next`, and the Planner tells you in two lines where things stand.
 
-`refresh` is lease, roll-up, view, report, release. On a markdown board the roll-up is `brigade-roadmap sync`; other sources read each published ticket through the adapter and write statuses back through a batch.
+`refresh` is lease, roll-up, view, report, release. On a markdown board the roll-up is `brigade-roadmap sync`; other sources read each published ticket through the adapter and write statuses back through a batch. It then moves each published epic, feature and story ticket to the status derived from its children, in one confirmed batch, using the board's words from the status mapping.
 
 ### What you get at the end of a session
 
@@ -187,7 +189,7 @@ The level must match the id's letter. Every node below an epic names a `parent`.
 | `leaf` | one ticket's worth of work; must pass the readiness rules |
 | `parked` | waiting on an open question, or stuck at `max_depth` |
 
-Other keys: `satisfies` (requirement ids), `covers` (inventory ids), `depends_on` (node ids), `repo` (required on a leaf), `ticket` and `status` once published, `size_swag` (`XS`, `S`, `M`, `L`, `XL` or `unknown`), and `sources` (briefs).
+Other keys: `satisfies` (requirement ids), `covers` (inventory ids), `depends_on` (node ids), `repo` (required on a leaf), `ticket` and `status` once published, `start` and `due` (ISO dates, only when you gave them), `size_swag` (`XS`, `S`, `M`, `L`, `XL` or `unknown`), and `sources` (briefs).
 
 ### When a leaf is ready
 
@@ -252,7 +254,7 @@ Prints the next drill batch (up to seven nodes) for the saved mode and focus, th
 
 ### status
 
-Prints each epic's status, derived from its children, and each requirement as `met` (every leaf that satisfies it is done) or `unmet`. Parent status and "met" are always derived; never write them by hand.
+Prints the status of each epic, and of each feature and story that has a ticket, derived from its children, and each requirement as `met` (every leaf that satisfies it is done) or `unmet`. Parent status and "met" are always derived; never write them into a node by hand.
 
 ### sync
 
@@ -260,7 +262,7 @@ For each node with a `ticket`, finds the matching ticket file in a markdown boar
 
 ### links
 
-For every published node, each `depends_on` node that is also published must appear in the dependent ticket's `blocked_by`: on the board file with `--board`, otherwise in the node's own `blocked_by`. A split prerequisite stands for its leaves. A prerequisite leaf with no ticket yet prints a `pending:` line, which is not a failure. Run it after every publish batch.
+For every published node, each `depends_on` node that is also published must appear in the dependent ticket's `blocked_by`: on the board file with `--board`, otherwise in the node's own `blocked_by`. With `--board` it also checks that each ticket's `parent_ticket` names its parent node's ticket (`missing_parent_ticket`) and that no two tickets name the same node (`duplicate_ticket`). Wikilinks and bare ids both count. A split prerequisite stands for its leaves. A prerequisite leaf with no ticket yet prints a `pending:` line, which is not a failure. Run it after every publish batch.
 
 ## See the roadmap as a page
 
@@ -287,4 +289,4 @@ A published leaf is an ordinary ticket on your board. To cook it, name the ticke
 
 If the ticket's `blocked_by` names a ticket that isn't finished, the Planner asks whether to wait for the blocker or go ahead and record why.
 
-Once leaves start moving, `refresh` brings their statuses back into the roadmap so `status` and the view stay current.
+Once leaves start moving, `refresh` brings their statuses back into the roadmap and moves the parent tickets to match, so `status`, the view and the board stay current.

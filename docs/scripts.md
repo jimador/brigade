@@ -509,8 +509,8 @@ brigade-roadmap status <dir>
 - `check`: fails on duplicate ids, dangling references, parent and dependency cycles, a leaf that isn't ready, a split node with no children, and files the parser couldn't read. `--complete` also fails on open or parked nodes, uncovered inventory rows, accepted requirements no leaf satisfies, and ready leaves with no ticket; with `--board` it runs `links` against that board too. Prints `roadmap OK: <n> nodes, <m> leaves ready` when clean.
 - `next`: the next drill batch for the saved mode and focus, then the parked nodes and their open questions.
 - `sync`: copies each published leaf's ticket status from a markdown board back into its node, translated through the board's status mapping in the nearest `.brigade/config.md` (or `--config`). Reads the board, never writes it.
-- `links`: checks that every published node's prerequisites appear in its ticket's `blocked_by`, on the board file with `--board`, else in the node. A prerequisite with children stands for its leaves; a leaf not published yet prints a `pending:` line, which is not a failure. Run it after every publish batch.
-- `status`: the derived status of every epic and every requirement.
+- `links`: checks that every published node's prerequisites appear in its ticket's `blocked_by`, on the board file with `--board`, else in the node. A prerequisite with children stands for its leaves; a leaf not published yet prints a `pending:` line, which is not a failure. Run it after every publish batch. With `--board` it also reports a ticket whose `parent_ticket` does not name its parent node's ticket, and two tickets that name the same node. Links may be wikilinks or bare ids.
+- `status`: the derived status of every epic, of every feature and story that has a ticket, and of every requirement.
 
 Exit codes: 0 fine. 1 problems found by `check`, a frontier `next` can't answer, tickets `sync` couldn't match, or missing links. 2 usage or I/O error.
 
