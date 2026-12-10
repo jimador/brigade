@@ -95,5 +95,7 @@ test('L5 the launch is mid-flight: some requirements met, blockers linked, gaps 
     'uncovered_inventory: I-9', 'uncovered_inventory: I-10',
     'unsatisfied_requirement: R-5', 'unsatisfied_requirement: R-6',
     'unpublished_leaf: T-9', 'unpublished_leaf: T-10',
+    'unpublished_parent: F-1', 'unpublished_parent: F-2', 'unpublished_parent: F-3',
+    'unpublished_parent: F-5', 'unpublished_parent: F-7', 'unpublished_parent: S-1',
   ])
 })

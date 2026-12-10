@@ -48,6 +48,7 @@ test('S2 check passes, and check --complete lists only the expected open items',
   assert.deepEqual(JSON.parse(c.out).problems.map((p) => [p.code, p.id]), [
     ['open_node', 'F-3'], ['open_node', 'F-5'],
     ['unsatisfied_requirement', 'R-2'], ['unsatisfied_requirement', 'R-4'],
+    ['unpublished_parent', 'F-1'], ['unpublished_parent', 'F-2'], ['unpublished_parent', 'F-4'],
   ])
 })
 

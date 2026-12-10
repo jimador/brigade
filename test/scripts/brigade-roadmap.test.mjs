@@ -8,7 +8,8 @@
 //      the unmet rules, split nodes with no children; with --complete also open nodes,
 //      `parked_node: <id>: parked by <question>` for every `drill: parked` node, uncovered
 //      inventory (a parked node and its descendants cover nothing), accepted requirements with
-//      no leaf, ready leaves with no ticket, and with --board the E5 link gaps), exits 0 with
+//      no leaf, ready leaves with no ticket, split nodes with no ticket outside a parked branch,
+//      and with --board the E5 link gaps), exits 0 with
 //      `roadmap OK: <n> nodes, <m> leaves ready`, and with --json prints
 //      { ok, problems: [{ code, id, message }] }.
 //   E2 ensures: `next [--json] <dir>` prints the frontier batch for the saved mode and focus,
@@ -28,7 +29,10 @@
 //      Board `blocked_by` lists read past blank and `#` comment lines, and each entry may be a bare
 //      id or an Obsidian wikilink. With --board it also checks each ticket's `parent_ticket`
 //      against its parent node's ticket and reports board tickets that name the same roadmap node
-//      twice; the L clauses above the wikilink tests spell these out.
+//      twice; the L clauses above the wikilink tests spell these out. A flow list splits only on
+//      commas outside quotes and outside [[ ]], and a board link may name a ticket by its file
+//      name; the R clauses above the last tests spell these out, with the check --complete
+//      report of split nodes that have no ticket.
 
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -164,6 +168,7 @@ test('E1 check --complete also fails open nodes, coverage gaps and unpublished r
   assert.equal(r.code, 1)
   assert.deepEqual(r.lines.map((l) => l.split(': ').slice(0, 2).join(' ')), [
     'open_node F-2', 'open_node F-4', 'open_node S-1', 'unpublished_leaf T-2', 'unpublished_leaf T-3',
+    'unpublished_parent E-2', 'unpublished_parent F-1', 'unpublished_parent F-3',
   ])
 
   const orphan = copy('orphan')
@@ -194,6 +199,7 @@ Load orders.
   const { problems } = JSON.parse(run('check', '--json', '--complete', orphan).out)
   assert.deepEqual(problems.map((p) => [p.code, p.id]), [
     ['uncovered_inventory', 'I-2'], ['unsatisfied_requirement', 'R-2'],
+    ['unpublished_parent', 'E-1'],
   ])
 })
 
@@ -238,7 +244,7 @@ Load orders.
 `)
   write(orphan, 'nodes/E-2.md', '---\ndoc: roadmap_node\nid: E-2\nlevel: epic\ntitle: Orders table\ndrill: parked\ncovers: [I-2]\n---\n\n## Goal\n\nLater.\n')
   const o = JSON.parse(run('check', '--json', '--complete', orphan).out)
-  assert.deepEqual(o.problems.map((p) => [p.code, p.id]), [['parked_node', 'E-2'], ['uncovered_inventory', 'I-2']])
+  assert.deepEqual(o.problems.map((p) => [p.code, p.id]), [['parked_node', 'E-2'], ['uncovered_inventory', 'I-2'], ['unpublished_parent', 'E-1']])
   setFrontmatter(orphan, 'nodes/E-2.md', 'drill', 'leaf')
   assert.ok(!JSON.parse(run('check', '--json', '--complete', orphan).out).problems.some((p) => p.code === 'uncovered_inventory'))
 })
@@ -625,8 +631,8 @@ test('E5 the board blocked_by list reads past blank and comment lines', () => {
 //   L1. A board `blocked_by` entry or `parent_ticket` value is read as the ticket id it names:
 //       [[ACME-7]], "[[ACME-7]]", [[ACME-7|the loader]], [[ACME-7#Goal]], the escaped pipe
 //       [[ACME-7\|x]] and the scalar "[[ACME-7]] extra" all name ACME-7; a bare ACME-7 names
-//       ACME-7; "[[]]" names nothing and is dropped. An alias with a comma inside a flow list may
-//       leave a junk entry beside ACME-7, which never equals a real id. A node's own `blocked_by`
+//       ACME-7; "[[]]" names nothing and is dropped. An alias with a comma inside a board flow
+//       list stays part of its link and leaves no extra entry (R2). A node's own `blocked_by`
 //       is read the same way when no board is given.
 //   L2. ACME-77, bare or linked, never satisfies a need for ACME-7: ids are compared whole.
 //   L3. With --board, a node whose ticket is on the board once and whose parent node has a ticket
@@ -756,4 +762,90 @@ test('E5 links reports two board tickets that name the same roadmap node (L4, L5
     { code: 'duplicate_ticket', id: 'T-2', message: line.slice('duplicate_ticket: T-2: '.length) },
   ])
   for (const n of Object.keys(before)) assert.equal(read(board, n), before[n], 'board untouched')
+})
+
+// Fixes from a red-team review of check --complete and the board reader. Clause ids are local to
+// these tests.
+//   R1. check --complete prints `unpublished_parent: <id>: split <level> has no ticket` for every
+//       `drill: split` node with an empty ticket outside a parked branch. Plain check never does.
+//   R2. A board flow list splits only on commas outside quotes and outside [[ ... ]], so the
+//       alias in "[[ACME-99|old label, ACME-7]]" never names ACME-7.
+//   R3. With --board, a `blocked_by` entry or `parent_ticket` value that is no ticket's id but
+//       is a ticket's file name without .md names that ticket, as Obsidian resolves [[x]]. A
+//       value that is one ticket's id names that ticket even when it is another one's file name.
+
+test('E5 check --complete reports split nodes with no ticket, and plain check does not (R1)', () => {
+  const dir = published()
+  // E-1 has ACME-1; E-2, F-1 and F-3 are the fixture's split nodes with no ticket.
+  const plain = run('check', dir)
+  assert.equal(plain.code, 0, plain.out)
+  assert.ok(!plain.out.includes('unpublished_parent'), plain.out)
+  const r = run('check', '--complete', dir)
+  assert.equal(r.code, 1, r.out + r.err)
+  assert.deepEqual(r.lines, [
+    'open_node: F-2: drill is still open',
+    'open_node: F-4: drill is still open',
+    'open_node: S-1: drill is still open',
+    'unpublished_parent: E-2: split epic has no ticket',
+    'unpublished_parent: F-1: split feature has no ticket',
+    'unpublished_parent: F-3: split feature has no ticket',
+  ])
+  const j = JSON.parse(run('check', '--json', '--complete', dir).out)
+  assert.deepEqual(j.problems.filter((p) => p.code === 'unpublished_parent').map((p) => [p.id, p.message]), [
+    ['E-2', 'split epic has no ticket'], ['F-1', 'split feature has no ticket'], ['F-3', 'split feature has no ticket'],
+  ])
+
+  setFrontmatter(dir, 'nodes/F-1.md', 'ticket', 'ACME-2')
+  const after = run('check', '--complete', dir)
+  assert.ok(!after.lines.some((l) => l.startsWith('unpublished_parent: F-1: ')), after.out)
+  assert.ok(after.lines.includes('unpublished_parent: F-3: split feature has no ticket'), after.out)
+  // A split node under a parked branch is waiting on a question, not on a publish.
+  setFrontmatter(dir, 'nodes/E-2.md', 'drill', 'parked')
+  const parked = run('check', '--complete', dir)
+  assert.ok(!parked.out.includes('unpublished_parent'), parked.out)
+  assert.ok(!run('check', dir).out.includes('unpublished_parent'))
+})
+
+test('E5 an alias with a comma inside a quoted wikilink names only its target (R2)', () => {
+  const dir = published()
+  const board = wikiBoard('blocked_by: [ACME-7]\n', 'blocked_by: ["[[ACME-99|old label, ACME-7]]"]\n')
+  const miss = ['missing_blocked_by: T-3: ticket ACME-9 is not blocked_by ACME-7 (T-1)']
+  const r = run('links', dir, '--board', board)
+  assert.equal(r.code, 1, r.out + r.err)
+  assert.deepEqual(r.lines, miss)
+  // The same alias with no quotes is still one link, and a quoted entry still splits from the next.
+  write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by: [[[ACME-99|old label, ACME-7]]]\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, miss)
+  write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by: ["[[ACME-99|a, b]]", "ACME-7"]   # loader\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, ['links OK: 4 published nodes checked'])
+})
+
+test('E5 board links resolve a ticket file name to the id inside it (R3)', () => {
+  const dir = published()
+  setFrontmatter(dir, 'nodes/F-1.md', 'ticket', 'ACME-2')
+  const board = tempDir('brigade-roadmap-board-')
+  write(board, 'ACME-1.md', '---\nid: ACME-1\nstatus: in_progress\n---\n')
+  write(board, 'export-feature.md', '---\nid: ACME-2\nstatus: todo\nparent_ticket: ACME-1\n---\n')
+  write(board, 'implement-loader.md', '---\nid: ACME-7\nstatus: done\nparent_ticket: "[[export-feature]]"\n---\n')
+  write(board, 'ACME-8.md', '---\nid: ACME-8\nstatus: todo\nblocked_by: [ACME-7]\nparent_ticket: "[[export-feature|the export]]"\n---\n')
+  write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by: ["[[implement-loader]]"]\n---\n')
+  const r = run('links', dir, '--board', board)
+  assert.equal(r.code, 0, r.out + r.err)
+  assert.deepEqual(r.lines, ['links OK: 5 published nodes checked'])
+  const c = JSON.parse(run('check', '--json', '--complete', '--board', board, dir).out)
+  assert.deepEqual(c.problems.filter((p) => p.code === 'missing_blocked_by' || p.code === 'missing_parent_ticket'), [])
+
+  // A name that is no ticket's id or file name still reads as written.
+  write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by: ["[[implement-loaders]]"]\n---\n')
+  write(board, 'ACME-8.md', '---\nid: ACME-8\nstatus: todo\nblocked_by: [ACME-7]\nparent_ticket: "[[export]]"\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, [
+    'missing_blocked_by: T-3: ticket ACME-9 is not blocked_by ACME-7 (T-1)',
+    'missing_parent_ticket: T-2: ticket ACME-8 has parent_ticket export, expected ACME-2 (F-1)',
+  ])
+
+  // ACME-7.md holds ACME-50, so ACME-7 is one ticket's id and another's file name: the id wins.
+  write(board, 'ACME-7.md', '---\nid: ACME-50\nstatus: todo\n---\n')
+  write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by: ["[[ACME-7]]"]\n---\n')
+  write(board, 'ACME-8.md', '---\nid: ACME-8\nstatus: todo\nblocked_by: [ACME-7]\nparent_ticket: ACME-2\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, ['links OK: 5 published nodes checked'])
 })

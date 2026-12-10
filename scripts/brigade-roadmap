@@ -9,7 +9,8 @@
 //       node with no children, and any file the parser could not read cleanly. --complete also
 //       fails on `drill: open` and `drill: parked` nodes, inventory rows nobody covers or
 //       excludes (a parked node and everything under it cover nothing), accepted requirements
-//       no leaf satisfies, and ready leaves with no `ticket`; with --board it also runs the
+//       no leaf satisfies, ready leaves with no `ticket`, and `drill: split` nodes with no
+//       `ticket` outside a parked branch (`unpublished_parent`); with --board it also runs the
 //       links check against that board.
 //       Prints one `<code>: <id>: <message>` line per problem, or
 //       `roadmap OK: <n> nodes, <m> leaves ready`. --json prints { ok, problems: [{ code, id,
@@ -33,12 +34,15 @@
 //       in the dependent ticket's `blocked_by` list: on the markdown board file when --board is
 //       given, otherwise in the node's own `blocked_by`. Entries may be bare ids or Obsidian
 //       wikilinks (`"[[ACME-7]]"`, `[[ACME-7|alias]]`, `[[ACME-7#Heading]]`); each one is read
-//       as the one id it names. A prerequisite with children stands for its leaves at any depth:
-//       each published leaf's ticket must be listed, and a leaf with no ticket yet prints
-//       `pending: <id>: <prerequisite> waits on unpublished <leaves>`, which is not a failure.
-//       With --board it also checks that each ticket's `parent_ticket` names its parent node's
-//       ticket, and reports two or more board tickets that carry the same `roadmap` and `node`
-//       (a resumed publish that made a ticket twice). Prints one line per problem, or
+//       as the one id it names. A board flow list splits only on commas outside quotes and
+//       outside [[ ]], so an alias with a comma stays inside its link. On a board, a name that is
+//       no ticket's id but is a ticket's file name without .md names that ticket, as Obsidian
+//       resolves links; an id always wins over a file name. A prerequisite with children stands
+//       for its leaves at any depth: each published leaf's ticket must be listed, and a leaf with
+//       no ticket yet prints `pending: <id>: <prerequisite> waits on unpublished <leaves>`, which
+//       is not a failure. With --board it also checks that each ticket's `parent_ticket` names
+//       its parent node's ticket, and reports two or more board tickets that carry the same
+//       `roadmap` and `node` (a resumed publish that made a ticket twice). Prints one line per problem, or
 //       `links OK: <n> published nodes checked`. Run it after every publish batch: a leaf
 //       published before its prerequisite never had the link written.
 //
@@ -143,6 +147,10 @@ function checkProblems(model, complete) {
     for (const id of uncovered) add('uncovered_inventory', id, 'no node covers this inventory row and no decision excludes it')
     for (const id of cov.unsatisfiedRequirements) add('unsatisfied_requirement', id, 'accepted requirement with no leaf satisfying it')
     for (const n of ready) if (n.ticket.trim() === '') add('unpublished_leaf', n.id, 'ready leaf has no ticket')
+    // Every settled level gets a ticket now, so a split node with none is unpublished work too.
+    for (const n of nodes) {
+      if (n.drill === 'split' && n.ticket.trim() === '' && !parked.has(n.id)) add('unpublished_parent', n.id, `split ${n.level} has no ticket`)
+    }
   }
   return { problems, nodes: nodes.length, ready: ready.length }
 }
@@ -242,6 +250,42 @@ function frontmatterLines(text) {
   return end === -1 ? null : { lines, end }
 }
 
+// Where the quoted entry that opens at `at` closes, or -1 when it never does. A single-quoted
+// entry escapes its quote by doubling it, a double-quoted one with a backslash.
+function closingQuote(s, at) {
+  const q = s[at]
+  for (let i = at + 1; i < s.length; i++) {
+    if (q === '"' && s[i] === '\\') i++
+    else if (s[i] === q) {
+      if (q === "'" && s[i + 1] === "'") i++
+      else return i
+    }
+  }
+  return -1
+}
+
+// Splits the inside of a flow list on its commas, but not on a comma inside a quoted entry or
+// inside a [[wikilink]], so the alias in "[[ACME-99|old label, ACME-7]]" stays part of one entry.
+// A quote counts only where an entry starts and a [[ only when a ]] closes it; any other quote
+// or bracket is plain text, as it always was.
+function flowItems(s) {
+  const out = []
+  let item = ''
+  for (let i = 0; i < s.length; i++) {
+    let end = -1
+    if ((s[i] === '"' || s[i] === "'") && item.trim() === '') end = closingQuote(s, i)
+    else if (s.startsWith('[[', i)) {
+      const close = s.indexOf(']]', i + 2)
+      if (close !== -1) end = close + 1
+    }
+    if (end !== -1) { item += s.slice(i, end + 1); i = end }
+    else if (s[i] === ',') { out.push(item); item = '' }
+    else item += s[i]
+  }
+  out.push(item)
+  return out
+}
+
 // A list frontmatter value: `[a, b]`, a bare `a`, or `- a` lines under the key (passed as
 // `rest`). Quotes and trailing comments are dropped. Blank lines and `#` comment lines inside a
 // `- a` list are skipped; the list ends at the first line that is none of those.
@@ -249,7 +293,7 @@ function listValue(raw, rest) {
   const t = raw.replace(/(^|\s)#.*$/, '').trim()
   if (t.startsWith('[')) {
     const close = t.lastIndexOf(']')
-    return t.slice(1, close === -1 ? undefined : close).split(',').map(scalar).filter(Boolean)
+    return flowItems(t.slice(1, close === -1 ? undefined : close)).map(scalar).filter(Boolean)
   }
   if (t !== '') return [scalar(t)].filter(Boolean)
   const out = []
@@ -264,8 +308,9 @@ function listValue(raw, rest) {
 }
 
 // Reads every ticket file in the board folder as { id, status, blocked_by, parent_ticket,
-// roadmap, node, file }. `blocked_by` and `parent_ticket` hold ticket ids, read out of any
-// wikilinks. A file with no frontmatter is a note, not a ticket.
+// roadmap, node, file, stem }, where `stem` is the file name without .md. `blocked_by` and
+// `parent_ticket` hold what each link names, read out of any wikilinks: usually a ticket id,
+// sometimes a file stem (see boardIds). A file with no frontmatter is a note, not a ticket.
 function readBoard(boardDir) {
   let names
   try {
@@ -303,6 +348,7 @@ function readBoard(boardDir) {
       roadmap: field('roadmap'),
       node: field('node'),
       file,
+      stem: name.slice(0, -3),
     })
   }
   return { tickets, notes }
@@ -466,10 +512,26 @@ function prerequisiteLeaves(model, id) {
   return descendants(model, id).filter((d) => children(model, d).length === 0)
 }
 
+// Turns what a board link names into a ticket id. Obsidian resolves [[x]] by note file name, and
+// a ticket's id may differ from its file name, so a value that is no ticket's id but is exactly
+// one ticket's file stem becomes that ticket's id. An id always wins over a stem; anything else
+// is kept as written.
+function boardIds(board) {
+  const ids = new Set(board.tickets.map((t) => t.id))
+  const byStem = new Map()
+  for (const t of board.tickets) byStem.set(t.stem, [...(byStem.get(t.stem) || []), t])
+  return (value) => {
+    if (!value || ids.has(value)) return value
+    const found = byStem.get(value) || []
+    return found.length === 1 ? found[0].id : value
+  }
+}
+
 function linkGaps(model, board) {
   const result = { checked: 0, missing: [], unchecked: [], pending: [], parents: [], duplicates: [] }
   const byId = new Map()
   if (board) for (const t of board.tickets) byId.set(t.id, [...(byId.get(t.id) || []), t])
+  const resolve = board ? boardIds(board) : (value) => value
   for (const node of nodeList(model)) {
     const ticket = node.ticket.trim()
     if (!ticket) continue
@@ -484,11 +546,12 @@ function linkGaps(model, board) {
         })
         continue
       }
-      have = found[0].blocked_by
+      have = found[0].blocked_by.map(resolve)
       const parent = Object.prototype.hasOwnProperty.call(model.nodes, node.parent) ? model.nodes[node.parent] : null
       const parentTicket = parent ? parent.ticket.trim() : ''
-      if (parentTicket && found[0].parent_ticket !== parentTicket) {
-        result.parents.push({ node: node.id, ticket, parent: parent.id, parent_ticket: parentTicket, have: found[0].parent_ticket })
+      const haveParent = resolve(found[0].parent_ticket)
+      if (parentTicket && haveParent !== parentTicket) {
+        result.parents.push({ node: node.id, ticket, parent: parent.id, parent_ticket: parentTicket, have: haveParent })
       }
     } else {
       const own = node.frontmatter ? node.frontmatter.blocked_by : undefined
