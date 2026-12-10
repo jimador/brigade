@@ -31,12 +31,16 @@
 //   links [--json] <dir> [--board <board_dir>]
 //       For every node with a `ticket`, each `depends_on` node that also has a ticket must show up
 //       in the dependent ticket's `blocked_by` list: on the markdown board file when --board is
-//       given, otherwise in the node's own `blocked_by`. A prerequisite with children stands for
-//       its leaves at any depth: each published leaf's ticket must be listed, and a leaf with no
-//       ticket yet prints `pending: <id>: <prerequisite> waits on unpublished <leaves>`, which is
-//       not a failure. Prints one line per missing link, or `links OK: <n> published nodes
-//       checked`. Run it after every publish batch: a leaf published before its prerequisite
-//       never had the link written.
+//       given, otherwise in the node's own `blocked_by`. Entries may be bare ids or Obsidian
+//       wikilinks (`"[[ACME-7]]"`, `[[ACME-7|alias]]`, `[[ACME-7#Heading]]`); each one is read
+//       as the one id it names. A prerequisite with children stands for its leaves at any depth:
+//       each published leaf's ticket must be listed, and a leaf with no ticket yet prints
+//       `pending: <id>: <prerequisite> waits on unpublished <leaves>`, which is not a failure.
+//       With --board it also checks that each ticket's `parent_ticket` names its parent node's
+//       ticket, and reports two or more board tickets that carry the same `roadmap` and `node`
+//       (a resumed publish that made a ticket twice). Prints one line per problem, or
+//       `links OK: <n> published nodes checked`. Run it after every publish batch: a leaf
+//       published before its prerequisite never had the link written.
 //
 //   status <dir>
 //       The derived status of every epic (from its children) and every requirement (met when
@@ -150,6 +154,8 @@ function runCheck(dir, flags) {
     const links = linkGaps(model, readBoard(flags.board))
     for (const u of links.unchecked) problems.push({ code: 'link_unchecked', id: u.node, message: u.reason })
     for (const m of links.missing) problems.push({ code: 'missing_blocked_by', id: m.node, message: missingText(m) })
+    for (const p of links.parents) problems.push({ code: 'missing_parent_ticket', id: p.node, message: parentText(p) })
+    for (const d of links.duplicates) problems.push({ code: 'duplicate_ticket', id: d.node, message: duplicateText(d) })
   }
   const ok = problems.length === 0
   if (flags.json) console.log(JSON.stringify({ ok, problems }))
@@ -220,6 +226,13 @@ function scalar(raw) {
   return t
 }
 
+// The ticket id a board value names, whether a bare id or a wikilink like [[ACME-7|alias]].
+function linkTarget(value) {
+  const t = String(value).trim().replace(/^\[+/, '')
+  const cut = t.search(/[\]|#\\]/)
+  return (cut === -1 ? t : t.slice(0, cut)).trim()
+}
+
 // The frontmatter lines of a markdown file and where they end, or null when it has none.
 function frontmatterLines(text) {
   const lines = text.replace(/^﻿/, '').split(/\r?\n/)
@@ -249,8 +262,9 @@ function listValue(raw, rest) {
   return out
 }
 
-// Reads every ticket file in the board folder as { id, status, blocked_by, file }. A file with
-// no frontmatter is a note, not a ticket.
+// Reads every ticket file in the board folder as { id, status, blocked_by, parent_ticket,
+// roadmap, node, file }. `blocked_by` and `parent_ticket` hold ticket ids, read out of any
+// wikilinks. A file with no frontmatter is a note, not a ticket.
 function readBoard(boardDir) {
   let names
   try {
@@ -283,7 +297,10 @@ function readBoard(boardDir) {
     tickets.push({
       id: field('id') || name.slice(0, -3),
       status: field('status'),
-      blocked_by: deps ? listValue(deps.raw, fm.lines.slice(deps.i + 1, fm.end)) : [],
+      blocked_by: deps ? listValue(deps.raw, fm.lines.slice(deps.i + 1, fm.end)).map(linkTarget).filter(Boolean) : [],
+      parent_ticket: linkTarget(field('parent_ticket')),
+      roadmap: field('roadmap'),
+      node: field('node'),
       file,
     })
   }
@@ -432,8 +449,16 @@ function runSync(dir, flags) {
 // A prerequisite that has children is never worked as one ticket, so it stands for the leaves
 // under it, at any depth: each published leaf's ticket must be in `blocked_by`, and a leaf with
 // no ticket yet makes the edge pending (nothing to link to yet), not a gap.
+//
+// With a board it also checks the rest of the published shape. Each ticket found once whose
+// parent node has a ticket must name that ticket in `parent_ticket`; a mismatch goes in
+// `parents`, with `have` empty when the key is missing. Two or more board tickets that carry
+// this roadmap's slug and the same `node` go in `duplicates`, which is what a crashed publish
+// leaves behind when it is resumed. Every `blocked_by` entry is read as the id it names, so a
+// wikilink and a bare id count the same, and ACME-77 never stands in for ACME-7.
 // Returns { checked, missing: [{ node, ticket, depends_on, depends_on_ticket, via? }],
-// unchecked: [{ node, ticket, reason }], pending: [{ node, ticket, depends_on, unpublished }] },
+// unchecked: [{ node, ticket, reason }], pending: [{ node, ticket, depends_on, unpublished }],
+// parents: [{ node, ticket, parent, parent_ticket, have }], duplicates: [{ node, roadmap, files }] },
 // where `via` names the leaf whose ticket is missing when it is not the prerequisite itself.
 function prerequisiteLeaves(model, id) {
   if (children(model, id).length === 0) return [id]
@@ -441,7 +466,7 @@ function prerequisiteLeaves(model, id) {
 }
 
 function linkGaps(model, board) {
-  const result = { checked: 0, missing: [], unchecked: [], pending: [] }
+  const result = { checked: 0, missing: [], unchecked: [], pending: [], parents: [], duplicates: [] }
   const byId = new Map()
   if (board) for (const t of board.tickets) byId.set(t.id, [...(byId.get(t.id) || []), t])
   for (const node of nodeList(model)) {
@@ -459,11 +484,16 @@ function linkGaps(model, board) {
         continue
       }
       have = found[0].blocked_by
+      const parent = Object.prototype.hasOwnProperty.call(model.nodes, node.parent) ? model.nodes[node.parent] : null
+      const parentTicket = parent ? parent.ticket.trim() : ''
+      if (parentTicket && found[0].parent_ticket !== parentTicket) {
+        result.parents.push({ node: node.id, ticket, parent: parent.id, parent_ticket: parentTicket, have: found[0].parent_ticket })
+      }
     } else {
       const own = node.frontmatter ? node.frontmatter.blocked_by : undefined
       have = Array.isArray(own) ? own : typeof own === 'string' && own.trim() ? [own] : []
     }
-    const blockers = new Set(have.map((x) => String(x).trim()))
+    const blockers = new Set(have.map(linkTarget).filter(Boolean))
     result.checked++
     const reported = new Set()
     for (const dep of node.depends_on) {
@@ -484,18 +514,35 @@ function linkGaps(model, board) {
       if (split && unpublished.length) result.pending.push({ node: node.id, ticket, depends_on: dep, unpublished })
     }
   }
+  const slug = String(model.roadmap.frontmatter.dish || '').trim()
+  if (board && slug) {
+    const named = new Map()
+    for (const t of board.tickets) {
+      if (t.roadmap !== slug || !Object.prototype.hasOwnProperty.call(model.nodes, t.node)) continue
+      named.set(t.node, [...(named.get(t.node) || []), t.file])
+    }
+    for (const node of nodeList(model)) {
+      const files = named.get(node.id) || []
+      if (files.length > 1) result.duplicates.push({ node: node.id, roadmap: slug, files })
+    }
+  }
   return result
 }
 
 const missingText = (m) => `ticket ${m.ticket} is not blocked_by ${m.depends_on_ticket} (${m.via ? `${m.via}, under ${m.depends_on}` : m.depends_on})`
+const parentText = (p) => `ticket ${p.ticket} has parent_ticket ${p.have || '(none)'}, expected ${p.parent_ticket} (${p.parent})`
+const duplicateText = (d) => `${d.files.length} board tickets name ${d.roadmap}/${d.node}: ${d.files.join(', ')}`
 
 function runLinks(dir, flags) {
   const model = load(dir)
   const board = flags.board ? readBoard(flags.board) : null
   const gaps = linkGaps(model, board)
-  const ok = gaps.missing.length === 0 && gaps.unchecked.length === 0
+  const ok = gaps.missing.length === 0 && gaps.unchecked.length === 0 && gaps.parents.length === 0 && gaps.duplicates.length === 0
   if (flags.json) {
-    console.log(JSON.stringify({ ok, checked: gaps.checked, missing: gaps.missing, unchecked: gaps.unchecked, pending: gaps.pending }))
+    const out = { ok, checked: gaps.checked, missing: gaps.missing, unchecked: gaps.unchecked, pending: gaps.pending }
+    // The parent and duplicate checks need a board, so their arrays come only with one.
+    if (board) Object.assign(out, { parents: gaps.parents, duplicates: gaps.duplicates })
+    console.log(JSON.stringify(out))
     return ok ? 0 : 1
   }
   for (const w of model.errors) console.error(`warning: ${w}`)
@@ -503,6 +550,8 @@ function runLinks(dir, flags) {
   for (const u of gaps.unchecked) console.log(`skipped: ${u.node}: ${u.reason}`)
   for (const p of gaps.pending) console.log(`pending: ${p.node}: ${p.depends_on} waits on unpublished ${p.unpublished.join(', ')}`)
   for (const m of gaps.missing) console.log(`missing_blocked_by: ${m.node}: ${missingText(m)}`)
+  for (const p of gaps.parents) console.log(`missing_parent_ticket: ${p.node}: ${parentText(p)}`)
+  for (const d of gaps.duplicates) console.log(`duplicate_ticket: ${d.node}: ${duplicateText(d)}`)
   if (ok) console.log(`links OK: ${gaps.checked} published node${gaps.checked === 1 ? '' : 's'} checked`)
   return ok ? 0 : 1
 }

@@ -24,7 +24,10 @@
 //      board (or from the node's own `blocked_by` with no board), and exits 1 when any is. A
 //      prerequisite with children stands for the tickets of its leaves, at any depth; a leaf
 //      under it with no ticket yet makes the edge pending, which is reported but never a gap.
-//      Board `blocked_by` lists read past blank and `#` comment lines.
+//      Board `blocked_by` lists read past blank and `#` comment lines, and each entry may be a bare
+//      id or an Obsidian wikilink. With --board it also checks each ticket's `parent_ticket`
+//      against its parent node's ticket and reports board tickets that name the same roadmap node
+//      twice; the L clauses above the wikilink tests spell these out.
 
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -586,4 +589,141 @@ test('E5 the board blocked_by list reads past blank and comment lines', () => {
   // The list still ends at the next key.
   write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by:\n  - ACME-104\nowner: alex\n  - ACME-101\n---\n')
   assert.deepEqual(run('links', dir, '--board', board).lines, ['missing_blocked_by: T-3: ticket ACME-9 is not blocked_by ACME-101 (T-1)'])
+})
+
+// The board shape `links` proves beyond blocked_by. Clause ids are local to these tests.
+//   L1. A board `blocked_by` entry or `parent_ticket` value is read as the ticket id it names:
+//       [[ACME-7]], "[[ACME-7]]", [[ACME-7|the loader]], [[ACME-7#Goal]], the escaped pipe
+//       [[ACME-7\|x]] and the scalar "[[ACME-7]] extra" all name ACME-7; a bare ACME-7 names
+//       ACME-7; "[[]]" names nothing and is dropped. An alias with a comma inside a flow list may
+//       leave a junk entry beside ACME-7, which never equals a real id. A node's own `blocked_by`
+//       is read the same way when no board is given.
+//   L2. ACME-77, bare or linked, never satisfies a need for ACME-7: ids are compared whole.
+//   L3. With --board, a node whose ticket is on the board once and whose parent node has a ticket
+//       must have that ticket in its board `parent_ticket`, or links prints
+//       `missing_parent_ticket: <node>: ticket <ticket> has parent_ticket <have>, expected
+//       <parent ticket> (<parent node>)`, with (none) for a missing or empty key. Epics and nodes
+//       whose parent has no ticket are not checked.
+//   L4. With --board, two or more board tickets with `roadmap: <slug>` and the same `node` of
+//       the roadmap print `duplicate_ticket: <node>: <n> board tickets name <slug>/<node>:
+//       <file>, ...` in board order. A ticket for another roadmap slug never counts.
+//   L5. links exits 1 when any missing_blocked_by, missing_parent_ticket, duplicate_ticket or
+//       skipped line prints, and `links OK` only when none did; --json with --board adds
+//       `parents` and `duplicates` arrays, and `ok` covers them.
+//   L6. check --complete --board adds problems missing_parent_ticket and duplicate_ticket, with
+//       the node as id and the text after `<code>: <node>: ` as message.
+//   L7. The E1 and E5 tests above keep passing unchanged.
+
+// A board for published(): ACME-1 and ACME-7 plus the two dependents with the given frontmatter.
+function wikiBoard(acme8, acme9) {
+  const board = tempDir('brigade-roadmap-board-')
+  write(board, 'ACME-1.md', '---\nid: ACME-1\nstatus: in_progress\n---\n')
+  write(board, 'ACME-7.md', '---\nid: ACME-7\nstatus: done\n---\n')
+  write(board, 'ACME-8.md', `---\nid: ACME-8\nstatus: todo\n${acme8}---\n`)
+  write(board, 'ACME-9.md', `---\nid: ACME-9\nstatus: todo\n${acme9}---\n`)
+  return board
+}
+
+test('E5 links reads wikilinks in blocked_by as the ticket ids they name (L1, L2, L5)', () => {
+  const dir = published()
+  const board = wikiBoard('blocked_by: ["[[ACME-7]]"]\n', 'blocked_by:\n  - "[[ACME-7|the loader]]"\n')
+  const r = run('links', dir, '--board', board)
+  assert.equal(r.code, 0, r.out + r.err)
+  assert.deepEqual(r.lines, ['links OK: 4 published nodes checked'])
+
+  for (const value of ['[[ACME-7]]', '[[ACME-7\\|x]]', '["[[ACME-7|b,c]]"]', '[[ACME-30]], [[ACME-7]]', '"[[ACME-7]] extra"', '[ACME-7]']) {
+    write(board, 'ACME-9.md', `---\nid: ACME-9\nstatus: todo\nblocked_by: ${value}\n---\n`)
+    const v = run('links', dir, '--board', board)
+    assert.equal(v.code, 0, `blocked_by: ${value}\n${v.out}${v.err}`)
+    assert.deepEqual(v.lines, ['links OK: 4 published nodes checked'], value)
+  }
+
+  // A prefix of another id, and an empty link, name nothing ACME-9 needs.
+  const miss = ['missing_blocked_by: T-3: ticket ACME-9 is not blocked_by ACME-7 (T-1)']
+  write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by: ["[[ACME-77]]", "[[]]"]\n---\n')
+  const bad = run('links', dir, '--board', board)
+  assert.equal(bad.code, 1)
+  assert.deepEqual(bad.lines, miss)
+  write(board, 'ACME-9.md', '---\nid: ACME-9\nstatus: todo\nblocked_by: [ACME-77]\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, miss)
+  const j = JSON.parse(run('links', '--json', dir, '--board', board).out)
+  assert.equal(j.ok, false)
+  assert.deepEqual([j.parents, j.duplicates], [[], []])
+
+  // With no board, the node's own blocked_by is read the same way.
+  setFrontmatter(dir, 'nodes/T-2.md', 'blocked_by', '["[[ACME-7#Goal]]"]')
+  setFrontmatter(dir, 'nodes/T-3.md', 'blocked_by', '["[[ACME-7|the loader]]"]')
+  const own = run('links', dir)
+  assert.equal(own.code, 0, own.out + own.err)
+  assert.deepEqual(own.lines, ['links OK: 4 published nodes checked'])
+  setFrontmatter(dir, 'nodes/T-3.md', 'blocked_by', '["[[ACME-77]]"]')
+  assert.deepEqual(run('links', dir).lines, miss)
+})
+
+test('E5 links checks each board ticket names its parent node ticket in parent_ticket (L3, L5, L6)', () => {
+  const dir = published()
+  setFrontmatter(dir, 'nodes/F-1.md', 'ticket', 'ACME-2')
+  const board = wikiBoard('blocked_by: [ACME-7]\nparent_ticket: "[[ACME-1]]"\n', 'blocked_by: [ACME-7]\n')
+  write(board, 'ACME-2.md', '---\nid: ACME-2\nstatus: todo\nparent_ticket: "[[ACME-1]]"\n---\n')
+  write(board, 'ACME-7.md', '---\nid: ACME-7\nstatus: done\nparent_ticket: ACME-2\n---\n')
+  // E-1 is an epic and T-3's parent F-3 has no ticket, so neither ACME-1 nor ACME-9 is checked.
+  const wrong = 'missing_parent_ticket: T-2: ticket ACME-8 has parent_ticket ACME-1, expected ACME-2 (F-1)'
+  const r = run('links', dir, '--board', board)
+  assert.equal(r.code, 1, r.out + r.err)
+  assert.deepEqual(r.lines, [wrong])
+  const j = JSON.parse(run('links', '--json', dir, '--board', board).out)
+  assert.equal(j.ok, false)
+  assert.deepEqual(j.parents, [{ node: 'T-2', ticket: 'ACME-8', parent: 'F-1', parent_ticket: 'ACME-2', have: 'ACME-1' }])
+  assert.deepEqual(j.missing, [])
+  const c = JSON.parse(run('check', '--json', '--complete', '--board', board, dir).out)
+  assert.deepEqual(c.problems.filter((p) => p.code === 'missing_parent_ticket'), [
+    { code: 'missing_parent_ticket', id: 'T-2', message: wrong.slice('missing_parent_ticket: T-2: '.length) },
+  ])
+
+  write(board, 'ACME-8.md', '---\nid: ACME-8\nstatus: todo\nblocked_by: [ACME-7]\n---\n')
+  const none = run('links', dir, '--board', board)
+  assert.equal(none.code, 1)
+  assert.deepEqual(none.lines, ['missing_parent_ticket: T-2: ticket ACME-8 has parent_ticket (none), expected ACME-2 (F-1)'])
+  write(board, 'ACME-8.md', '---\nid: ACME-8\nstatus: todo\nblocked_by: [ACME-7]\nparent_ticket: ""\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, none.lines)
+  // A longer id that starts with the parent's never stands in for it.
+  write(board, 'ACME-8.md', '---\nid: ACME-8\nstatus: todo\nblocked_by: [ACME-7]\nparent_ticket: "[[ACME-22]]"\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, ['missing_parent_ticket: T-2: ticket ACME-8 has parent_ticket ACME-22, expected ACME-2 (F-1)'])
+
+  for (const value of ['[[ACME-2]]', '"[[ACME-2]] extra"', 'ACME-2', '"[[ACME-2|the loader]]"']) {
+    write(board, 'ACME-8.md', `---\nid: ACME-8\nstatus: todo\nblocked_by: [ACME-7]\nparent_ticket: ${value}\n---\n`)
+    const ok = run('links', dir, '--board', board)
+    assert.equal(ok.code, 0, `parent_ticket: ${value}\n${ok.out}${ok.err}`)
+    assert.deepEqual(ok.lines, ['links OK: 5 published nodes checked'], value)
+  }
+  assert.ok(!JSON.parse(run('check', '--json', '--complete', '--board', board, dir).out).problems.some((p) => p.code === 'missing_parent_ticket'))
+})
+
+test('E5 links reports two board tickets that name the same roadmap node (L4, L5, L6)', () => {
+  const dir = published()
+  const board = wikiBoard('blocked_by: [ACME-7]\nroadmap: order-export\nnode: T-2\n', 'blocked_by: [ACME-7]\nroadmap: order-export\nnode: T-3\n')
+  const before = Object.fromEntries(fs.readdirSync(board).map((n) => [n, read(board, n)]))
+  assert.deepEqual(run('links', dir, '--board', board).lines, ['links OK: 4 published nodes checked'])
+
+  write(board, 'ACME-30.md', '---\nid: ACME-30\nstatus: todo\nroadmap: order-export\nnode: T-2\n---\n')
+  const files = [path.join(board, 'ACME-30.md'), path.join(board, 'ACME-8.md')]
+  const line = `duplicate_ticket: T-2: 2 board tickets name order-export/T-2: ${files.join(', ')}`
+  const r = run('links', dir, '--board', board)
+  assert.equal(r.code, 1, r.out + r.err)
+  assert.deepEqual(r.lines, [line])
+
+  // Another roadmap's ticket for its own T-2, and tickets for a node this roadmap lacks, add nothing.
+  write(board, 'ACME-31.md', '---\nid: ACME-31\nstatus: todo\nroadmap: other-plan\nnode: T-2\n---\n')
+  write(board, 'ACME-40.md', '---\nid: ACME-40\nstatus: todo\nroadmap: order-export\nnode: T-99\n---\n')
+  write(board, 'ACME-41.md', '---\nid: ACME-41\nstatus: todo\nroadmap: order-export\nnode: T-99\n---\n')
+  assert.deepEqual(run('links', dir, '--board', board).lines, [line])
+  const j = JSON.parse(run('links', '--json', dir, '--board', board).out)
+  assert.equal(j.ok, false)
+  assert.deepEqual(j.duplicates, [{ node: 'T-2', roadmap: 'order-export', files }])
+
+  const c = JSON.parse(run('check', '--json', '--complete', '--board', board, dir).out)
+  assert.deepEqual(c.problems.filter((p) => p.code === 'duplicate_ticket'), [
+    { code: 'duplicate_ticket', id: 'T-2', message: line.slice('duplicate_ticket: T-2: '.length) },
+  ])
+  for (const n of Object.keys(before)) assert.equal(read(board, n), before[n], 'board untouched')
 })
