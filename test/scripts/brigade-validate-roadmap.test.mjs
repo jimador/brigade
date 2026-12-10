@@ -318,6 +318,14 @@ test('E2: start and due are ISO dates or empty, and due is never before start', 
   assertFails(doc(dated('2027-01-05', '2027-01-04'), LEAF_BODY), 'roadmap_node due 2027-01-04 is before start 2027-01-05')
 })
 
+test('E2: start and due reject a list or mapping', () => {
+  const block = (fm, key, lines) => fm.replace('size_swag: S', `${key}:\n${lines}\nsize_swag: S`)
+  assertFails(doc(block(LEAF_FM, 'start', '  - nonsense'), LEAF_BODY), 'roadmap_node start must be an ISO date like 2027-01-04, or empty (got a list or mapping)')
+  assertFails(doc(block(LEAF_FM, 'due', '  at: 2027-01-04'), LEAF_BODY), 'roadmap_node due must be an ISO date like 2027-01-04, or empty (got a list or mapping)')
+  assertClean(doc(LEAF_FM.replace('size_swag: S', 'start: ""\nsize_swag: S'), LEAF_BODY), 'empty start')
+  assertClean(doc(LEAF_FM, LEAF_BODY), 'no dates')
+})
+
 test('E2: body sections follow the drill state', () => {
   assertFails(doc(LEAF_FM, EPIC_BODY), 'roadmap_node leaf missing "## Acceptance criteria" section')
   assertFails(doc(EPIC_FM, LEAF_BODY), 'roadmap_node missing "## Children" section')

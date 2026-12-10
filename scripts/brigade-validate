@@ -1821,7 +1821,11 @@ function checkRoadmapNode(fm, body, problems) {
   const start = plainValue(fm, 'start')
   const due = plainValue(fm, 'due')
   for (const [key, value] of [['start', start], ['due', due]]) {
-    if (value !== null && value !== '' && !isIsoDate(value)) {
+    const at = fm.findIndex((l) => l.startsWith(`${key}:`))
+    const below = at >= 0 ? fm[at + 1] ?? '' : ''
+    if (value === '' && /^([ \t]|- )/.test(below)) {
+      problems.push(`roadmap_node ${key} must be an ISO date like 2027-01-04, or empty (got a list or mapping)`)
+    } else if (value !== null && value !== '' && !isIsoDate(value)) {
       problems.push(`roadmap_node ${key} must be an ISO date like 2027-01-04, or empty (got ${value})`)
     }
   }
