@@ -44,16 +44,19 @@ safe construction (e.g. `jq -n --arg`) so arbitrary text can't break the payload
 
 ## Roadmap tickets (optional)
 
-When a roadmap is projected onto the board, each epic and leaf becomes its
-own ticket. Every source puts the roadmap context on the first line under `## Context`:
+When a roadmap is projected onto the board, every published node becomes its own ticket:
+epics, the features and stories it split, and ready leaves. Every source puts the roadmap context on the first line under `## Context`:
 
 ```
-Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by <ticket ids>
+Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by <ticket ids>[ | start <date> | due <date>]
 ```
 
 - A roadmap ticket is always top-level. It is never a subtask, even when its parent is an epic.
 - Native relations (blocks, parent links, labels) are optional and adapter-specific. The
   `## Context` line is the portable record; a source that has no native relation skips it.
+  Markdown boards also write the hierarchy as frontmatter (`level`, `parent_ticket`,
+  `blocked_by`, `start`, `due`); a source without frontmatter keeps only the Context line.
+- Every status written to a roadmap ticket is the board's word from the status mapping.
 
 ## Adapter rules
 

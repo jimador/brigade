@@ -90,14 +90,17 @@ A handoff follow-up sets `status: backlog`, the current ticket's `project`, and
 `related: [<current ticket id>]`.
 
 Roadmap tickets (see `TEMPLATE.md` § Roadmap tickets) are created through this same op with
-`status: backlog`. They may carry these optional frontmatter keys, all omitted when unused:
+the board's word for `backlog` from the status mapping. They may carry these optional
+frontmatter keys, all omitted when unused:
 
-- `roadmap` — the roadmap slug the ticket belongs to.
-- `node` — the roadmap node id (epic or leaf) inside that roadmap.
-- `epic` — the id of the epic the node sits under.
-- `parent_ticket` — the ticket id of the parent ticket, always a top-level ticket.
-- `blocked_by: [ids]` — ticket ids this ticket waits on.
-- `satisfies: [ids]` — the requirement ids (R-ids) this ticket delivers.
+- `roadmap`: the roadmap slug the ticket belongs to.
+- `node`: the roadmap node id inside that roadmap.
+- `level`: the node's level, `epic`, `feature`, `story` or `task`.
+- `epic`: the id of the epic the node sits under.
+- `parent_ticket`: a wikilink to the parent node's ticket, such as `"[[ACME-1]]"`; left out on an epic.
+- `blocked_by: ["[[id]]"]`: wikilinks to the tickets this ticket waits on. Bare ids are still read.
+- `satisfies: [ids]`: the requirement ids (R-ids) this ticket delivers.
+- `start`, `due`: ISO dates (`2027-01-04`) copied from the node when the roadmap has them.
 
 ## Claim / Design rules
 
