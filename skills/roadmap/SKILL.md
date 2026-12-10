@@ -9,7 +9,7 @@ allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brigade-roadmap:*) Bash(${CLAU
 
 A roadmap is the plan above the dish: one initiative (a migration, a platform move, a product
 area) broken into a tree of epics, features, stories and tasks, stored as files under
-`<roadmap_dir>/<slug>/` and published to the board as top-level tickets. You are the
+`<roadmap_dir>/<slug>/` and published to the board as top-level tickets linked to their parents. You are the
 Planner. You run a conversation in rounds; every change to the tree is a batch the operator
 confirms once, written to disk before it is applied.
 
@@ -99,7 +99,8 @@ the batch is written, and are never reused, even when a proposed batch is abando
 a ticket, search the board for one whose `roadmap` and `node` keys (or first `## Context` line)
 already name this node; if one exists, record it as the receipt instead of creating a second.
 After creating, write the ticket id into the node's `ticket` and the ticket's status into
-`status`.
+`status`. On a markdown board the linking pass (§ 5 step 8) prints `duplicate_ticket` when two
+tickets name one node: show both to the operator and keep the one the node's `ticket` names.
 
 ## 1. Intent
 
@@ -178,12 +179,19 @@ operator confirmed the boundary.
   requirement as accepted or dropped. Confirm it once (§ Batches), then apply, writing the
   requirement statuses into ROADMAP.md as part of the apply.
 
-**Publishing an epic or a leaf** uses the source adapter's *create ticket* operation: always a
-top-level ticket, never a subtask; planning status `backlog`; first line under `## Context` is
+**Publishing a node** uses the source adapter's *create ticket* operation. Every level reaches
+the board: an epic when the batch that creates it is applied, a feature or story when a batch
+splits it, and a leaf once it is ready (§ 5 step 8). An open or parked node below an epic has no
+ticket yet. Publish parents before their children. Each ticket is top-level, never a subtask,
+and starts at the board's word for `backlog` from the status mapping in `.brigade/config.md`
+(the word itself when the mapping has no `backlog` line). The first line under `## Context` is
 `Roadmap: <slug>/<node-id> | <epic title> > <parent title> | satisfies <R-ids> | blocked by
-<ticket ids>`; markdown boards also get the frontmatter keys `roadmap`, `node`, `epic`,
-`parent_ticket`, `blocked_by` and `satisfies` (`sources/TEMPLATE.md` in the brigade skill).
-Ticket bodies are for humans: plain language, no local paths, no brigade jargon, no secrets.
+<ticket ids>`, followed by ` | start <date> | due <date>` when the node has them. Markdown
+boards also get the frontmatter keys `roadmap`, `node`, `level`, `epic`, `parent_ticket` (a
+wikilink to the parent node's ticket, `"[[ACME-1]]"`; none on an epic), `blocked_by` (a list
+of wikilinks), `satisfies`, and `start` and `due` copied from the node when it has them
+(`sources/TEMPLATE.md` in the brigade skill). Ticket bodies are for humans: plain language,
+no local paths, no brigade jargon, no secrets.
 
 ## 4. Order
 
@@ -212,11 +220,14 @@ Each round, in order:
    - **Split**: draft its children one level down (epic → feature → story → task), each with
      a `## Goal`, its share of the parent's `satisfies` and `covers`, `depends_on` siblings
      where order is forced, and `drill: open`. The parent gets `drill: split` and a
-     `## Children` line per child.
+     `## Children` line per child; a parent with no ticket yet gets a trailing `publish` in
+     the same batch.
    - **Leaf**: the node is one ticket's worth of work. Give it the ticket body contract
      (`## Goal`, `## Context` with the brief's real paths and anchors, `## Acceptance
      criteria` as observable checkboxes, `## Constraints`, `## Out of scope`), exactly one
      `repo`, `size_swag` `XS`, `S` or `M`, and its brief in `sources`. `drill: leaf`.
+   - **Dates**: set a node's `start` and `due` (`2027-01-04`) only from a date the operator
+     gave; never invent one.
 4. **Inspector pass** — dispatch `brigade-inspector` with the drafts, their briefs and the
    `roadmap_node` schema, charged as in grooming: is each leaf one outcome, is every criterion
    mechanically checkable, what constraint will bite an executor, could the split leave a
@@ -235,12 +246,13 @@ Each round, in order:
    publish batch (it may be the same batch, as trailing `publish` operations), confirmed and
    applied the same way. Publish in dependency order: prerequisites first. A leaf whose
    `depends_on` names a node that has no ticket yet waits for that node's batch. A leaf whose
-   `depends_on` names a published node carries that node's ticket id in `blocked_by`. A split
+   `depends_on` names a published node carries a wikilink to that node's ticket in `blocked_by`. A split
    prerequisite counts as published once every leaf under it is, whatever its own ticket says,
-   and the dependent carries all of those leaves' ticket ids in `blocked_by` instead.
+   and the dependent links all of those leaves' tickets in `blocked_by` instead.
    **Linking pass** — after every publish batch run
    `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-roadmap" links <dir> --board <board_dir>` on a
-   markdown board. Each `missing_blocked_by` line is a missing `blocked_by` edit (a `pending`
+   markdown board. Each `missing_blocked_by` line is a missing `blocked_by` edit and each
+   `missing_parent_ticket` line a missing or wrong `parent_ticket` (a `pending`
    line is a split prerequisite with leaves still unpublished); propose those edits in
    the same confirmed batch and re-run the check after apply. A non-markdown board keeps the
    blockers in the Context marker line instead, and the re-run reads the tickets back.
@@ -288,14 +300,19 @@ Resume is mechanical. Never re-grill, re-inventory or re-confirm what a batch al
 
 ## Roll-up
 
-Bring node status in from the board, read-only on the board side:
+Bring node status in from the board, then bring parent tickets up to date:
 
 - Markdown boards: `brigade-roadmap sync <dir> --board <board_dir>` copies each published
   ticket's status into its node. Other sources: read each published ticket's status through
   the adapter and write it into the node through an `update_node` batch.
-- `brigade-roadmap status <dir>` prints each epic's derived status and which requirements are
-  met (every satisfying leaf done). Parent status and "met" are derived; never write them.
-- A `refresh` run is: lease, roll-up, view, report, release. No drilling.
+- `brigade-roadmap status <dir>` prints the derived status of each epic, of each feature and
+  story that has a ticket, and which requirements are met (every satisfying leaf done). Parent
+  status and "met" are derived; never write them into a node.
+- A parent ticket whose board status differs from its derived status gets a `status` operation
+  in one refresh batch, confirmed once: the board's word for the derived status from the status
+  mapping. Never write a status word the mapping does not give; the same holds for every status
+  this skill sets.
+- A `refresh` run is: lease, roll-up (with its status batch), view, report, release. No drilling.
 
 ## 6. Report and view
 
