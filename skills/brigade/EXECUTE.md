@@ -60,7 +60,7 @@ cook/inspect/land loop. Invoke the Workflow tool by name, `name: "brigade:brigad
 the same as research — never by `scriptPath`, which the tool rejects for plugin-cache
 files — with args (may arrive as a JSON string): `{ dishDir, repoRoot, now, tier, deliverySlug, deliveryBranch, gate: [],
 maxParallel, overrides, promptOverrides, writing, validator, busser: true, eventLog: true, station, stations, items: [{slug, status, dependsOn: [],
-heavy, kind, station, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
+heavy, kind, station, files, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
 the session-start state names; pass it every time, since workflow agents often have no
 `CLAUDE_PLUGIN_ROOT`. `packet` is the item's full, standalone work-packet text; `gate` is the repo's
 verification gate commands (resolved `gate` wins over `.brigade/config.md`); `overrides` is
@@ -72,6 +72,13 @@ an absolute path, so worktrees land where the operator configured them; `promptO
 `brigade-config writing --json`, which hands each cook and inspector its writing rules. When
 building `items` from PLAN.md, map frontmatter `depends_on` → `dependsOn` (the script also
 accepts `depends_on` as an alias), and copy each item's `kind` when it has one.
+
+Copy each item's packet `files` list into `files` too. Items whose files are all docs (markdown,
+text, `docs/`), tests (`test/`, `*.test.*`, names with `Test`) or config (json, yaml, toml,
+properties, dotfiles) share one inspector dispatch once they have all finished cooking, instead of
+one inspector each. The inspector still writes one verdict file per item and returns one verdict
+each, so a FAIL sends only that item to rework. Code items, heavy items, reworks and an item with
+no `files` keep their own inspector.
 
 An item with a `kind` is cooked by that kind's agent and checked against that kind's gate, which
 the inspector is shown too; a kind with no gate of its own runs the repo gate. An item with no
