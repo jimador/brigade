@@ -85,7 +85,8 @@ Protect the expensive tokens — you, the Planner, are the most expensive compon
 - Resume mechanically: `brigade-status` and the SessionStart snapshot, not artifact re-reads.
   Keep your own ledger (`state/planner.md`, per `MEMORY.md`) current after every wave so a
   resumed or compacted session inherits verified facts instead of re-deriving them. Batch board
-  I/O per phase.
+  I/O per phase. Past `policy.plannerContextBudget` (120k tokens), finish the wave, update the
+  ledger and stop at the next checkpoint for a fresh session (`MEMORY.md` § The Planner's ledger).
 - When a subagent stops with no deliverable, check disk first. If you hold its handle, resume it
   with one message naming the file it must write; a workflow scout has none, so re-dispatch it
   once with that file named. End long dispatch prompts with "Do not stop before <path> exists".

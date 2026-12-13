@@ -189,7 +189,8 @@ folder sits at `<roadmap_dir>/<slug>/`. See [Roadmaps](roadmap.md).
     "scoutCap": null,
     "planCheck": null,
     "retro": null,
-    "heavyShareWarn": 0.2
+    "heavyShareWarn": 0.2,
+    "plannerContextBudget": 120000
   }
 }
 ```
@@ -206,6 +207,9 @@ expensive.
   the heavy cook.
 - `heavyShareWarn`: the share of `heavy` items above which the decomposition is probably
   too coarse.
+- `plannerContextBudget`: the context size, in tokens, past which a planner finishes its wave,
+  writes `state/planner.md` and resumes in a fresh session. A whole number from 20000 to 200000.
+  `brigade-status` prints the session's size and a nudge once it is over.
 
 ## Agents per role
 

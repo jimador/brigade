@@ -559,6 +559,10 @@
             "null"
           ]
         },
+        "plannerContextBudget": {
+          "description": "Context size, in tokens, at which a planner finishes its wave, writes its ledger and resumes in a fresh session. A whole number from 20000 to 200000.",
+          "type": "number"
+        },
         "retro": {
           "type": [
             "string",
@@ -577,7 +581,8 @@
         "scoutCap",
         "planCheck",
         "retro",
-        "heavyShareWarn"
+        "heavyShareWarn",
+        "plannerContextBudget"
       ],
       "type": "object"
     },
