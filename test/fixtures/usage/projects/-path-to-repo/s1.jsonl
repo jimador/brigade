@@ -1,0 +1,7 @@
+{"type":"user","timestamp":"2026-01-02T09:59:00Z","cwd":"/path/to/repo/acme-dish","message":{"content":"hello"}}
+{"type":"assistant","timestamp":"2020-01-01T00:00:00Z","cwd":"/path/to/repo/acme-dish","message":{"id":"m0","model":"claude-sonnet-x","usage":{"input_tokens":5000000},"content":[]}}
+{"type":"assistant","timestamp":"2026-01-02T10:00:00Z","cwd":"/path/to/repo/acme-dish","message":{"id":"m1","model":"claude-sonnet-x","usage":{"input_tokens":1000000,"output_tokens":100000},"content":[]}}
+{"type":"assistant","timestamp":"2026-01-02T10:00:01Z","cwd":"/path/to/repo/acme-dish","message":{"id":"m1","model":"claude-sonnet-x","usage":{"input_tokens":1000000,"output_tokens":100000},"content":[]}}
+{"type":"assistant","timestamp":"2026-01-02T10:05:00Z","cwd":"/path/to/repo/acme-dish","message":{"id":"m2","model":"claude-haiku-x","usage":{"cache_read_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000,"ephemeral_5m_input_tokens":1000000}},"content":[]}}
+{"type":"assistant","timestamp":"2026-01-02T10:06:00Z","cwd":"/path/to/repo/acme-dish","message":{"id":"m3","model":"<synthetic>","usage":{"input_tokens":9000000},"content":[]}}
+not json "usage"

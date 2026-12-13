@@ -111,6 +111,8 @@ Claim only what an artifact proves:
   and a background task is over when its status says it exited, not when its output looks done;
   one ran 81 minutes on a hung trailing pipeline. A disagreement is itself a finding, and your
   own commands never read a gate's exit through `| tail`.
+- Never wait by taking turns, and never spawn an agent to poll. Wait in one blocking call:
+  `scripts/brigade-wait` or `gh ... --watch` (`EXECUTE.md` § Waiting).
 
 Scope and hygiene:
 
