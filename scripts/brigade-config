@@ -1524,6 +1524,10 @@ function validate() {
   if (planCheck != null && !PLAN_CHECKS.includes(planCheck)) {
     problems.push({ layer: 'merged', file: null, problem: `policy.planCheck must be one of ${PLAN_CHECKS.join(', ')} (got "${planCheck}")` })
   }
+  const ctxBudget = config.policy && config.policy.plannerContextBudget
+  if (ctxBudget != null && (!Number.isInteger(ctxBudget) || ctxBudget < 20000 || ctxBudget > 200000)) {
+    problems.push({ layer: 'merged', file: null, problem: 'policy.plannerContextBudget must be a whole number of tokens from 20000 to 200000' })
+  }
   if (config.maxParallel != null && (!Number.isInteger(config.maxParallel) || config.maxParallel < 1)) {
     problems.push({ layer: 'merged', file: null, problem: 'maxParallel must be a positive integer' })
   }

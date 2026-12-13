@@ -41,6 +41,11 @@ context compaction — so it keeps a ledger of its own at
   release; update again at handoff. `brigade-status` prints the live World state whenever the
   file exists, so a resumed or compacted session starts from the Planner's verified facts
   instead of re-deriving them.
+- **Context budget:** a long-lived planner pays for its whole context on every turn. When your
+  context passes `policy.plannerContextBudget` (default 120k tokens), finish the current wave,
+  bring this ledger up to date, release your leases and stop at the next checkpoint; a fresh
+  session resumes from the ledger. Never run a planner past about 200k. `brigade-status` prints
+  the session's size under `## context` and says when it is over.
 
 ## The file
 

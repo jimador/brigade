@@ -13,7 +13,7 @@ export const defaults = {
   maxParallel: 4,
   workingMemory: true,
   gate: [],
-  policy: { scoutCap: null, planCheck: null, retro: null, heavyShareWarn: 0.2 },
+  policy: { scoutCap: null, planCheck: null, retro: null, heavyShareWarn: 0.2, plannerContextBudget: 120000 },
   prTemplate: { size: { maxChangedLines: 400, maxStackDepth: 5, enforce: 'error', exclude: ['**/*.lock'] } },
 } satisfies BrigadeConfigFile
 
