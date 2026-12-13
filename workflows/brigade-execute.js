@@ -356,19 +356,24 @@ const ARGS_REVIEW = {
 
 // Whether a change is docs, tests or config only, judged from the item's file list (the paths
 // or globs its packet owns). An empty or missing list is never light, so unknown work keeps
-// its own inspector. Docs: markdown and text files and anything under docs/. Tests: anything
-// under a test, tests, spec or __tests__ folder, *.test.* and *.spec.* files, and names with
-// "Test" in them. Config: json, yaml, toml, properties, ini and cfg files, dotfiles and
-// anything under a dot folder such as .github/.
+// its own inspector. Docs: markdown, rst, txt and adoc files, plus doc-type files (html, images,
+// pdf) under a top-level docs/ folder. Tests: anything under a test, tests, __tests__ or
+// src/test folder, *.test.*, *.spec.* and *_test.* files, and Foo{Test,Tests,IT}.{java,kt}.
+// Config: json, yaml, toml, properties, ini, cfg and editorconfig-style files. Code is never
+// light, so a docs/ package, a script in a dot folder or a class that only has "Test" in its
+// name keeps its own inspector.
 function changeIsLight(files) {
   if (!Array.isArray(files) || files.length === 0) return false
   const light = (raw) => {
     if (typeof raw !== 'string' || !raw.trim()) return false
     const p = raw.trim().replace(/^\.\//, '').replace(/\/\*\*?$/, '/')
     const base = p.split('/').filter(Boolean).pop() || ''
-    if (/(^|\/)docs?\//i.test(p) || /\.(md|mdx|markdown|txt|rst|adoc)$/i.test(p)) return true
-    if (/(^|\/)(tests?|spec|__tests__)\//i.test(p) || /\.(test|spec)\.[^/]+$/i.test(base) || /Test/.test(base)) return true
-    if (/\.(json|ya?ml|toml|properties|ini|cfg)$/i.test(base) || /(^|\/)\.[^/]+/.test(p)) return true
+    if (/\.(md|mdx|markdown|txt|rst|adoc)$/i.test(base)) return true
+    if (/^docs\//i.test(p) && /\.(html?|svg|png|jpe?g|gif|pdf)$/i.test(base)) return true
+    if (/(^|\/)(tests?|__tests__)\//i.test(p)) return true
+    if (/\.(test|spec)\.[^/]+$/i.test(base) || /_test\.[^/]+$/i.test(base) || /^[A-Za-z0-9_]+(Tests?|IT)\.(java|kt)$/.test(base)) return true
+    if (/\.(json|ya?ml|toml|properties|ini|cfg|editorconfig)$/i.test(base)) return true
+    if (/^\.(editorconfig|gitignore|gitattributes|npmrc|nvmrc|dockerignore|prettierrc|eslintrc|babelrc)$/.test(base)) return true
     return false
   }
   return files.every(light)
@@ -2141,13 +2146,20 @@ const championReviewSummary = () => (CHAMPION_REVIEW.length ? { champion_review:
 // ---- Shared inspection ----
 //
 // Items whose files are all docs, tests or config share one inspector dispatch instead of one
-// each. A light item that has started waits at its first inspection until every other started
-// light item has reached its own (or ended), then the waiting ones are reviewed together.
+// each. A light item that has finished cooking waits at its first inspection only for light
+// siblings that are cooking right now (they hold a cook slot); siblings still queued for a slot
+// or a dependency never hold it up. When the last cooking sibling arrives or ends, the waiting
+// ones are reviewed together, grouped by station and inspector agent.
 // Each item still gets its own verdict file and verdict, so a FAIL sends only that item to
 // rework. Reworks, redo inspections and code items always use their own inspector.
 const sharedPool = { pending: 0, queue: [], batches: 0 }
 
-const sharesInspection = (item) => !item.heavy && !item.champion && !isProxyItem(item) && changeIsLight(item.files)
+const startsHeavy = (item) => {
+  const kind = item.kind != null ? (policyFor(stationOf(item)) || POLICY).kinds[item.kind] : null
+  return !!(kind && kind.startHeavy)
+}
+
+const sharesInspection = (item) => !item.heavy && !startsHeavy(item) && !item.champion && !isProxyItem(item) && changeIsLight(item.files)
 
 const sharedInspectionPrompt = (entries) => `You are the Inspector reviewing ${entries.length} cooked work packets in ONE pass. Each is a docs, test or config only change. Review every item on its own merits against its own packet and worktree: one item's FAIL never changes another's verdict, and findings belong to the item they are about.
 
@@ -2175,7 +2187,7 @@ You never implement fixes and never edit any file in a worktree. When you return
 per item in verdicts: its slug and the exact full text of the verdict file you wrote (or tried to
 write), frontmatter included, in verdictDoc.
 
-Verdict schema — follow this shape exactly:
+Verdict schema (follow this shape exactly):
 ${MD_SCHEMA_BLOCKS.verdict}
 `
 
@@ -2199,7 +2211,7 @@ function flushSharedInspection() {
   const queue = sharedPool.queue.splice(0)
   const groups = new Map()
   for (const e of queue) {
-    const key = routeFor(e.item).inspector
+    const key = stationOf(e.item) + '|' + routeFor(e.item).inspector
     groups.set(key, [...(groups.get(key) || []), e])
   }
   for (const group of groups.values()) {
@@ -2243,9 +2255,10 @@ async function runItem(item, promises) {
   // A job item runs through its proxy, not the cook ladder below.
   if (isProxyItem(item)) return runProxyItem(item)
 
-  // A light item counts as on its way to a shared inspection until it joins one or ends.
-  let sharedHeld = sharesInspection(item)
-  if (sharedHeld) sharedPool.pending += 1
+  // A light item counts as on its way to a shared inspection from the moment it gets a cook
+  // slot until it joins one or ends. Items still queued for a slot are not waited on.
+  const sharedEligible = sharesInspection(item)
+  let sharedHeld = false
   const sharedRelease = () => {
     if (!sharedHeld) return
     sharedHeld = false
@@ -2325,6 +2338,10 @@ async function runItem(item, promises) {
       break
     }
     await acquireCookSlot()
+    if (i === 0 && sharedEligible) {
+      sharedHeld = true
+      sharedPool.pending += 1
+    }
     let cookResult
     try {
       cookResult = await guarded(`cook:${item.slug}:${i}`, () => structuredAgent(

@@ -356,19 +356,24 @@ const ARGS_REVIEW = {
 
 // Whether a change is docs, tests or config only, judged from the item's file list (the paths
 // or globs its packet owns). An empty or missing list is never light, so unknown work keeps
-// its own inspector. Docs: markdown and text files and anything under docs/. Tests: anything
-// under a test, tests, spec or __tests__ folder, *.test.* and *.spec.* files, and names with
-// "Test" in them. Config: json, yaml, toml, properties, ini and cfg files, dotfiles and
-// anything under a dot folder such as .github/.
+// its own inspector. Docs: markdown, rst, txt and adoc files, plus doc-type files (html, images,
+// pdf) under a top-level docs/ folder. Tests: anything under a test, tests, __tests__ or
+// src/test folder, *.test.*, *.spec.* and *_test.* files, and Foo{Test,Tests,IT}.{java,kt}.
+// Config: json, yaml, toml, properties, ini, cfg and editorconfig-style files. Code is never
+// light, so a docs/ package, a script in a dot folder or a class that only has "Test" in its
+// name keeps its own inspector.
 function changeIsLight(files) {
   if (!Array.isArray(files) || files.length === 0) return false
   const light = (raw) => {
     if (typeof raw !== 'string' || !raw.trim()) return false
     const p = raw.trim().replace(/^\.\//, '').replace(/\/\*\*?$/, '/')
     const base = p.split('/').filter(Boolean).pop() || ''
-    if (/(^|\/)docs?\//i.test(p) || /\.(md|mdx|markdown|txt|rst|adoc)$/i.test(p)) return true
-    if (/(^|\/)(tests?|spec|__tests__)\//i.test(p) || /\.(test|spec)\.[^/]+$/i.test(base) || /Test/.test(base)) return true
-    if (/\.(json|ya?ml|toml|properties|ini|cfg)$/i.test(base) || /(^|\/)\.[^/]+/.test(p)) return true
+    if (/\.(md|mdx|markdown|txt|rst|adoc)$/i.test(base)) return true
+    if (/^docs\//i.test(p) && /\.(html?|svg|png|jpe?g|gif|pdf)$/i.test(base)) return true
+    if (/(^|\/)(tests?|__tests__)\//i.test(p)) return true
+    if (/\.(test|spec)\.[^/]+$/i.test(base) || /_test\.[^/]+$/i.test(base) || /^[A-Za-z0-9_]+(Tests?|IT)\.(java|kt)$/.test(base)) return true
+    if (/\.(json|ya?ml|toml|properties|ini|cfg|editorconfig)$/i.test(base)) return true
+    if (/^\.(editorconfig|gitignore|gitattributes|npmrc|nvmrc|dockerignore|prettierrc|eslintrc|babelrc)$/.test(base)) return true
     return false
   }
   return files.every(light)

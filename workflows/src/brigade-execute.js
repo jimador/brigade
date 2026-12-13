@@ -1518,13 +1518,20 @@ const championReviewSummary = () => (CHAMPION_REVIEW.length ? { champion_review:
 // ---- Shared inspection ----
 //
 // Items whose files are all docs, tests or config share one inspector dispatch instead of one
-// each. A light item that has started waits at its first inspection until every other started
-// light item has reached its own (or ended), then the waiting ones are reviewed together.
+// each. A light item that has finished cooking waits at its first inspection only for light
+// siblings that are cooking right now (they hold a cook slot); siblings still queued for a slot
+// or a dependency never hold it up. When the last cooking sibling arrives or ends, the waiting
+// ones are reviewed together, grouped by station and inspector agent.
 // Each item still gets its own verdict file and verdict, so a FAIL sends only that item to
 // rework. Reworks, redo inspections and code items always use their own inspector.
 const sharedPool = { pending: 0, queue: [], batches: 0 }
 
-const sharesInspection = (item) => !item.heavy && !item.champion && !isProxyItem(item) && changeIsLight(item.files)
+const startsHeavy = (item) => {
+  const kind = item.kind != null ? (policyFor(stationOf(item)) || POLICY).kinds[item.kind] : null
+  return !!(kind && kind.startHeavy)
+}
+
+const sharesInspection = (item) => !item.heavy && !startsHeavy(item) && !item.champion && !isProxyItem(item) && changeIsLight(item.files)
 
 const sharedInspectionPrompt = (entries) => `You are the Inspector reviewing ${entries.length} cooked work packets in ONE pass. Each is a docs, test or config only change. Review every item on its own merits against its own packet and worktree: one item's FAIL never changes another's verdict, and findings belong to the item they are about.
 
@@ -1552,7 +1559,7 @@ You never implement fixes and never edit any file in a worktree. When you return
 per item in verdicts: its slug and the exact full text of the verdict file you wrote (or tried to
 write), frontmatter included, in verdictDoc.
 
-Verdict schema — follow this shape exactly:
+Verdict schema (follow this shape exactly):
 ${MD_SCHEMA_BLOCKS.verdict}
 `
 
@@ -1576,7 +1583,7 @@ function flushSharedInspection() {
   const queue = sharedPool.queue.splice(0)
   const groups = new Map()
   for (const e of queue) {
-    const key = routeFor(e.item).inspector
+    const key = stationOf(e.item) + '|' + routeFor(e.item).inspector
     groups.set(key, [...(groups.get(key) || []), e])
   }
   for (const group of groups.values()) {
@@ -1620,9 +1627,10 @@ async function runItem(item, promises) {
   // A job item runs through its proxy, not the cook ladder below.
   if (isProxyItem(item)) return runProxyItem(item)
 
-  // A light item counts as on its way to a shared inspection until it joins one or ends.
-  let sharedHeld = sharesInspection(item)
-  if (sharedHeld) sharedPool.pending += 1
+  // A light item counts as on its way to a shared inspection from the moment it gets a cook
+  // slot until it joins one or ends. Items still queued for a slot are not waited on.
+  const sharedEligible = sharesInspection(item)
+  let sharedHeld = false
   const sharedRelease = () => {
     if (!sharedHeld) return
     sharedHeld = false
@@ -1702,6 +1710,10 @@ async function runItem(item, promises) {
       break
     }
     await acquireCookSlot()
+    if (i === 0 && sharedEligible) {
+      sharedHeld = true
+      sharedPool.pending += 1
+    }
     let cookResult
     try {
       cookResult = await guarded(`cook:${item.slug}:${i}`, () => structuredAgent(

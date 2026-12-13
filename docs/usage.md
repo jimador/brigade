@@ -186,7 +186,7 @@ Handoff runs in this order, and the PR stays a draft until the last step is clea
 
 ## Pick a tier
 
-A tier sets how much model each dish buys: ★★ two-star is the default, ★★★ three-star (`brigade heavy`) adds a stronger first cook, an always-on plan check and an intensive retro, and ★ one-star (`brigade light`) trims scouts and skips the plan check for mechanical work. The roles never change, only the spend. Set the repo default with `/brigade:tier`. The full table is in [Tiers](tiers.md).
+A tier sets how much model each dish buys: ★★ two-star is the default, ★★★ three-star (`brigade heavy`) adds heavy rework attempts, an always-on plan check and an intensive retro, and ★ one-star (`brigade light`) trims scouts and skips the plan check for mechanical work. The roles never change, only the spend. Set the repo default with `/brigade:tier`. The full table is in [Tiers](tiers.md).
 
 ## Upgrade open work after a plugin update
 
