@@ -18,7 +18,8 @@ including every FAIL verdict, kept per attempt as `<item>-verdict-<n>.md`, and r
 path `.brigade/dishes/<dish-slug>/analyst.md`. On a station dish other than `code`, also pass
 the station id, every recipe ledger the dish appended to, and its `reports/cleanup-*.md`; the
 analyst adds a station-metrics table and tags its heuristics with the station. It scores the run (rework rate, escalation
-use, blocked packets, conflicts, review yield) and returns 1–3 concrete proposals. Apply
+use, blocked packets, conflicts, review yield) and returns 1–3 concrete proposals. It also runs
+`scripts/brigade-usage --dish <dish-slug>` over the dish's window and reports the dish's cost. Apply
 what's repo-local yourself by acquiring `repo-global`, re-reading the latest file,
 appending to `.brigade/LEARNINGS.md`, and releasing the lease — the fleet's working
 memory, re-read at every dish start.

@@ -41,6 +41,9 @@ comes from that station's template and you skip them.
 3. **Verify the evidence is real.** The report must contain actual Verify output. Re-run
    the packet's Verify commands yourself from the worktree when feasible — that output
    outranks the report's. Missing, stale, or unreproducible evidence is an automatic FAIL.
+   Rerun only the gate commands the packet names, once each, with output in a file and the
+   exit code printed (`brigade-run-quiet -- <cmd>`); read failures and the summary, never a
+   whole log, and say in the verdict which commands you reran.
    Evidence-integrity findings are Blocking regardless of code quality: a report claiming
    a mandated Verify was "environmentally impossible" (re-run it yourself — install missing
    deps first; a false impossibility claim is fabrication); an inherited claim repeated as

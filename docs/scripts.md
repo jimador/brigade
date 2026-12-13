@@ -47,6 +47,9 @@ What they have in common:
 | [`brigade-onboard`](#brigade-onboard) | Is this repo set up for the installed version? |
 | [`brigade-roadmap`](#brigade-roadmap) | Is this roadmap sound, and what gets drilled next? |
 | [`brigade-roadmap-view`](#brigade-roadmap-view) | What does this roadmap look like as a page? |
+| [`brigade-wait`](#brigade-wait) | Has this PR, run, file, lock or job finished, in one blocking call? |
+| [`brigade-run-quiet`](#brigade-run-quiet) | How do I run a build once and read only the failures? |
+| [`brigade-usage`](#brigade-usage) | What did these sessions, or this dish, cost? |
 | [`brigade-eval`](#brigade-eval) | Do the skills and agents still answer their eval cases? |
 | [`brigade-bundle`](#brigade-bundle) | Are the generated workflow files up to date? |
 | [`brigade-busser`](#brigade-busser) | What can be cleared from finished dishes, and how much space is that? |
@@ -788,6 +791,24 @@ Exit codes: 0 ok. 1 refused, a stand-in proof failed, a plan over the run cap, o
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-trial" plan .brigade/dishes/acme-42/trials/storage-format/trial.md
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-trial" read .brigade/dishes/acme-42/trials/storage-format
 ```
+
+## brigade-wait
+
+`brigade-wait pr|run|file|lock|job <target> [--repo <owner/name>] [--timeout 30m] [--interval 2]`
+
+Waits in one blocking call instead of one turn per check. `pr <number>` runs `gh pr checks --watch`, `run <id>` runs `gh run watch --exit-status`, `file <path>` waits for a file or folder to appear, `lock <path>` waits for a lock file or folder to go away, and `job <run-dir>` waits for the `exit` file a heavy run writes in its run folder (a non-zero code there is a failed finish). It prints one line, `waited on <what>: <outcome> after <elapsed>`, and exits 0 on success, 1 on a failed finish, 2 on bad usage and 124 on timeout. The timeout is 30 minutes unless you pass a number of seconds or a value like `90s`, `30m` or `2h`.
+
+## brigade-run-quiet
+
+`brigade-run-quiet [--log <file>] [--tail <n>] [--max-fail <n>] -- <command> [args...]`
+
+Runs the command once with all its output in a log file (a temp file by default), then prints the exit code, the log path, the lines that look like failures (on a non-zero exit) and the last lines. It exits with the command's own code, so nothing reads the status through a pipe. Read more of the log by range only when that summary is not enough.
+
+## brigade-usage
+
+`brigade-usage [--root <dir>] [--days <n> | --since <date>] [--dish <slug> | --cwd <text> | --match <regex>] [--prices <json or file>] [--json]`
+
+Reports what Claude Code sessions cost, from the transcript files under `--root` (the projects folder of the Claude Code config dir by default). Each assistant message counts once by its message id and is priced by model family for input, output, cache reads and cache writes (5 minute and 1 hour). The result is split by session, by agent type (a subagent transcript's sibling `.meta.json` names it; the main conversation is `main`) and by model. The window is `--days` (7 by default) or `--since`. `--dish`, `--cwd` and `--match` keep only transcripts whose working folder or path matches, so the retro analyst can ask for one dish. Prices live in the `PRICES` table at the top of the script; `--prices` or `BRIGADE_USAGE_PRICES` (JSON, or a path to a JSON file) overrides families, for example `{"sonnet":{"input":3}}`. It reads transcripts and writes nothing.
 
 ## Other scripts
 

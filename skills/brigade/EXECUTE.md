@@ -13,6 +13,7 @@ Read when: before pre-flight, when a ledger returns, and when resuming mid-execu
 - Jobs run by a proxy
 - Landing, worktrees, and working memory
 - Resource leases
+- Waiting and quiet output
 - Resuming mid-execute
 - Complete when
 
@@ -346,6 +347,20 @@ carries its `res-acquire` and `res-release` lines, so other dishes see the hold.
 
 Before re-invoking after a crash, run `res-status`; a hold whose run is `exited` or `dead`
 goes with `res-break --dead`, and an `unknown` one goes to the operator.
+
+## Waiting and quiet output
+
+Never wait by taking turns, and never spawn an agent to poll: every turn re-reads the whole
+conversation. Wait in one blocking call, which prints a single summary line:
+
+- `brigade-wait pr <number>` waits for a PR's checks, `brigade-wait run <id>` for a workflow run.
+- `brigade-wait file <path>` waits for a file to appear, `brigade-wait lock <path>` for a lock file
+  or folder to go away, `brigade-wait job <run-dir>` for a heavy run's `exit` file.
+- `--timeout` defaults to 30 minutes. Exit 0 is success, 1 a failed finish, 124 a timeout.
+
+Run builds and tests once per change with `brigade-run-quiet -- <cmd>`: the whole output goes to a
+log file, you see the exit code, the failure lines and a short tail, and its exit code is the
+command's own. Read the log by range when the summary is not enough; never paste a whole log.
 
 ## Resuming mid-execute
 

@@ -1,0 +1,68 @@
+#!/usr/bin/env node
+// brigade-run-quiet: run a build or test once, keep the whole output in a file, and print only
+// what a reader needs: the exit code, the lines that look like failures, and the tail.
+//
+// Usage: brigade-run-quiet [--log <file>] [--tail <lines>] [--max-fail <lines>] -- <command> [args...]
+//
+// The command's stdout and stderr both go to the log (a temp file when --log is not given).
+// This script exits with the command's own exit code, so nothing sits between you and the real
+// status: never read a gate's result through a pipe like "| tail". On success it prints the exit
+// line and a short tail; on failure it also prints up to --max-fail matching lines (40 by default).
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const FAILURE = /(\bfail(ed|ure|ures)?\b|\berror\b|\bnot ok\b|\bpanic\b|\bassert|\bexception\b)/i
+
+function die(msg) {
+  process.stderr.write(`brigade-run-quiet: ${msg}\nusage: brigade-run-quiet [--log <file>] [--tail <n>] [--max-fail <n>] -- <command> [args...]\n`)
+  process.exit(2)
+}
+
+const argv = process.argv.slice(2)
+let log = null
+let tailN = 15
+let maxFail = 40
+let i = 0
+for (; i < argv.length; i++) {
+  const a = argv[i]
+  if (a === '--') { i++; break }
+  if (a === '--log') log = argv[++i]
+  else if (a === '--tail') tailN = Number(argv[++i])
+  else if (a === '--max-fail') maxFail = Number(argv[++i])
+  else die(`unknown option ${a}`)
+}
+const cmd = argv.slice(i)
+if (!cmd.length) die('no command given after --')
+if (!Number.isInteger(tailN) || tailN < 0 || !Number.isInteger(maxFail) || maxFail < 0) die('--tail and --max-fail take whole numbers')
+if (!log) log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'brigade-run-')), 'output.log')
+const fd = fs.openSync(log, 'w')
+const started = Date.now()
+const child = spawn(cmd[0], cmd.slice(1), { stdio: ['inherit', fd, fd] })
+child.on('error', (e) => {
+  fs.writeSync(fd, `${e.message}\n`)
+  report(127)
+})
+child.on('close', (code, signal) => report(code === null ? 128 + (signal === 'SIGTERM' ? 15 : 9) : code))
+
+function report(code) {
+  fs.closeSync(fd)
+  const lines = fs.readFileSync(log, 'utf8').split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  const secs = Math.round((Date.now() - started) / 1000)
+  const out = [`exit=${code} lines=${lines.length} time=${secs}s log=${log}`]
+  if (code !== 0) {
+    const hits = lines.filter((l) => FAILURE.test(l))
+    if (hits.length) {
+      out.push(`--- failure lines (${Math.min(hits.length, maxFail)} of ${hits.length}) ---`)
+      out.push(...hits.slice(0, maxFail).map((l) => l.slice(0, 300)))
+    }
+  }
+  if (tailN > 0 && lines.length) {
+    out.push(`--- last ${Math.min(tailN, lines.length)} lines ---`)
+    out.push(...lines.slice(-tailN).map((l) => l.slice(0, 300)))
+  }
+  process.stdout.write(out.join('\n') + '\n')
+  process.exit(code)
+}

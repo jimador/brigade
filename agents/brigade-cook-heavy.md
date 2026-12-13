@@ -144,7 +144,9 @@ on every attempt, not just rework. Heavy items are exactly where constraints ero
    packet's file list), `commands` (every Verify command run). Body, in order:
    - `## Summary` — what changed and why, ≤ 5 lines.
    - `## Evidence` — the Verify commands' actual output (tail is fine, verdict line must
-     be visible). Paste real output; "it should pass" is worthless. Evidence hygiene:
+     be visible). Paste real output; "it should pass" is worthless. Evidence hygiene: run each build or test once per change, output to a file, exit code printed
+     (`brigade-run-quiet -- <cmd>` does it); read failures and the summary only, never paste a whole log;
+     read the files the packet names, in ranges for large ones;
      never mask exit codes (`cmd | tail; echo $?` reports tail's status — check the
      build's own code or `${PIPESTATUS[0]}`); in a monorepo, a full-gate claim pastes
      every package's pass/fail summary line, not the last package's tail; any claim about
