@@ -354,6 +354,29 @@ const ARGS_REVIEW = {
   optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', mainLine: 'string', boardConfigured: 'boolean', writing: 'any', dishDir: 'string', storeRoot: 'string' },
 }
 
+// Whether a change is docs, tests or config only, judged from the item's file list (the paths
+// or globs its packet owns). An empty or missing list is never light, so unknown work keeps
+// its own inspector. Docs: markdown and text files and anything under docs/. Tests: anything
+// under a test, tests, spec or __tests__ folder, *.test.* and *.spec.* files, and names with
+// "Test" in them. Config: json, yaml, toml, properties, ini and cfg files, dotfiles and
+// anything under a dot folder such as .github/.
+function changeIsLight(files) {
+  if (!Array.isArray(files) || files.length === 0) return false
+  const light = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return false
+    const p = raw.trim().replace(/^\.\//, '').replace(/\/\*\*?$/, '/')
+    const base = p.split('/').filter(Boolean).pop() || ''
+    if (/(^|\/)docs?\//i.test(p) || /\.(md|mdx|markdown|txt|rst|adoc)$/i.test(p)) return true
+    if (/(^|\/)(tests?|spec|__tests__)\//i.test(p) || /\.(test|spec)\.[^/]+$/i.test(base) || /Test/.test(base)) return true
+    if (/\.(json|ya?ml|toml|properties|ini|cfg)$/i.test(base) || /(^|\/)\.[^/]+/.test(p)) return true
+    return false
+  }
+  return files.every(light)
+}
+
+// What a shared inspection returns: one verdict per item, each with the item's slug.
+const SCHEMA_BATCH_VERDICT_RETURN = { type: 'object', required: ['verdicts'], properties: { verdicts: { type: 'array', items: { type: 'object', required: ['slug', 'verdict', 'verdictPath', 'trivialOnly', 'findings'], properties: { slug: { type: 'string' }, verdict: { enum: ['PASS', 'FAIL'] }, verdictPath: { type: 'string' }, trivialOnly: { type: 'boolean' }, findings: { type: 'array', items: { type: 'object', required: ['id', 'severity', 'location', 'summary'], properties: { id: { type: 'string' }, severity: { enum: ['blocking', 'high', 'medium', 'low'] }, location: { type: 'string' }, summary: { type: 'string' } } } }, verdictDoc: { type: 'string' } } } } } }
+
 const SCHEMA_BRIEF_RETURN = { type: 'object', required: ['answer', 'confidence', 'briefPath'], properties: { answer: { type: 'string' }, confidence: { enum: ['high', 'medium', 'low'] }, briefPath: { type: 'string' }, notVerified: { type: 'string' }, briefDoc: { type: 'string' } } }
 
 const SCHEMA_COOK_RETURN = { type: 'object', required: ['status', 'attempt', 'branch', 'reportPath', 'filesChanged', 'summary'], properties: { status: { enum: ['done', 'blocked'] }, attempt: { type: 'integer' }, branch: { type: 'string' }, reportPath: { type: 'string' }, filesChanged: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' }, blockedReason: { type: 'string' } } }

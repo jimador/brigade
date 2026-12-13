@@ -2329,16 +2329,16 @@ test_execute_guarded_agent_calls() {
   # that into a null result so the run never aborts; structuredAgent() recognises the
   # StructuredOutput shape, trips the breaker on the first one, and the ladder stops at
   # the next rung instead of reproducing the same unretryable failure (one dish burned
-  # ~900k tokens doing exactly that). All four agent() calls go through both.
+  # ~900k tokens doing exactly that). All five agent() calls (cook, inspect, shared inspect, steward, probe paths) go through both.
   count="$(grep -c '^const guarded = ' "$ROOT/workflows/src/brigade-execute.js")"
   [ "$count" -eq 1 ] ||
     fail "brigade-execute.js source missing or duplicated guarded() helper (found $count, expected 1)"
   count="$(grep -c 'guarded(' "$ROOT/workflows/src/brigade-execute.js")"
-  [ "$count" -eq 4 ] ||
-    fail "brigade-execute.js source should guard all four agent() calls (found $count)"
+  [ "$count" -eq 5 ] ||
+    fail "brigade-execute.js source should guard all five agent() calls (found $count)"
   count="$(grep -c '() => structuredAgent(' "$ROOT/workflows/src/brigade-execute.js")"
-  [ "$count" -eq 4 ] ||
-    fail "brigade-execute.js source should route all four agent() calls through structuredAgent (found $count)"
+  [ "$count" -eq 5 ] ||
+    fail "brigade-execute.js source should route all five agent() calls through structuredAgent (found $count)"
 
   node - "$ROOT/workflows/brigade-execute.js" <<'JS' || fail "brigade-execute.js aborts the run when one cook returns no structured result"
 const fs = require('fs')
