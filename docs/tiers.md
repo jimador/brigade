@@ -15,8 +15,8 @@ single row when the bundle does not fit.
 | planning (normal) | frontier: `fable`, else `opus` at max effort | `opus` | `sonnet` |
 | planning (difficult) | frontier | frontier: `fable`, else `opus` at max effort | `opus` |
 | scouts | sonnet, up to 6 per dish | sonnet, up to 4 | sonnet, up to 2, questions merged |
-| first-attempt cook | heavy cook (sonnet) | cook (haiku) | cook (haiku) |
-| escalation ladder | heavy retry, then planner | cook, cookRetry, heavy, then planner | cook, cookRetry, heavy, then planner |
+| first-attempt cook | cook (haiku) | cook (haiku) | cook (haiku) |
+| escalation ladder | cook, heavy, heavy, then planner | cook, cookRetry, heavy, then planner | cook, cookRetry, heavy, then planner |
 | plan check | always | on triggers | never (self-check list only) |
 | analyst retro | every dish (intensive), plus every 10 items | every dish | every third dish |
 | `/brigade:review` depth | 8 dimensions, two verify votes on blocking and high | 4 groups, one verify vote on blocking | 1 merged pass, no verify |

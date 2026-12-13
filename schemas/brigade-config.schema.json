@@ -540,6 +540,10 @@
     "Policy": {
       "additionalProperties": {},
       "properties": {
+        "heavyFirst": {
+          "description": "True sends first attempts to the heavy cook at every tier, the old three-star ladder.",
+          "type": "boolean"
+        },
         "heavyShareWarn": {
           "type": "number"
         },

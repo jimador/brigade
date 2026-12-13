@@ -24,8 +24,8 @@ configured default (★★ out of the box), **brigade light** for ★.
 | planning (normal) | frontier — `fable`, else `opus` at max effort | `opus` | `sonnet` |
 | planning (difficult) | frontier | frontier — `fable`, else `opus` at max effort | `opus` |
 | scouts | sonnet, ≤ 6/dish | sonnet, ≤ 4/dish | sonnet, ≤ 2/dish, merge questions |
-| first-attempt cook | brigade-cook-heavy (sonnet) | brigade-cook (haiku) | brigade-cook (haiku) |
-| escalation ladder | heavy retry → planner | cook → cookRetry → heavy → planner | cook → cookRetry → heavy → planner |
+| first-attempt cook | brigade-cook (haiku) | brigade-cook (haiku) | brigade-cook (haiku) |
+| escalation ladder | cook → heavy → heavy → planner | cook → cookRetry → heavy → planner | cook → cookRetry → heavy → planner |
 | plan check | always | on triggers | never (self-check list only) |
 | analyst retro | every dish (intensive) + every 10 items (standard) | every dish | every 3rd dish or on request |
 | code review depth | 8 dimensions, verify blocking+high ×2 | 4 groups (+product with source), verify blocking ×1 | 1 merged pass, no verify |
@@ -55,9 +55,10 @@ against it. Change policy there and here in the same commit.
 
 The mechanical risk table (`policies/risk-escalation.md`, evaluated by
 `scripts/brigade-risk`) applies at every tier and is add-only regardless of which row
-sets the first-attempt cook. At ★★★ `heavy: true` still changes behavior even though the
-first-attempt cook is already heavy — it gates the cook's working-memory ledger — so
-table flags matter there too.
+sets the first-attempt cook. Every tier cooks first on the cheap cook, which is the
+cheapest capable one; ★★★ escalates sooner, sending the retry after an inspector FAIL to the
+heavy cook. Setting `policy.heavyFirst: true` restores the old all-heavy ★★★ ladder (heavy →
+heavy → planner) for a dish that needs it.
 
 ## Reading the table
 

@@ -201,6 +201,9 @@ expensive.
 - `scoutCap`: the most scouts dispatched per research round.
 - `planCheck`: `always`, `triggers` or `never`.
 - `retro`: how often the analyst pass runs.
+- `heavyFirst`: `true` sends every first attempt to the heavy cook, the old three-star ladder.
+  Unset or `false` cooks first on the standard cook at every tier, and three-star retries on
+  the heavy cook.
 - `heavyShareWarn`: the share of `heavy` items above which the decomposition is probably
   too coarse.
 
@@ -236,7 +239,7 @@ The tier still sets the escalation ladder; these keys only decide which agent fi
 | --- | --- | --- |
 | `cook` | first attempt at two-star and one-star | `brigade:brigade-cook` |
 | `cookRetry` | retry after an inspector FAIL at two-star and one-star | the same agent as `cook` |
-| `cookHeavy` | the heavy rung everywhere, and every three-star attempt | `brigade:brigade-cook-heavy` |
+| `cookHeavy` | the heavy rung everywhere, and every attempt when `policy.heavyFirst` is true | `brigade:brigade-cook-heavy` |
 
 The `models.busser` key picks the agent for the cleanup role; `null` keeps `brigade:brigade-busser`. The busser is not in any tier ladder.
 

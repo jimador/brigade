@@ -50,7 +50,7 @@ Companion paths below are relative to this skill's directory; helper scripts liv
 | **Design** | `brigade-design` subagent (or this session in design-only mode) | sonnet | one-shot swag: research, open questions, readiness; never claims or cooks |
 | **Designer** | this session via `/brigade:ui` (`agents/brigade-designer.md`) | the session model (sonnet if dispatched as a subagent) | UI loop for FE tickets: stand up, iterate live, capture states, write UI samples; never implements product code |
 | **Scout** | `brigade-scout` subagent | sonnet (all tiers) | answers one focused codebase question, returns a compact brief |
-| **Cook** | `brigade-cook` subagent | haiku; ★★★ dispatches the heavy cook first | implements exactly one work packet in its own worktree |
+| **Cook** | `brigade-cook` subagent | haiku; ★★★ retries on the heavy cook | implements exactly one work packet in its own worktree |
 | **Heavy Cook** | `brigade-cook-heavy` subagent | sonnet | same contract as Cook, for escalations and known-hard slices |
 | **Inspector** | `brigade-inspector` subagent | sonnet | adversarial PASS/FAIL review of one work item's diff before merge; optional pre-dispatch plan check |
 | **Analyst** | `brigade-analyst` subagent | sonnet | self-improvement pass over a dish's reports/verdicts; proposes concrete process changes |

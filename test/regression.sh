@@ -1371,9 +1371,14 @@ assert.ok(p.heavyAttempts.every((a) => a === 'custom:my-heavy'), 'models.cookHea
 assert.deepStrictEqual(p.attempts, ['custom:my-cook', 'custom:my-retry', 'custom:my-heavy'],
   'cook ladder should resolve cook -> cookRetry -> cookHeavy by rung')
 assert.strictEqual(envelope.config.models.cookRetry, 'custom:my-retry', 'models.cookRetry lost in resolve --json')
-// The three-star ladder is heavy attempts only: cook and cookRetry never reach it.
-assert.deepStrictEqual(resolvePolicy('three-star', envelope).attempts, ['custom:my-heavy', 'custom:my-heavy'],
-  'three-star ladder should ignore models.cook and models.cookRetry')
+// The three-star ladder cooks once on the cheap agent, then goes heavy; cookRetry never reaches it.
+assert.deepStrictEqual(resolvePolicy('three-star', envelope).attempts, ['custom:my-cook', 'custom:my-heavy', 'custom:my-heavy'],
+  'three-star ladder should be cook -> heavy -> heavy')
+// policy.heavyFirst restores the all-heavy ladder at any tier.
+assert.deepStrictEqual(resolvePolicy('three-star', { policy: { heavyFirst: true } }).attempts,
+  ['brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy'], 'heavyFirst should restore the heavy-only ladder')
+assert.deepStrictEqual(resolvePolicy('three-star', {}).attempts,
+  ['brigade:brigade-cook', 'brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy'], 'shipped three-star ladder changed')
 // A config that never sets cookRetry retries on the same agent as cook, exactly as before
 // the key existed; and with no models at all the shipped ladder is unchanged.
 const noRetry = resolvePolicy('two-star', { models: { cook: 'custom:my-cook', cookHeavy: 'custom:my-heavy' } })
