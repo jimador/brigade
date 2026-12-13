@@ -11,6 +11,18 @@ ROOT="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "$SELF_DIR/.." && pwd)"
 HOME_BRIGADE="${HOME}/.brigade"
+
+# The hook input (JSON on stdin) names this session's transcript. Hand it to brigade-status so the
+# context line reads the right file; with no path, skip the line rather than guess at the newest file.
+HOOK_INPUT=""
+if [ ! -t 0 ]; then HOOK_INPUT="$(cat 2>/dev/null || true)"; fi
+TRANSCRIPT_PATH="$(printf '%s' "$HOOK_INPUT" | node -e '
+  let s = "";
+  process.stdin.on("data", (d) => { s += d; });
+  process.stdin.on("end", () => {
+    try { const p = JSON.parse(s).transcript_path; if (typeof p === "string") process.stdout.write(p); } catch (e) {}
+  });' 2>/dev/null || true)"
+if [ -n "$TRANSCRIPT_PATH" ]; then export BRIGADE_TRANSCRIPT_PATH="$TRANSCRIPT_PATH"; else unset BRIGADE_TRANSCRIPT_PATH; export BRIGADE_SKIP_CONTEXT=1; fi
 CFG_GLOBAL="${HOME_BRIGADE}/config.json"
 CFG_LOCAL="${ROOT}/.brigade/config.local.json"
 

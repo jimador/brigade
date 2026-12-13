@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import os from 'node:os'
 // Tests for scripts/brigade-usage over the tiny transcripts in test/fixtures/usage.
 // Run with `node --test test/scripts/brigade-usage.test.mjs`.
 //
@@ -69,4 +71,46 @@ test('the table output names the three breakdowns and bad flags exit 2', () => {
   for (const h of ['By session', 'By agent type', 'By model', 'brigade-cook']) assert.ok(r.stdout.includes(h), h)
   assert.equal(usage('--days', 'zero').status, 2)
   assert.equal(usage('--nope').status, 2)
+})
+
+function tmpRoot(files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'busage-'))
+  for (const [name, rows] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  }
+  return root
+}
+const asst = (cwd, id, model, usage) => ({ type: 'assistant', timestamp: '2026-01-04T09:01:00Z', cwd, message: { id, model, usage, content: [] } })
+const prompt = (cwd, text) => ({ type: 'user', timestamp: '2026-01-04T09:00:00Z', cwd, message: { content: text } })
+function usageAt(root, ...args) {
+  const r = spawnSync('node', [SCRIPT, '--root', root, '--since', '2025-01-01', '--json', ...args], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout)
+}
+
+test('--dish matches the slug as a whole folder name and via the first prompt, never as a substring', () => {
+  const root = tmpRoot({
+    'p/planner.jsonl': [prompt('/r/repo', 'run .brigade/dishes/acme-4/ now'), asst('/r/repo', 'a', 'claude-opus-x', { output_tokens: 100000 })],
+    'p/cook.jsonl': [prompt('/r/repo-wt/acme-4', 'work'), asst('/r/repo-wt/acme-4', 'b', 'claude-haiku-x', { output_tokens: 1000000 })],
+    'p/other.jsonl': [prompt('/r/repo-wt/acme-42', 'work'), asst('/r/repo-wt/acme-42', 'c', 'claude-haiku-x', { output_tokens: 1000000 })],
+    'p/other2.jsonl': [prompt('/r/repo', 'see .brigade/dishes/acme-42/ please'), asst('/r/repo', 'd', 'claude-haiku-x', { output_tokens: 1000000 })],
+  })
+  near(usageAt(root, '--dish', 'acme-4').totalCost, 2.5)
+  near(usageAt(root, '--dish', 'acme-42').totalCost, 1)
+})
+
+test('a message id repeated across files is counted once', () => {
+  const row = asst('/r/repo', 'same', 'claude-haiku-x', { output_tokens: 1000000 })
+  const root = tmpRoot({ 'p/a.jsonl': [row], 'p/b.jsonl': [row] })
+  near(usageAt(root).totalCost, 0.5)
+})
+
+test('an exact model id in the prices wins over its family, and --help says figures are estimates', () => {
+  const root = tmpRoot({ 'p/a.jsonl': [asst('/r/repo', 'x', 'claude-sonnet-9', { output_tokens: 1000000 })] })
+  near(usageAt(root).totalCost, 10)
+  near(usageAt(root, '--prices', '{"claude-sonnet-9":{"output":30}}').totalCost, 30)
+  const h = spawnSync('node', [SCRIPT, '--help'], { encoding: 'utf8' })
+  assert.match(h.stdout, /estimates/)
+  assert.match(h.stdout, /BRIGADE_USAGE_PRICES/)
 })

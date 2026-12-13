@@ -390,7 +390,10 @@ fi
 # brigade-context reads the session transcript and prints the context size, plus a nudge to
 # checkpoint and resume fresh once it passes policy.plannerContextBudget. It prints nothing when
 # it cannot find the transcript, and any failure here prints nothing.
-context_line="$(BRIGADE_PROJECT_DIR="$ROOT" node "$STATUS_SCRIPTS/brigade-context" 2>/dev/null || true)"
+context_line=""
+if [ -z "${BRIGADE_SKIP_CONTEXT:-}" ]; then
+  context_line="$(BRIGADE_PROJECT_DIR="$ROOT" node "$STATUS_SCRIPTS/brigade-context" 2>/dev/null || true)"
+fi
 if [ -n "$context_line" ]; then
   echo "## context"
   printf '%s\n' "$context_line" | sed 's/^/  /'

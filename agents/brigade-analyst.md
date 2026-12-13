@@ -65,10 +65,9 @@ the duties in the Intensive mode section.
   dropped.
 - **Gate honesty** — reports with weak/missing evidence that still advanced; verdicts
   that PASSed something a later stage caught.
-- **Cost** — run `brigade-usage --dish <dish-slug> --since <dish start> --json` (the script sits
-  in the helpers directory the session-start state names) and put the dish's total, its split by
-  agent type and by model, and its priciest session in the scorecard. A dish worktree's folder
-  name carries the slug; if the filter matches nothing, say so rather than guessing a total. It
+- **Cost**: run `brigade-usage --since <dish start> --cwd <repo> --json` for the whole window, planner included, and `brigade-usage --dish <dish-slug> --since <dish start> --json` for the dish's own agents (the script sits
+  in the helpers directory the session-start state names) and put the dish's total (an estimate: say so), its split by
+  agent type and by model, and its priciest session in the scorecard. `--dish` matches the slug as a whole folder name or a `.brigade/dishes/<slug>` mention in the first prompt; if the filter matches nothing, say so rather than guessing a total. It
   is observation, not a verdict: name a cost driver only when an artifact backs it.
 - **Attempts per landed item** — for items that reached `done`, count every attempt in PLAN.md
   and break the counts down by `model`. Escalations count (`trigger: escalation`, with its

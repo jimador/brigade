@@ -7,10 +7,11 @@
 // context the next turn starts from. Subagent turns are skipped. When nothing can be found, it
 // prints nothing and exits 0, so a caller never has to guard it.
 //
-//   brigade-context [--transcript <file>] [--budget <tokens>]
+//   brigade-context [--transcript <file>] [--project <dir>] [--budget <tokens>]
 //
 // Without --transcript it takes BRIGADE_TRANSCRIPT_PATH, then the newest transcript for the
-// current project folder under CLAUDE_CONFIG_DIR (default ~/.claude). Without --budget it asks
+// project folder under CLAUDE_CONFIG_DIR (default ~/.claude). The project is BRIGADE_PROJECT_DIR,
+// then --project, then the current directory. Without --budget it asks
 // brigade-config, falling back to 120000.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -26,10 +27,15 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined
 }
 
-// Claude Code names a project's transcript folder after its path, with / and . turned into -.
+// Claude Code names a project's transcript folder after its path, with every character that is
+// not a letter or digit turned into -.
+function projectFolderName(cwd) {
+  return cwd.replace(/[^A-Za-z0-9]/g, '-')
+}
+
 function newestTranscript(cwd) {
   const base = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
-  const dir = path.join(base, 'projects', cwd.replace(/[/.]/g, '-'))
+  const dir = path.join(base, 'projects', projectFolderName(cwd))
   let best = null
   for (const name of fs.readdirSync(dir)) {
     if (!name.endsWith('.jsonl')) continue
@@ -76,7 +82,8 @@ function budget() {
 const k = (n) => Math.round(n / 1000) + 'k'
 
 try {
-  const file = arg('--transcript') || process.env.BRIGADE_TRANSCRIPT_PATH || newestTranscript(process.cwd())
+  const project = process.env.BRIGADE_PROJECT_DIR || arg('--project') || process.cwd()
+  const file = arg('--transcript') || process.env.BRIGADE_TRANSCRIPT_PATH || newestTranscript(project)
   const tokens = file ? contextTokens(file) : null
   if (tokens) {
     const limit = budget()

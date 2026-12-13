@@ -2,19 +2,26 @@
 // brigade-usage: what Claude Code sessions cost, from the transcript files on disk.
 //
 // Usage:
-//   brigade-usage [--root <dir>] [--days <n> | --since <date>] [--dish <slug> | --match <regex>]
-//                 [--prices <json or file>] [--json]
+//   brigade-usage [--root <dir>] [--days <n> | --since <date>] [--dish <slug> | --cwd <text> | --match <regex>]
+//                 [--prices <json or file>] [--json] [--help]
+//
+// The dollar figures are estimates: they come from a built-in price table, not from a bill. Pass
+// --prices or set BRIGADE_USAGE_PRICES to override it with your own rates.
 //
 // It walks every transcript (.jsonl) under --root (default: the projects folder of the Claude
 // Code config dir, ~/.claude/projects), counts each assistant message once by its message id,
-// prices it by model family, and reports cost by session, by agent type and by model.
+// prices it by model (an exact model id in the table wins, else its family), and reports cost by session, by agent type and by model.
 //   --days n      look back n days from now (default 7)
 //   --since d     start of the window, an ISO date or time; wins over --days
-//   --dish slug   keep only transcripts whose working folder or path contains the slug
-//   --cwd text    the same, under the name that fits a folder
+//   --dish slug   keep only transcripts that ran inside the dish: the slug is a whole folder name
+//                 in a working folder the transcript visited, or the first prompt names
+//                 .brigade/dishes/<slug>. A planner running in the repo root is found by the prompt.
+//   --cwd text    keep only transcripts whose working folder or path contains the text (use it
+//                 with --since for the whole window, planner included)
 //   --match re    keep only transcripts whose working folder or path matches the regex
 //   --prices      a JSON object, or a path to one, merged over the built-in price table
-//                 (also read from BRIGADE_USAGE_PRICES); see PRICES below for the shape
+//                 (also read from BRIGADE_USAGE_PRICES); a key can be a family (sonnet)
+//                 or an exact model id, which wins over the family
 //   --json        print one JSON object instead of tables
 // A subagent transcript sits under <session>/subagents/ and has a sibling .meta.json whose
 // agentType names the agent; the main conversation counts as agent type "main". Its cost rolls
@@ -24,9 +31,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// Dollars per million tokens. Edit here, or override per family with --prices, e.g.
+// Dollars per million tokens. These are estimates, not billing. Edit here, or override with --prices, e.g.
 //   --prices '{"sonnet":{"input":3,"output":15}}'
-// A family matches when its key appears in the model name; "other" prices anything unmatched.
+//   --prices '{"claude-sonnet-4-5":{"input":3,"output":15}}'
+// A key that equals the model id wins. Otherwise a family key matches when it appears in the model
+// name (the longest matching key wins); "other" prices anything unmatched.
 export const PRICES = {
   opus: { input: 4, output: 20, cacheRead: 0.2, cacheWrite1h: 8, cacheWrite5m: 5 },
   sonnet: { input: 2, output: 10, cacheRead: 0.1, cacheWrite1h: 4, cacheWrite5m: 2.5 },
@@ -45,8 +54,11 @@ export function mergePrices(base, override) {
 
 export function family(model, prices) {
   const m = String(model || '').toLowerCase()
-  for (const k of Object.keys(prices)) if (k !== 'other' && m.includes(k)) return k
-  return 'other'
+  const keys = Object.keys(prices).filter((k) => k !== 'other')
+  const exact = keys.find((k) => k.toLowerCase() === m)
+  if (exact) return exact
+  const hits = keys.filter((k) => m.includes(k.toLowerCase())).sort((a, b) => b.length - a.length)
+  return hits.length ? hits[0] : 'other'
 }
 
 export function messageCost(usage, price) {
@@ -80,32 +92,49 @@ function walk(dir, out) {
   return out
 }
 
-// Reads one transcript: assistant messages inside the window, once per message id.
-export function readTranscript(file, sinceMs, prices) {
+// The text of the first user prompt in a row, or '' when the row has none.
+function promptText(o) {
+  const c = o.message && o.message.content
+  if (typeof c === 'string') return c
+  if (Array.isArray(c)) return c.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('\n')
+  return ''
+}
+
+// Reads one transcript: the assistant messages inside the window (once per message id in the
+// file), every working folder it visited, and the start of its first prompt.
+export function parseTranscript(file, sinceMs) {
   const seen = new Map()
-  let cwd = null
+  const cwds = []
+  let prompt = null
   let text
   try { text = fs.readFileSync(file, 'utf8') } catch { return null }
   for (const line of text.split('\n')) {
     if (!line) continue
-    const wantsCwd = cwd === null && line.includes('"cwd"')
-    if (!wantsCwd && !line.includes('"usage"')) continue
+    const hasCwd = line.includes('"cwd"')
+    if (!hasCwd && !line.includes('"usage"') && prompt !== null) continue
+    if (!hasCwd && !line.includes('"usage"') && !line.includes('"user"')) continue
     let o
     try { o = JSON.parse(line) } catch { continue }
-    if (wantsCwd && typeof o.cwd === 'string') cwd = o.cwd
+    if (typeof o.cwd === 'string' && !cwds.includes(o.cwd) && cwds.length < 50) cwds.push(o.cwd)
+    if (prompt === null && o.type === 'user' && !o.isSidechain) { const t = promptText(o); if (t) prompt = t.slice(0, 8000) }
     const m = o.message
     if (!m || !m.usage || !m.id || m.model === '<synthetic>') continue
     const ts = o.timestamp ? Date.parse(o.timestamp) : NaN
     if (!Number.isNaN(ts) && ts < sinceMs) continue
     seen.set(m.id, { model: m.model, usage: m.usage, ts: o.timestamp || null })
   }
-  if (!seen.size) return null
+  return { messages: seen, cwd: cwds[0] || null, cwds, prompt: prompt || '' }
+}
+
+// Prices a set of messages: cost, tokens, the split by model and the first and last timestamps.
+export function summarize(messages, prices) {
+  if (!messages.size) return null
   const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 }
   const byModel = {}
   let cost = 0
   let start = null
   let end = null
-  for (const { model, usage, ts } of seen.values()) {
+  for (const [, { model, usage, ts }] of messages) {
     const fam = family(model, prices)
     const r = messageCost(usage, prices[fam])
     cost += r.cost
@@ -116,7 +145,31 @@ export function readTranscript(file, sinceMs, prices) {
     byModel[fam].messages++
     if (ts) { if (!start || ts < start) start = ts; if (!end || ts > end) end = ts }
   }
-  return { cwd, cost, tokens: t, byModel, start, end }
+  return { cost, tokens: t, byModel, start, end }
+}
+
+// Reads and prices one transcript on its own; `claimed` is an optional set of message ids already
+// counted elsewhere, which are skipped and which this call adds its own ids to.
+export function readTranscript(file, sinceMs, prices, claimed) {
+  const p = parseTranscript(file, sinceMs)
+  if (!p) return null
+  if (claimed) for (const id of [...p.messages.keys()]) { if (claimed.has(id)) p.messages.delete(id); else claimed.add(id) }
+  const r = summarize(p.messages, prices)
+  return r && { cwd: p.cwd, ...r }
+}
+
+// True when a transcript belongs to the dish: its slug is a whole folder name in a working folder
+// it visited, or its first prompt names the dish folder under .brigade/dishes.
+export function inDish(p, slug) {
+  if (p.cwds.some((c) => c.split(/[\\/]+/).includes(slug))) return true
+  const needle = '.brigade/dishes/' + slug
+  let at = p.prompt.indexOf(needle)
+  while (at !== -1) {
+    const next = p.prompt[at + needle.length]
+    if (!next || !/[A-Za-z0-9._-]/.test(next) || next === '/') return true
+    at = p.prompt.indexOf(needle, at + 1)
+  }
+  return false
 }
 
 // Session id and agent type for a transcript path under the projects folder.
@@ -137,16 +190,23 @@ export function collect(opts) {
   const prices = mergePrices(PRICES, opts.prices)
   const sinceMs = opts.sinceMs
   const filter = opts.match ? new RegExp(opts.match, 'i') : null
+  const claimed = new Set()
   const sessions = new Map()
   const agents = {}
   const models = {}
   let total = 0
   let files = 0
-  for (const file of walk(opts.root, [])) {
+  for (const file of walk(opts.root, []).sort()) {
     try { if (fs.statSync(file).mtimeMs < sinceMs) continue } catch { continue }
-    const r = readTranscript(file, sinceMs, prices)
-    if (!r) continue
-    if (filter && !filter.test(`${r.cwd || ''} ${file}`)) continue
+    const p = parseTranscript(file, sinceMs)
+    if (!p) continue
+    if (filter && !filter.test(`${p.cwd || ''} ${file}`)) continue
+    if (opts.dish && !inDish(p, opts.dish)) continue
+    // A resumed session can repeat earlier message ids in a new file; count each id once overall.
+    for (const id of [...p.messages.keys()]) { if (claimed.has(id)) p.messages.delete(id); else claimed.add(id) }
+    const sum = summarize(p.messages, prices)
+    if (!sum) continue
+    const r = { cwd: p.cwd, ...sum }
     files++
     const id = identify(file)
     const s = sessions.get(id.session) || { session: id.session, cwd: null, cost: 0, messages: 0, subagentCost: 0, start: null, end: null, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
@@ -209,17 +269,26 @@ function loadPrices(text) {
   } catch (e) { return die(`cannot read prices: ${e.message}`) }
 }
 
+function usageText() {
+  const src = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  const out = []
+  for (const l of src.split('\n').slice(1)) { if (!l.startsWith('//')) break; out.push(l.replace(/^\/\/ ?/, '')) }
+  return out.join('\n')
+}
+
 function escapeRegex(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
 
 function main(argv) {
-  const o = { root: null, days: 7, since: null, match: null, json: false, prices: process.env.BRIGADE_USAGE_PRICES || null }
+  if (argv.includes('--help') || argv.includes('-h')) { process.stdout.write(usageText() + '\n'); return }
+  const o = { root: null, days: 7, since: null, match: null, dish: null, json: false, prices: process.env.BRIGADE_USAGE_PRICES || null }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const val = () => { if (i + 1 >= argv.length) die(`${a} needs a value`); return argv[++i] }
     if (a === '--root') o.root = val()
     else if (a === '--days') o.days = Number(val())
     else if (a === '--since') o.since = val()
-    else if (a === '--dish' || a === '--cwd') o.match = escapeRegex(val())
+    else if (a === '--dish') o.dish = val()
+    else if (a === '--cwd') o.match = escapeRegex(val())
     else if (a === '--match') o.match = val()
     else if (a === '--prices') o.prices = val()
     else if (a === '--json') o.json = true
@@ -230,7 +299,7 @@ function main(argv) {
   if (o.since) { sinceMs = Date.parse(o.since); if (Number.isNaN(sinceMs)) die(`bad --since '${o.since}'`) }
   if (o.match) { try { new RegExp(o.match) } catch { die('bad --match regex') } }
   const root = o.root || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')
-  const rep = collect({ root, sinceMs, match: o.match, prices: loadPrices(o.prices) })
+  const rep = collect({ root, sinceMs, match: o.match, dish: o.dish, prices: loadPrices(o.prices) })
   process.stdout.write((o.json ? JSON.stringify(rep, null, 2) : render(rep)) + '\n')
 }
 

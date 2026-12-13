@@ -97,3 +97,26 @@ test('bad usage exits 2', () => {
   assert.equal(run(['file']).status, 2)
   assert.equal(run(['file', 'x', '--timeout', 'soon']).status, 2)
 })
+
+test('pr mode: no checks reported ends as no-checks with exit 0 after the grace period', () => {
+  const env = fakeGh(tmp(), 'echo "no checks reported on the main branch" >&2; exit 1')
+  const r = run(['pr', '7', '--grace', '0.3', '--interval', '0.05', '--timeout', '10'], env)
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(oneLine(r), /^waited on pr 7: no-checks after \d+s$/)
+})
+
+test('pr mode: checks that appear during the grace period are waited on', () => {
+  const d = tmp()
+  const flag = path.join(d, 'seen')
+  const env = fakeGh(d, `if [ -f ${flag} ]; then exit 0; fi; touch ${flag}; echo "no checks reported" >&2; exit 1`)
+  const r = run(['pr', '7', '--grace', '5', '--interval', '0.05', '--timeout', '10'], env)
+  assert.equal(r.status, 0)
+  assert.match(oneLine(r), /checks passed/)
+})
+
+test('pr mode: a real failure is still exit 1', () => {
+  const env = fakeGh(tmp(), 'echo "build failed" >&2; exit 1')
+  const r = run(['pr', '7', '--grace', '0.3'], env)
+  assert.equal(r.status, 1)
+  assert.match(oneLine(r), /failed \(gh exit 1\)/)
+})

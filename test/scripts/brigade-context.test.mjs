@@ -86,3 +86,25 @@ for (const bad of [0, 100, 250000, 120000.5, -5]) {
     assert.match(r.stdout + r.stderr, /plannerContextBudget/)
   })
 }
+
+test('finds the project folder when the path has characters other than slash and dot', () => {
+  const cfg = tempDir()
+  const proj = path.join(tempDir(), 'my_repo+x')
+  fs.mkdirSync(proj)
+  const folder = path.join(cfg, 'projects', proj.replace(/[^A-Za-z0-9]/g, '-'))
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, 'a.jsonl'), turn({ input_tokens: 5, cache_read_input_tokens: 20000 }) + '\n')
+  const other = tempDir()
+  const viaEnv = run(path.join(ROOT, 'scripts/brigade-context'), [], { CLAUDE_CONFIG_DIR: cfg, BRIGADE_TRANSCRIPT_PATH: '', BRIGADE_PROJECT_DIR: proj }, other)
+  assert.match(viaEnv.stdout, /~20k tokens/)
+  const viaFlag = run(path.join(ROOT, 'scripts/brigade-context'), ['--project', proj], { CLAUDE_CONFIG_DIR: cfg, BRIGADE_TRANSCRIPT_PATH: '', BRIGADE_PROJECT_DIR: '' }, other)
+  assert.match(viaFlag.stdout, /~20k tokens/)
+})
+
+test('brigade-status skips the context line when BRIGADE_SKIP_CONTEXT is set', () => {
+  const dir = tempDir()
+  fs.mkdirSync(path.join(dir, '.brigade'))
+  const file = transcript(dir, [turn({ input_tokens: 1, cache_read_input_tokens: 130000 })])
+  const r = run(path.join(ROOT, 'scripts/brigade-status'), [], { BRIGADE_PROJECT_DIR: dir, BRIGADE_TRANSCRIPT_PATH: file, BRIGADE_SKIP_CONTEXT: '1' }, dir)
+  assert.doesNotMatch(r.stdout, /## context/)
+})
