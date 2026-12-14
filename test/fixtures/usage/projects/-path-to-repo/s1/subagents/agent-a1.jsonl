@@ -1,0 +1,1 @@
+{"type":"assistant","timestamp":"2026-01-02T10:10:00Z","cwd":"/path/to/repo/acme-dish","message":{"id":"a1","model":"claude-opus-x","usage":{"output_tokens":1000000},"content":[]}}

@@ -20,7 +20,9 @@ CONNECTORS.md       connector categories brigade binds to (~~tickets, ~~kb)
 scripts/            brigade-status, brigade-config, brigade-validate, brigade-bundle,
                     brigade-coord, brigade-risk, brigade-evidence,
                     brigade-onboard, brigade-eval, brigade-pr, brigade-scope,
-                    brigade-plan-view, brigade-roadmap, brigade-roadmap-view
+                    brigade-plan-view, brigade-roadmap, brigade-roadmap-view,
+                    brigade-wait (one blocking wait), brigade-run-quiet (quiet command runner),
+                    brigade-usage (transcript cost report)
 scripts/lib/        plan.mjs, the shared PLAN.md parser (brigade-scope, brigade-plan-view);
                     roadmap.mjs, the roadmap directory parser; dag.mjs, the shared graph
                     layout (brigade-plan-view, brigade-roadmap-view)

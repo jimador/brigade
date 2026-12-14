@@ -1371,9 +1371,14 @@ assert.ok(p.heavyAttempts.every((a) => a === 'custom:my-heavy'), 'models.cookHea
 assert.deepStrictEqual(p.attempts, ['custom:my-cook', 'custom:my-retry', 'custom:my-heavy'],
   'cook ladder should resolve cook -> cookRetry -> cookHeavy by rung')
 assert.strictEqual(envelope.config.models.cookRetry, 'custom:my-retry', 'models.cookRetry lost in resolve --json')
-// The three-star ladder is heavy attempts only: cook and cookRetry never reach it.
-assert.deepStrictEqual(resolvePolicy('three-star', envelope).attempts, ['custom:my-heavy', 'custom:my-heavy'],
-  'three-star ladder should ignore models.cook and models.cookRetry')
+// The three-star ladder cooks once on the cheap agent, then goes heavy; cookRetry never reaches it.
+assert.deepStrictEqual(resolvePolicy('three-star', envelope).attempts, ['custom:my-cook', 'custom:my-heavy', 'custom:my-heavy'],
+  'three-star ladder should be cook -> heavy -> heavy')
+// policy.heavyFirst restores the all-heavy ladder at any tier.
+assert.deepStrictEqual(resolvePolicy('three-star', { policy: { heavyFirst: true } }).attempts,
+  ['brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy'], 'heavyFirst should restore the heavy-only ladder')
+assert.deepStrictEqual(resolvePolicy('three-star', {}).attempts,
+  ['brigade:brigade-cook', 'brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy'], 'shipped three-star ladder changed')
 // A config that never sets cookRetry retries on the same agent as cook, exactly as before
 // the key existed; and with no models at all the shipped ladder is unchanged.
 const noRetry = resolvePolicy('two-star', { models: { cook: 'custom:my-cook', cookHeavy: 'custom:my-heavy' } })
@@ -2324,16 +2329,16 @@ test_execute_guarded_agent_calls() {
   # that into a null result so the run never aborts; structuredAgent() recognises the
   # StructuredOutput shape, trips the breaker on the first one, and the ladder stops at
   # the next rung instead of reproducing the same unretryable failure (one dish burned
-  # ~900k tokens doing exactly that). All four agent() calls go through both.
+  # ~900k tokens doing exactly that). All five agent() calls (cook, inspect, shared inspect, steward, probe paths) go through both.
   count="$(grep -c '^const guarded = ' "$ROOT/workflows/src/brigade-execute.js")"
   [ "$count" -eq 1 ] ||
     fail "brigade-execute.js source missing or duplicated guarded() helper (found $count, expected 1)"
   count="$(grep -c 'guarded(' "$ROOT/workflows/src/brigade-execute.js")"
-  [ "$count" -eq 4 ] ||
-    fail "brigade-execute.js source should guard all four agent() calls (found $count)"
+  [ "$count" -eq 5 ] ||
+    fail "brigade-execute.js source should guard all five agent() calls (found $count)"
   count="$(grep -c '() => structuredAgent(' "$ROOT/workflows/src/brigade-execute.js")"
-  [ "$count" -eq 4 ] ||
-    fail "brigade-execute.js source should route all four agent() calls through structuredAgent (found $count)"
+  [ "$count" -eq 5 ] ||
+    fail "brigade-execute.js source should route all five agent() calls through structuredAgent (found $count)"
 
   node - "$ROOT/workflows/brigade-execute.js" <<'JS' || fail "brigade-execute.js aborts the run when one cook returns no structured result"
 const fs = require('fs')

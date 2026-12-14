@@ -121,7 +121,12 @@ template).
    and keep the feature, or put the cut to the operator. A fix cooked with no plan item left no
    dispatch or landed event, a dismissal by argument came back reversed a round later, and a
    feature cut finding by finding reached production.
-4. A new head makes the review stale. Review the range again at the new head and record it.
+4. One round is one find pass and one verify pass, and one round is the default. After the fixes
+   in step 3, run one more verify pass scoped to the fix commits (no new find pass), and record
+   the clean verdict on that new head. A second find round runs only when the verify pass
+   confirmed at least one `error`, and then only on the new head. Warnings first found in a
+   second round are recorded as decisions in the PR and never start a third. A new head from a
+   fix makes the earlier review stale, so record it.
    After two rounds that still leave an `error`, stop and ask the operator one
    decision-ready question; the PR stays a draft. A finding that is a new form of one an earlier
    round fixed means the technique is wrong, not the patch: name the invariant and make the

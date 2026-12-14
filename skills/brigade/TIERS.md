@@ -24,8 +24,8 @@ configured default (★★ out of the box), **brigade light** for ★.
 | planning (normal) | frontier — `fable`, else `opus` at max effort | `opus` | `sonnet` |
 | planning (difficult) | frontier | frontier — `fable`, else `opus` at max effort | `opus` |
 | scouts | sonnet, ≤ 6/dish | sonnet, ≤ 4/dish | sonnet, ≤ 2/dish, merge questions |
-| first-attempt cook | brigade-cook-heavy (sonnet) | brigade-cook (haiku) | brigade-cook (haiku) |
-| escalation ladder | heavy retry → planner | cook → cookRetry → heavy → planner | cook → cookRetry → heavy → planner |
+| first-attempt cook | brigade-cook (haiku) | brigade-cook (haiku) | brigade-cook (haiku) |
+| escalation ladder | cook → heavy → heavy → planner | cook → cookRetry → heavy → planner | cook → cookRetry → heavy → planner |
 | plan check | always | on triggers | never (self-check list only) |
 | analyst retro | every dish (intensive) + every 10 items (standard) | every dish | every 3rd dish or on request |
 | code review depth | 8 dimensions, verify blocking+high ×2 | 4 groups (+product with source), verify blocking ×1 | 1 merged pass, no verify |
@@ -55,9 +55,10 @@ against it. Change policy there and here in the same commit.
 
 The mechanical risk table (`policies/risk-escalation.md`, evaluated by
 `scripts/brigade-risk`) applies at every tier and is add-only regardless of which row
-sets the first-attempt cook. At ★★★ `heavy: true` still changes behavior even though the
-first-attempt cook is already heavy — it gates the cook's working-memory ledger — so
-table flags matter there too.
+sets the first-attempt cook. Every tier cooks first on the cheap cook, which is the
+cheapest capable one; ★★★ escalates sooner, sending the retry after an inspector FAIL to the
+heavy cook. Setting `policy.heavyFirst: true` restores the old all-heavy ★★★ ladder (heavy →
+heavy → planner) for a dish that needs it.
 
 ## Reading the table
 
@@ -67,14 +68,15 @@ to it, or proceed degraded and say so.
 
 **Scouts** run on sonnet at every tier (haiku scouts ran out of turns on multi-part questions before writing a brief) and cap research dispatches per dish. At ★ merge questions into fewer scouts. At every tier the planner reads a small named file itself when that costs less than a scout (`SKILL.md` § Standing rules).
 
-**First-attempt cook** picks the initial executor: `brigade-cook-heavy` at ★★★,
-`brigade-cook` elsewhere.
+**First-attempt cook** is `brigade-cook` at every tier. Packets flagged heavy, and items
+of a kind that starts heavy, begin on `brigade-cook-heavy` instead.
 
 **Escalation ladder** is the rework path after an inspector FAIL — each arrow is the next
 attempt, ending at the planner. At ★★ and ★ the three rungs resolve through
 `models.cook`, `models.cookRetry` and `models.cookHeavy`; `cookRetry` defaults to the
 same agent as `cook`, so the retry rung runs on the first model until a config layer points
-it at a stronger one. The ★★★ ladder is heavy attempts only. Two floors override the row.
+it at a stronger one. The ★★★ ladder is `cook` → `cookHeavy` → `cookHeavy`: a cheap first attempt, then heavy
+attempts, with no `cookRetry` rung. Two floors override the row.
 Config-resolution and ORM/schema packets start at sonnet even when they clear the haiku bar
 — the cheap model went 0/4 across two bar-compliant packets of exactly that shape
 (enum-on-array semantics, tsconfig `exclude` scoping) while sonnet fixed both first try.

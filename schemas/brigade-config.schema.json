@@ -540,6 +540,10 @@
     "Policy": {
       "additionalProperties": {},
       "properties": {
+        "heavyFirst": {
+          "description": "True sends first attempts to the heavy cook at every tier, the old three-star ladder.",
+          "type": "boolean"
+        },
         "heavyShareWarn": {
           "type": "number"
         },
@@ -554,6 +558,10 @@
             "string",
             "null"
           ]
+        },
+        "plannerContextBudget": {
+          "description": "Context size, in tokens, at which a planner finishes its wave, writes its ledger and resumes in a fresh session. A whole number from 20000 to 200000.",
+          "type": "number"
         },
         "retro": {
           "type": [
@@ -573,7 +581,8 @@
         "scoutCap",
         "planCheck",
         "retro",
-        "heavyShareWarn"
+        "heavyShareWarn",
+        "plannerContextBudget"
       ],
       "type": "object"
     },

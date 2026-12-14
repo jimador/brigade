@@ -50,7 +50,7 @@ Companion paths below are relative to this skill's directory; helper scripts liv
 | **Design** | `brigade-design` subagent (or this session in design-only mode) | sonnet | one-shot swag: research, open questions, readiness; never claims or cooks |
 | **Designer** | this session via `/brigade:ui` (`agents/brigade-designer.md`) | the session model (sonnet if dispatched as a subagent) | UI loop for FE tickets: stand up, iterate live, capture states, write UI samples; never implements product code |
 | **Scout** | `brigade-scout` subagent | sonnet (all tiers) | answers one focused codebase question, returns a compact brief |
-| **Cook** | `brigade-cook` subagent | haiku; ★★★ dispatches the heavy cook first | implements exactly one work packet in its own worktree |
+| **Cook** | `brigade-cook` subagent | haiku; ★★★ retries on the heavy cook | implements exactly one work packet in its own worktree |
 | **Heavy Cook** | `brigade-cook-heavy` subagent | sonnet | same contract as Cook, for escalations and known-hard slices |
 | **Inspector** | `brigade-inspector` subagent | sonnet | adversarial PASS/FAIL review of one work item's diff before merge; optional pre-dispatch plan check |
 | **Analyst** | `brigade-analyst` subagent | sonnet | self-improvement pass over a dish's reports/verdicts; proposes concrete process changes |
@@ -85,7 +85,8 @@ Protect the expensive tokens — you, the Planner, are the most expensive compon
 - Resume mechanically: `brigade-status` and the SessionStart snapshot, not artifact re-reads.
   Keep your own ledger (`state/planner.md`, per `MEMORY.md`) current after every wave so a
   resumed or compacted session inherits verified facts instead of re-deriving them. Batch board
-  I/O per phase.
+  I/O per phase. Past `policy.plannerContextBudget` (120k tokens), finish the wave, update the
+  ledger and stop at the next checkpoint for a fresh session (`MEMORY.md` § The Planner's ledger).
 - When a subagent stops with no deliverable, check disk first. If you hold its handle, resume it
   with one message naming the file it must write; a workflow scout has none, so re-dispatch it
   once with that file named. End long dispatch prompts with "Do not stop before <path> exists".
@@ -111,6 +112,8 @@ Claim only what an artifact proves:
   and a background task is over when its status says it exited, not when its output looks done;
   one ran 81 minutes on a hung trailing pipeline. A disagreement is itself a finding, and your
   own commands never read a gate's exit through `| tail`.
+- Never wait by taking turns, and never spawn an agent to poll. Wait in one blocking call:
+  `scripts/brigade-wait` or `gh ... --watch` (`EXECUTE.md` § Waiting).
 
 Scope and hygiene:
 

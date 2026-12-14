@@ -48,9 +48,9 @@ The cook ladder has three slots:
 
 | key | rung | default |
 | --- | --- | --- |
-| `cook` | first attempt at ★★ and ★ | `brigade:brigade-cook` |
+| `cook` | first attempt at every tier | `brigade:brigade-cook` |
 | `cookRetry` | retry after an inspector FAIL at ★★ and ★ | the same agent as `cook` |
-| `cookHeavy` | heavy rung everywhere; every ★★★ attempt | `brigade:brigade-cook-heavy` |
+| `cookHeavy` | heavy rung everywhere; the ★★★ rework attempts | `brigade:brigade-cook-heavy` |
 
 Set `cookRetry` to a stronger agent when the retry should escalate instead of rerunning
 the first model. The `cook` prompt override stack applies to every cheap rung, retry

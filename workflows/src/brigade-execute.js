@@ -1515,6 +1515,83 @@ const landThenPromote = async (land, item, review) => {
 // The block execute returns; absent when no item compared, so every other run reads as before.
 const championReviewSummary = () => (CHAMPION_REVIEW.length ? { champion_review: CHAMPION_REVIEW.slice() } : {})
 
+// ---- Shared inspection ----
+//
+// Items whose files are all docs, tests or config share one inspector dispatch instead of one
+// each. A light item that has finished cooking waits at its first inspection only for light
+// siblings that are cooking right now (they hold a cook slot); siblings still queued for a slot
+// or a dependency never hold it up. When the last cooking sibling arrives or ends, the waiting
+// ones are reviewed together, grouped by station and inspector agent.
+// Each item still gets its own verdict file and verdict, so a FAIL sends only that item to
+// rework. Reworks, redo inspections and code items always use their own inspector.
+const sharedPool = { pending: 0, queue: [], batches: 0 }
+
+const startsHeavy = (item) => {
+  const kind = item.kind != null ? (policyFor(stationOf(item)) || POLICY).kinds[item.kind] : null
+  return !!(kind && kind.startHeavy)
+}
+
+const sharesInspection = (item) => !item.heavy && !startsHeavy(item) && !item.champion && !isProxyItem(item) && changeIsLight(item.files)
+
+const sharedInspectionPrompt = (entries) => `You are the Inspector reviewing ${entries.length} cooked work packets in ONE pass. Each is a docs, test or config only change. Review every item on its own merits against its own packet and worktree: one item's FAIL never changes another's verdict, and findings belong to the item they are about.
+
+${entries.map((e, n) => `=== ITEM ${n + 1}: ${e.item.slug} ===
+${stationLine(e.item)}
+WORKTREE: ${e.worktreePath}
+Branch: ${e.branch}
+Cook's report: ${e.reportPath}
+FIRST verify that report file exists with doc: report frontmatter (head -3 it). Missing file or wrong doc type = automatic FAIL for this item with a blocking finding (id A0, location: the missing path).
+Write this item's verdict to: ${e.verdictPath}
+
+Verification gate the cook should have run:
+${gateBlock(e.item)}
+
+THE PACKET:
+
+${e.item.packet}${pluginRootNote(e.item)}`).join('\n\n')}
+
+Repo root: ${A.repoRoot}
+Stamp for verdict frontmatter (created:): ${A.now}
+
+Write one verdict file per item, at the path named in its section, each following the schema below
+(the item field is that item's slug). Rule PASS or FAIL with severity-ranked findings per item.
+You never implement fixes and never edit any file in a worktree. When you return, give one entry
+per item in verdicts: its slug and the exact full text of the verdict file you wrote (or tried to
+write), frontmatter included, in verdictDoc.
+
+Verdict schema (follow this shape exactly):
+${MD_SCHEMA_BLOCKS.verdict}
+`
+
+async function runSharedInspection(entries) {
+  const out = await guarded(`inspect-batch:${++sharedPool.batches}`, () => structuredAgent(
+    withWritingRules(withPromptOverrides(sharedInspectionPrompt(entries), extrasFor(entries[0].item).inspector), WRITING, 'verdict'),
+    { label: `inspect-batch:${sharedPool.batches}`, phase: 'Inspect', schema: SCHEMA_BATCH_VERDICT_RETURN, agentType: routeFor(entries[0].item).inspector },
+  ))
+  const byslug = new Map(((out && Array.isArray(out.verdicts)) ? out.verdicts : []).map((v) => [v && v.slug, v]))
+  blog('inspector', `shared inspection of ${entries.map((e) => e.item.slug).join(', ')}: ${out ? 'returned' : 'no result'}`)
+  for (const e of entries) {
+    const v = byslug.get(e.item.slug)
+    e.resolve(v ? { ...v, findings: asFindings(v.findings) } : null)
+  }
+}
+
+// Runs when no started light item is still on its way to its first inspection. Items that
+// would be alone, or that use a different inspector, get null and inspect themselves.
+function flushSharedInspection() {
+  if (sharedPool.pending > 0 || !sharedPool.queue.length) return
+  const queue = sharedPool.queue.splice(0)
+  const groups = new Map()
+  for (const e of queue) {
+    const key = stationOf(e.item) + '|' + routeFor(e.item).inspector
+    groups.set(key, [...(groups.get(key) || []), e])
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) group[0].resolve(null)
+    else runSharedInspection(group)
+  }
+}
+
 async function runItem(item, promises) {
   // Yield one turn so every item's promise is registered in `promises` before any
   // dependency lookup below runs. The dispatch loop that populates `promises` is
@@ -1550,6 +1627,17 @@ async function runItem(item, promises) {
   // A job item runs through its proxy, not the cook ladder below.
   if (isProxyItem(item)) return runProxyItem(item)
 
+  // A light item counts as on its way to a shared inspection from the moment it gets a cook
+  // slot until it joins one or ends. Items still queued for a slot are not waited on.
+  const sharedEligible = sharesInspection(item)
+  let sharedHeld = false
+  const sharedRelease = () => {
+    if (!sharedHeld) return
+    sharedHeld = false
+    sharedPool.pending -= 1
+    flushSharedInspection()
+  }
+
   const workspace = makeWorkspace(item)
   const worktreePath = workspace.path
   const branch = workspace.branch
@@ -1568,6 +1656,7 @@ async function runItem(item, promises) {
   let reconstructed = []
 
   for (let i = 0; i < ladder.length; i += 1) {
+    if (i > 0) sharedRelease()
     // The breaker can trip while this item is mid-ladder (its own attempt, or a sibling's).
     // Once it has, every further rung reproduces the same unretryable failure, so stop here
     // instead of burning the rest of the ladder.
@@ -1621,6 +1710,10 @@ async function runItem(item, promises) {
       break
     }
     await acquireCookSlot()
+    if (i === 0 && sharedEligible) {
+      sharedHeld = true
+      sharedPool.pending += 1
+    }
     let cookResult
     try {
       cookResult = await guarded(`cook:${item.slug}:${i}`, () => structuredAgent(
@@ -1729,7 +1822,15 @@ async function runItem(item, promises) {
     }
 
     blog('inspector', `inspect ${item.slug}: attempt ${i + 1}`)
-    let verdictResult = await inspect(`inspect:${item.slug}:${i}`, '')
+    let verdictResult = null
+    if (sharedHeld && i === 0) {
+      verdictResult = await new Promise((resolve) => {
+        sharedPool.queue.push({ item, worktreePath, branch, reportPath, verdictPath, resolve })
+        sharedRelease()
+      })
+      if (!verdictResult) blog('inspector', `no shared verdict for ${item.slug}: inspecting it on its own`)
+    }
+    if (!verdictResult) verdictResult = await inspect(`inspect:${item.slug}:${i}`, '')
 
     if (!verdictResult) {
       attempts.push({ agentType, result: 'failed', cause: 'no-result' })
@@ -1851,6 +1952,7 @@ async function runItem(item, promises) {
     break
   }
 
+  sharedRelease()
   if (!status) {
     recordLadderExhaust(item.slug)
     status = 'blocked'

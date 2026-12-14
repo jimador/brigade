@@ -76,6 +76,25 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.61.0
+
+- touches: none
+- what (cook ladder): every tier sends a first attempt to the standard cook. Three-star escalates
+  sooner: its retry after an inspector FAIL and its last rung go to the heavy cook. Packets
+  flagged heavy still start heavy, and `policy.heavyFirst: true` restores the all-heavy ladder.
+- what (planner context): `policy.plannerContextBudget` (default 120000 tokens) sets when a
+  planner writes `state/planner.md` and resumes in a fresh session. `brigade-status` prints the
+  session's context size from the new `brigade-context` script, and doctor checks the key.
+- what (fewer agents): docs-only, test-only and config-only items of one wave share one
+  inspector dispatch, with a verdict each. The red team runs one find and one verify round, and a
+  second only after the verify round confirms an error.
+- what (scripts): `brigade-wait` waits in one call for a PR's checks, a run, a file, a lock or a
+  job. `brigade-run-quiet` keeps a command's output in a file and prints the exit code, the
+  failures and the tail. `brigade-usage` reports cost by session, agent type and model, and the
+  retro analyst includes the dish's cost.
+- what (rules): never wait by taking turns or spawn an agent to poll; cooks, inspectors and scouts
+  keep build output in a file and read only failures and the summary.
+
 ### 0.60.0
 
 - touches: roadmaps

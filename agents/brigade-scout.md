@@ -22,8 +22,11 @@ path to write your brief.
 ## How to work
 
 1. Write a skeleton brief to the given path within your first 10 tool calls: the frontmatter, the question, and every body section holding what you know so far or "not yet read". Then refine it in place as you read. A scout that runs out of turns with no file loses its whole run; a rough brief on disk does not.
-2. Search before you read (`Grep`/`Glob` to locate, then read only what's relevant). Skim
+2. Search before you read (`Grep`/`Glob` to locate, then read only what's relevant, in line
+   ranges for large files; read the files the question names first). Skim
    with purpose; you are answering the question, not touring the repo.
+   When you run a build or test, run it once with output in a file and the exit code printed,
+   and read failures and the summary only, never a whole log or a pipe's exit status.
 3. Prefer primary evidence: the actual signatures, the actual test command from
    `package.json`/CI config, the actual call sites — not inference. When the question is what
    FORMAT something must take to pass a repo gate (spec conventions, schema review, lint-like

@@ -189,7 +189,8 @@ folder sits at `<roadmap_dir>/<slug>/`. See [Roadmaps](roadmap.md).
     "scoutCap": null,
     "planCheck": null,
     "retro": null,
-    "heavyShareWarn": 0.2
+    "heavyShareWarn": 0.2,
+    "plannerContextBudget": 120000
   }
 }
 ```
@@ -201,8 +202,14 @@ expensive.
 - `scoutCap`: the most scouts dispatched per research round.
 - `planCheck`: `always`, `triggers` or `never`.
 - `retro`: how often the analyst pass runs.
+- `heavyFirst`: `true` sends every first attempt to the heavy cook, the old three-star ladder.
+  Unset or `false` cooks first on the standard cook at every tier, and three-star retries on
+  the heavy cook.
 - `heavyShareWarn`: the share of `heavy` items above which the decomposition is probably
   too coarse.
+- `plannerContextBudget`: the context size, in tokens, past which a planner finishes its wave,
+  writes `state/planner.md` and resumes in a fresh session. A whole number from 20000 to 200000.
+  `brigade-status` prints the session's size and a nudge once it is over.
 
 ## Agents per role
 
@@ -234,9 +241,9 @@ The tier still sets the escalation ladder; these keys only decide which agent fi
 
 | Key | Rung | Default |
 | --- | --- | --- |
-| `cook` | first attempt at two-star and one-star | `brigade:brigade-cook` |
+| `cook` | first attempt at every tier | `brigade:brigade-cook` |
 | `cookRetry` | retry after an inspector FAIL at two-star and one-star | the same agent as `cook` |
-| `cookHeavy` | the heavy rung everywhere, and every three-star attempt | `brigade:brigade-cook-heavy` |
+| `cookHeavy` | the heavy rung everywhere, the three-star rework attempts, and every attempt when `policy.heavyFirst` is true | `brigade:brigade-cook-heavy` |
 
 The `models.busser` key picks the agent for the cleanup role; `null` keeps `brigade:brigade-busser`. The busser is not in any tier ladder.
 
@@ -249,8 +256,8 @@ The `models.busser` key picks the agent for the cleanup role; `null` keeps `brig
 A kind routes to a proxy when its `agent` is `brigade:brigade-proxy` (or its heavy rung is `brigade:brigade-proxy-heavy`); `models.proxy` and `models.proxyHeavy` then pick the agent that fills each rung. A proxy only measures against its recipe's thresholds, so it may run on haiku; it never fills a reviewer role.
 
 Point `cookRetry` at a stronger agent to make the retry rung a real escalation instead of a
-second roll of the same dice. The three-star ladder is heavy attempts only and ignores `cook`
-and `cookRetry`.
+second roll of the same dice. The three-star ladder is `cook`, then `cookHeavy` twice, so it ignores `cookRetry`; pointing
+`cook` at a cheap model makes every first attempt cheap at every tier.
 
 Every verdict comes from a sonnet-class or stronger reviewer. `doctor` rejects a haiku-class
 name in `models.inspector`, and a `brigade:<name>` agent whose agent file sets `model: haiku`.

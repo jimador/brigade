@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// brigade-context: how big this session's context is right now, and whether it has passed the
+// planner's budget (policy.plannerContextBudget, in tokens).
+//
+// It reads the session transcript, a JSONL file Claude Code keeps under its projects folder, and
+// takes the usage on the last assistant message: input plus cache reads plus cache writes is the
+// context the next turn starts from. Subagent turns are skipped. When nothing can be found, it
+// prints nothing and exits 0, so a caller never has to guard it.
+//
+//   brigade-context [--transcript <file>] [--project <dir>] [--budget <tokens>]
+//
+// Without --transcript it takes BRIGADE_TRANSCRIPT_PATH, then the newest transcript for the
+// project folder under CLAUDE_CONFIG_DIR (default ~/.claude). The project is BRIGADE_PROJECT_DIR,
+// then --project, then the current directory. Without --budget it asks
+// brigade-config, falling back to 120000.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const DEFAULT_BUDGET = 120000
+const TAIL_BYTES = 512 * 1024
+
+function arg(name) {
+  const i = process.argv.indexOf(name)
+  return i > 0 ? process.argv[i + 1] : undefined
+}
+
+// Claude Code names a project's transcript folder after its path, with every character that is
+// not a letter or digit turned into -.
+function projectFolderName(cwd) {
+  return cwd.replace(/[^A-Za-z0-9]/g, '-')
+}
+
+function newestTranscript(cwd) {
+  const base = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
+  const dir = path.join(base, 'projects', projectFolderName(cwd))
+  let best = null
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.jsonl')) continue
+    const file = path.join(dir, name)
+    const m = fs.statSync(file).mtimeMs
+    if (!best || m > best.m) best = { file, m }
+  }
+  return best && best.file
+}
+
+// The context size at the last main-session assistant turn, or null when the tail has none.
+function contextTokens(file) {
+  const size = fs.statSync(file).size
+  const fd = fs.openSync(file, 'r')
+  const len = Math.min(size, TAIL_BYTES)
+  const buf = Buffer.alloc(len)
+  fs.readSync(fd, buf, 0, len, size - len)
+  fs.closeSync(fd)
+  const lines = buf.toString('utf8').split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let row
+    try { row = JSON.parse(lines[i]) } catch { continue }
+    if (!row || row.type !== 'assistant' || row.isSidechain) continue
+    const u = row.message && row.message.usage
+    if (!u) continue
+    const n = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
+    if (n > 0) return n
+  }
+  return null
+}
+
+function budget() {
+  const given = Number(arg('--budget'))
+  if (Number.isInteger(given) && given > 0) return given
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    const r = spawnSync(path.join(here, 'brigade-config'), ['get', 'policy.plannerContextBudget'], { encoding: 'utf8', timeout: 5000 })
+    const n = Number((r.stdout || '').trim())
+    if (Number.isInteger(n) && n > 0) return n
+  } catch {}
+  return DEFAULT_BUDGET
+}
+
+const k = (n) => Math.round(n / 1000) + 'k'
+
+try {
+  const project = process.env.BRIGADE_PROJECT_DIR || arg('--project') || process.cwd()
+  const file = arg('--transcript') || process.env.BRIGADE_TRANSCRIPT_PATH || newestTranscript(project)
+  const tokens = file ? contextTokens(file) : null
+  if (tokens) {
+    const limit = budget()
+    console.log(`context: ~${k(tokens)} tokens (planner budget ${k(limit)})`)
+    if (tokens > limit) {
+      console.log('over budget: finish the current wave, write state/planner.md, then stop at the next checkpoint and resume in a fresh session. Never run a planner past about 200k.')
+    }
+  }
+} catch {}

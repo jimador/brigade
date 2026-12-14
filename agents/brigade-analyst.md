@@ -65,10 +65,14 @@ the duties in the Intensive mode section.
   dropped.
 - **Gate honesty** — reports with weak/missing evidence that still advanced; verdicts
   that PASSed something a later stage caught.
+- **Cost**: run `brigade-usage --since <dish start> --cwd <repo> --json` for the whole window, planner included, and `brigade-usage --dish <dish-slug> --since <dish start> --json` for the dish's own agents (the script sits
+  in the helpers directory the session-start state names) and put the dish's total (an estimate: say so), its split by
+  agent type and by model, and its priciest session in the scorecard. `--dish` matches the slug as a whole folder name or a `.brigade/dishes/<slug>` mention in the first prompt; if the filter matches nothing, say so rather than guessing a total. It
+  is observation, not a verdict: name a cost driver only when an artifact backs it.
 - **Attempts per landed item** — for items that reached `done`, count every attempt in PLAN.md
   and break the counts down by `model`. Escalations count (`trigger: escalation`, with its
-  `reason`), and so do answer-retries. No price weighting: no artifact records tokens or
-  dollars. Name the item with the most attempts and what its extra attempts bought.
+  `reason`), and so do answer-retries. No price weighting here: the dish artifacts record no tokens or
+  dollars (the Cost line below comes from the transcripts). Name the item with the most attempts and what its extra attempts bought.
 - **Overrun rate** — cooks: attempts with `cause: turn-limit` or `cause: wrap-up` over all cook
   attempts (PLAN.md attempts record cook dispatches only). Other roles, scouts and inspectors
   included: a count, not a rate, because no artifact counts their dispatches. Read

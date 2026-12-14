@@ -13,6 +13,7 @@ Read when: before pre-flight, when a ledger returns, and when resuming mid-execu
 - Jobs run by a proxy
 - Landing, worktrees, and working memory
 - Resource leases
+- Waiting and quiet output
 - Resuming mid-execute
 - Complete when
 
@@ -60,7 +61,7 @@ cook/inspect/land loop. Invoke the Workflow tool by name, `name: "brigade:brigad
 the same as research — never by `scriptPath`, which the tool rejects for plugin-cache
 files — with args (may arrive as a JSON string): `{ dishDir, repoRoot, now, tier, deliverySlug, deliveryBranch, gate: [],
 maxParallel, overrides, promptOverrides, writing, validator, busser: true, eventLog: true, station, stations, items: [{slug, status, dependsOn: [],
-heavy, kind, station, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
+heavy, kind, station, files, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
 the session-start state names; pass it every time, since workflow agents often have no
 `CLAUDE_PLUGIN_ROOT`. `packet` is the item's full, standalone work-packet text; `gate` is the repo's
 verification gate commands (resolved `gate` wins over `.brigade/config.md`); `overrides` is
@@ -72,6 +73,13 @@ an absolute path, so worktrees land where the operator configured them; `promptO
 `brigade-config writing --json`, which hands each cook and inspector its writing rules. When
 building `items` from PLAN.md, map frontmatter `depends_on` → `dependsOn` (the script also
 accepts `depends_on` as an alias), and copy each item's `kind` when it has one.
+
+Copy each item's packet `files` list into `files` too. Items whose files are all docs (markdown,
+text, `docs/`), tests (`test/`, `*.test.*`, names with `Test`) or config (json, yaml, toml,
+properties, dotfiles) share one inspector dispatch once they have all finished cooking, instead of
+one inspector each. The inspector still writes one verdict file per item and returns one verdict
+each, so a FAIL sends only that item to rework. Code items, heavy items, reworks and an item with
+no `files` keep their own inspector.
 
 An item with a `kind` is cooked by that kind's agent and checked against that kind's gate, which
 the inspector is shown too; a kind with no gate of its own runs the repo gate. An item with no
@@ -339,6 +347,20 @@ carries its `res-acquire` and `res-release` lines, so other dishes see the hold.
 
 Before re-invoking after a crash, run `res-status`; a hold whose run is `exited` or `dead`
 goes with `res-break --dead`, and an `unknown` one goes to the operator.
+
+## Waiting and quiet output
+
+Never wait by taking turns, and never spawn an agent to poll: every turn re-reads the whole
+conversation. Wait in one blocking call, which prints a single summary line:
+
+- `brigade-wait pr <number>` waits for a PR's checks, `brigade-wait run <id>` for a workflow run.
+- `brigade-wait file <path>` waits for a file to appear, `brigade-wait lock <path>` for a lock file
+  or folder to go away, `brigade-wait job <run-dir>` for a heavy run's `exit` file.
+- `--timeout` defaults to 30 minutes. Exit 0 is success, 1 a failed finish, 124 a timeout.
+
+Run builds and tests once per change with `brigade-run-quiet -- <cmd>`: the whole output goes to a
+log file, you see the exit code, the failure lines and a short tail, and its exit code is the
+command's own. Read the log by range when the summary is not enough; never paste a whole log.
 
 ## Resuming mid-execute
 

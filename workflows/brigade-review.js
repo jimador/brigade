@@ -9,8 +9,13 @@ export const meta = {
 
 const HEAVY_ATTEMPTS = ['brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy']
 
+// Three-star starts on the cheap cook like every other tier, then escalates sooner: its
+// retry after an inspector FAIL already goes to the heavy cook. `policy.heavyFirst: true`
+// swaps any tier's ladder for HEAVY_ATTEMPTS, the old all-heavy three-star ladder.
+const THREE_STAR_ATTEMPTS = ['brigade:brigade-cook', 'brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy']
+
 const BRIGADE_TIERS = {
-  'three-star': { attempts: HEAVY_ATTEMPTS, scoutCap: 6, planCheck: 'always', retro: 'every-dish-intensive+every-10-items' },
+  'three-star': { attempts: THREE_STAR_ATTEMPTS, scoutCap: 6, planCheck: 'always', retro: 'every-dish-intensive+every-10-items' },
   'two-star':   { attempts: ['brigade:brigade-cook', 'brigade:brigade-cook', 'brigade:brigade-cook-heavy'], scoutCap: 4, planCheck: 'triggers', retro: 'every-dish' },
   'one-star':   { attempts: ['brigade:brigade-cook', 'brigade:brigade-cook', 'brigade:brigade-cook-heavy'], scoutCap: 2, planCheck: 'never', retro: 'every-3rd-dish' },
 }
@@ -65,17 +70,18 @@ function resolvePolicy(tier, overrides) {
   const retryAgent = models.cookRetry || agentFor('cook')
   // Each rung of the ladder resolves through its role: the first cheap rung is the
   // first attempt (`cook`), every later cheap rung is a retry (`cookRetry`), and the
-  // heavy rung is `cookHeavy`. The three-star ladder has no cheap rungs, so it is
-  // untouched by `cook` and `cookRetry`.
+  // heavy rung is `cookHeavy`. Three-star has one cheap rung, so `cookRetry` only matters
+  // at two-star and one-star. `policy.heavyFirst` replaces the ladder with heavy rungs only.
+  const policy = o.policy || {}
+  const heavyFirst = policy.heavyFirst === true
   let cheapRungs = 0
-  const attempts = (base.attempts || []).map((agentType) => {
+  const attempts = (heavyFirst ? HEAVY_ATTEMPTS : base.attempts || []).map((agentType) => {
     if (agentType === DEFAULT_AGENTS.cookHeavy) return agentFor('cookHeavy')
     if (agentType === DEFAULT_AGENTS.cook) return cheapRungs++ === 0 ? agentFor('cook') : retryAgent
     return agentType
   })
   const heavyAttempts = HEAVY_ATTEMPTS.map(() => agentFor('cookHeavy'))
-  const kinds = resolveKinds(o.kinds, base, agentFor, retryAgent)
-  const policy = o.policy || {}
+  const kinds = resolveKinds(o.kinds, base, agentFor, retryAgent, heavyFirst)
   const breaker = o.circuitBreaker || {}
   return {
     attempts,
@@ -113,7 +119,7 @@ function resolvePolicy(tier, overrides) {
 // own `ladder` (agent names, cheapest first) replaces the tier ladder for that kind only, and
 // `heavy: true` starts its items on the heavy ladder. `gate` is null when the kind names none,
 // so the caller can fall back to the station's gate and then the dish's.
-function resolveKinds(raw, base, agentFor, retryAgent) {
+function resolveKinds(raw, base, agentFor, retryAgent, heavyFirst) {
   const list = Array.isArray(raw) ? raw : []
   const named = (v) => (typeof v === 'string' && v ? v : null)
   const kinds = {}
@@ -127,7 +133,7 @@ function resolveKinds(raw, base, agentFor, retryAgent) {
     // The same rung mapping as the tier ladder: the first cheap rung cooks, later cheap rungs
     // retry (on the kind's own agent when it names one), the heavy rung is the heavy agent.
     let cheapRungs = 0
-    const attempts = ownLadder || (base.attempts || []).map((agentType) => {
+    const attempts = ownLadder || (heavyFirst ? HEAVY_ATTEMPTS : base.attempts || []).map((agentType) => {
       if (agentType === DEFAULT_AGENTS.cookHeavy) return heavyAgent
       if (agentType === DEFAULT_AGENTS.cook) return cheapRungs++ === 0 ? agent : ownAgent || retryAgent
       return agentType
@@ -347,6 +353,34 @@ const ARGS_REVIEW = {
   required: { repoRoot: 'string', now: 'string', reviewSlug: 'string', input: 'object' },
   optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', mainLine: 'string', boardConfigured: 'boolean', writing: 'any', dishDir: 'string', storeRoot: 'string' },
 }
+
+// Whether a change is docs, tests or config only, judged from the item's file list (the paths
+// or globs its packet owns). An empty or missing list is never light, so unknown work keeps
+// its own inspector. Docs: markdown, rst, txt and adoc files, plus doc-type files (html, images,
+// pdf) under a top-level docs/ folder. Tests: anything under a test, tests, __tests__ or
+// src/test folder, *.test.*, *.spec.* and *_test.* files, and Foo{Test,Tests,IT}.{java,kt}.
+// Config: json, yaml, toml, properties, ini, cfg and editorconfig-style files. Code is never
+// light, so a docs/ package, a script in a dot folder or a class that only has "Test" in its
+// name keeps its own inspector.
+function changeIsLight(files) {
+  if (!Array.isArray(files) || files.length === 0) return false
+  const light = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return false
+    const p = raw.trim().replace(/^\.\//, '').replace(/\/\*\*?$/, '/')
+    const base = p.split('/').filter(Boolean).pop() || ''
+    if (/\.(md|mdx|markdown|txt|rst|adoc)$/i.test(base)) return true
+    if (/^docs\//i.test(p) && /\.(html?|svg|png|jpe?g|gif|pdf)$/i.test(base)) return true
+    if (/(^|\/)(tests?|__tests__)\//i.test(p)) return true
+    if (/\.(test|spec)\.[^/]+$/i.test(base) || /_test\.[^/]+$/i.test(base) || /^[A-Za-z0-9_]+(Tests?|IT)\.(java|kt)$/.test(base)) return true
+    if (/\.(json|ya?ml|toml|properties|ini|cfg|editorconfig)$/i.test(base)) return true
+    if (/^\.(editorconfig|gitignore|gitattributes|npmrc|nvmrc|dockerignore|prettierrc|eslintrc|babelrc)$/.test(base)) return true
+    return false
+  }
+  return files.every(light)
+}
+
+// What a shared inspection returns: one verdict per item, each with the item's slug.
+const SCHEMA_BATCH_VERDICT_RETURN = { type: 'object', required: ['verdicts'], properties: { verdicts: { type: 'array', items: { type: 'object', required: ['slug', 'verdict', 'verdictPath', 'trivialOnly', 'findings'], properties: { slug: { type: 'string' }, verdict: { enum: ['PASS', 'FAIL'] }, verdictPath: { type: 'string' }, trivialOnly: { type: 'boolean' }, findings: { type: 'array', items: { type: 'object', required: ['id', 'severity', 'location', 'summary'], properties: { id: { type: 'string' }, severity: { enum: ['blocking', 'high', 'medium', 'low'] }, location: { type: 'string' }, summary: { type: 'string' } } } }, verdictDoc: { type: 'string' } } } } } }
 
 const SCHEMA_BRIEF_RETURN = { type: 'object', required: ['answer', 'confidence', 'briefPath'], properties: { answer: { type: 'string' }, confidence: { enum: ['high', 'medium', 'low'] }, briefPath: { type: 'string' }, notVerified: { type: 'string' }, briefDoc: { type: 'string' } } }
 

@@ -10,7 +10,8 @@
     "scoutCap": null,
     "planCheck": null,
     "retro": null,
-    "heavyShareWarn": 0.2
+    "heavyShareWarn": 0.2,
+    "plannerContextBudget": 120000
   },
   "models": {
     "scout": null,

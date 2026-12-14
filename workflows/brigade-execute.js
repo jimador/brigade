@@ -9,8 +9,13 @@ export const meta = {
 
 const HEAVY_ATTEMPTS = ['brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy']
 
+// Three-star starts on the cheap cook like every other tier, then escalates sooner: its
+// retry after an inspector FAIL already goes to the heavy cook. `policy.heavyFirst: true`
+// swaps any tier's ladder for HEAVY_ATTEMPTS, the old all-heavy three-star ladder.
+const THREE_STAR_ATTEMPTS = ['brigade:brigade-cook', 'brigade:brigade-cook-heavy', 'brigade:brigade-cook-heavy']
+
 const BRIGADE_TIERS = {
-  'three-star': { attempts: HEAVY_ATTEMPTS, scoutCap: 6, planCheck: 'always', retro: 'every-dish-intensive+every-10-items' },
+  'three-star': { attempts: THREE_STAR_ATTEMPTS, scoutCap: 6, planCheck: 'always', retro: 'every-dish-intensive+every-10-items' },
   'two-star':   { attempts: ['brigade:brigade-cook', 'brigade:brigade-cook', 'brigade:brigade-cook-heavy'], scoutCap: 4, planCheck: 'triggers', retro: 'every-dish' },
   'one-star':   { attempts: ['brigade:brigade-cook', 'brigade:brigade-cook', 'brigade:brigade-cook-heavy'], scoutCap: 2, planCheck: 'never', retro: 'every-3rd-dish' },
 }
@@ -65,17 +70,18 @@ function resolvePolicy(tier, overrides) {
   const retryAgent = models.cookRetry || agentFor('cook')
   // Each rung of the ladder resolves through its role: the first cheap rung is the
   // first attempt (`cook`), every later cheap rung is a retry (`cookRetry`), and the
-  // heavy rung is `cookHeavy`. The three-star ladder has no cheap rungs, so it is
-  // untouched by `cook` and `cookRetry`.
+  // heavy rung is `cookHeavy`. Three-star has one cheap rung, so `cookRetry` only matters
+  // at two-star and one-star. `policy.heavyFirst` replaces the ladder with heavy rungs only.
+  const policy = o.policy || {}
+  const heavyFirst = policy.heavyFirst === true
   let cheapRungs = 0
-  const attempts = (base.attempts || []).map((agentType) => {
+  const attempts = (heavyFirst ? HEAVY_ATTEMPTS : base.attempts || []).map((agentType) => {
     if (agentType === DEFAULT_AGENTS.cookHeavy) return agentFor('cookHeavy')
     if (agentType === DEFAULT_AGENTS.cook) return cheapRungs++ === 0 ? agentFor('cook') : retryAgent
     return agentType
   })
   const heavyAttempts = HEAVY_ATTEMPTS.map(() => agentFor('cookHeavy'))
-  const kinds = resolveKinds(o.kinds, base, agentFor, retryAgent)
-  const policy = o.policy || {}
+  const kinds = resolveKinds(o.kinds, base, agentFor, retryAgent, heavyFirst)
   const breaker = o.circuitBreaker || {}
   return {
     attempts,
@@ -113,7 +119,7 @@ function resolvePolicy(tier, overrides) {
 // own `ladder` (agent names, cheapest first) replaces the tier ladder for that kind only, and
 // `heavy: true` starts its items on the heavy ladder. `gate` is null when the kind names none,
 // so the caller can fall back to the station's gate and then the dish's.
-function resolveKinds(raw, base, agentFor, retryAgent) {
+function resolveKinds(raw, base, agentFor, retryAgent, heavyFirst) {
   const list = Array.isArray(raw) ? raw : []
   const named = (v) => (typeof v === 'string' && v ? v : null)
   const kinds = {}
@@ -127,7 +133,7 @@ function resolveKinds(raw, base, agentFor, retryAgent) {
     // The same rung mapping as the tier ladder: the first cheap rung cooks, later cheap rungs
     // retry (on the kind's own agent when it names one), the heavy rung is the heavy agent.
     let cheapRungs = 0
-    const attempts = ownLadder || (base.attempts || []).map((agentType) => {
+    const attempts = ownLadder || (heavyFirst ? HEAVY_ATTEMPTS : base.attempts || []).map((agentType) => {
       if (agentType === DEFAULT_AGENTS.cookHeavy) return heavyAgent
       if (agentType === DEFAULT_AGENTS.cook) return cheapRungs++ === 0 ? agent : ownAgent || retryAgent
       return agentType
@@ -347,6 +353,34 @@ const ARGS_REVIEW = {
   required: { repoRoot: 'string', now: 'string', reviewSlug: 'string', input: 'object' },
   optional: { tier: 'string', overrides: 'object', promptOverrides: 'object', mainLine: 'string', boardConfigured: 'boolean', writing: 'any', dishDir: 'string', storeRoot: 'string' },
 }
+
+// Whether a change is docs, tests or config only, judged from the item's file list (the paths
+// or globs its packet owns). An empty or missing list is never light, so unknown work keeps
+// its own inspector. Docs: markdown, rst, txt and adoc files, plus doc-type files (html, images,
+// pdf) under a top-level docs/ folder. Tests: anything under a test, tests, __tests__ or
+// src/test folder, *.test.*, *.spec.* and *_test.* files, and Foo{Test,Tests,IT}.{java,kt}.
+// Config: json, yaml, toml, properties, ini, cfg and editorconfig-style files. Code is never
+// light, so a docs/ package, a script in a dot folder or a class that only has "Test" in its
+// name keeps its own inspector.
+function changeIsLight(files) {
+  if (!Array.isArray(files) || files.length === 0) return false
+  const light = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return false
+    const p = raw.trim().replace(/^\.\//, '').replace(/\/\*\*?$/, '/')
+    const base = p.split('/').filter(Boolean).pop() || ''
+    if (/\.(md|mdx|markdown|txt|rst|adoc)$/i.test(base)) return true
+    if (/^docs\//i.test(p) && /\.(html?|svg|png|jpe?g|gif|pdf)$/i.test(base)) return true
+    if (/(^|\/)(tests?|__tests__)\//i.test(p)) return true
+    if (/\.(test|spec)\.[^/]+$/i.test(base) || /_test\.[^/]+$/i.test(base) || /^[A-Za-z0-9_]+(Tests?|IT)\.(java|kt)$/.test(base)) return true
+    if (/\.(json|ya?ml|toml|properties|ini|cfg|editorconfig)$/i.test(base)) return true
+    if (/^\.(editorconfig|gitignore|gitattributes|npmrc|nvmrc|dockerignore|prettierrc|eslintrc|babelrc)$/.test(base)) return true
+    return false
+  }
+  return files.every(light)
+}
+
+// What a shared inspection returns: one verdict per item, each with the item's slug.
+const SCHEMA_BATCH_VERDICT_RETURN = { type: 'object', required: ['verdicts'], properties: { verdicts: { type: 'array', items: { type: 'object', required: ['slug', 'verdict', 'verdictPath', 'trivialOnly', 'findings'], properties: { slug: { type: 'string' }, verdict: { enum: ['PASS', 'FAIL'] }, verdictPath: { type: 'string' }, trivialOnly: { type: 'boolean' }, findings: { type: 'array', items: { type: 'object', required: ['id', 'severity', 'location', 'summary'], properties: { id: { type: 'string' }, severity: { enum: ['blocking', 'high', 'medium', 'low'] }, location: { type: 'string' }, summary: { type: 'string' } } } }, verdictDoc: { type: 'string' } } } } } }
 
 const SCHEMA_BRIEF_RETURN = { type: 'object', required: ['answer', 'confidence', 'briefPath'], properties: { answer: { type: 'string' }, confidence: { enum: ['high', 'medium', 'low'] }, briefPath: { type: 'string' }, notVerified: { type: 'string' }, briefDoc: { type: 'string' } } }
 
@@ -2109,6 +2143,83 @@ const landThenPromote = async (land, item, review) => {
 // The block execute returns; absent when no item compared, so every other run reads as before.
 const championReviewSummary = () => (CHAMPION_REVIEW.length ? { champion_review: CHAMPION_REVIEW.slice() } : {})
 
+// ---- Shared inspection ----
+//
+// Items whose files are all docs, tests or config share one inspector dispatch instead of one
+// each. A light item that has finished cooking waits at its first inspection only for light
+// siblings that are cooking right now (they hold a cook slot); siblings still queued for a slot
+// or a dependency never hold it up. When the last cooking sibling arrives or ends, the waiting
+// ones are reviewed together, grouped by station and inspector agent.
+// Each item still gets its own verdict file and verdict, so a FAIL sends only that item to
+// rework. Reworks, redo inspections and code items always use their own inspector.
+const sharedPool = { pending: 0, queue: [], batches: 0 }
+
+const startsHeavy = (item) => {
+  const kind = item.kind != null ? (policyFor(stationOf(item)) || POLICY).kinds[item.kind] : null
+  return !!(kind && kind.startHeavy)
+}
+
+const sharesInspection = (item) => !item.heavy && !startsHeavy(item) && !item.champion && !isProxyItem(item) && changeIsLight(item.files)
+
+const sharedInspectionPrompt = (entries) => `You are the Inspector reviewing ${entries.length} cooked work packets in ONE pass. Each is a docs, test or config only change. Review every item on its own merits against its own packet and worktree: one item's FAIL never changes another's verdict, and findings belong to the item they are about.
+
+${entries.map((e, n) => `=== ITEM ${n + 1}: ${e.item.slug} ===
+${stationLine(e.item)}
+WORKTREE: ${e.worktreePath}
+Branch: ${e.branch}
+Cook's report: ${e.reportPath}
+FIRST verify that report file exists with doc: report frontmatter (head -3 it). Missing file or wrong doc type = automatic FAIL for this item with a blocking finding (id A0, location: the missing path).
+Write this item's verdict to: ${e.verdictPath}
+
+Verification gate the cook should have run:
+${gateBlock(e.item)}
+
+THE PACKET:
+
+${e.item.packet}${pluginRootNote(e.item)}`).join('\n\n')}
+
+Repo root: ${A.repoRoot}
+Stamp for verdict frontmatter (created:): ${A.now}
+
+Write one verdict file per item, at the path named in its section, each following the schema below
+(the item field is that item's slug). Rule PASS or FAIL with severity-ranked findings per item.
+You never implement fixes and never edit any file in a worktree. When you return, give one entry
+per item in verdicts: its slug and the exact full text of the verdict file you wrote (or tried to
+write), frontmatter included, in verdictDoc.
+
+Verdict schema (follow this shape exactly):
+${MD_SCHEMA_BLOCKS.verdict}
+`
+
+async function runSharedInspection(entries) {
+  const out = await guarded(`inspect-batch:${++sharedPool.batches}`, () => structuredAgent(
+    withWritingRules(withPromptOverrides(sharedInspectionPrompt(entries), extrasFor(entries[0].item).inspector), WRITING, 'verdict'),
+    { label: `inspect-batch:${sharedPool.batches}`, phase: 'Inspect', schema: SCHEMA_BATCH_VERDICT_RETURN, agentType: routeFor(entries[0].item).inspector },
+  ))
+  const byslug = new Map(((out && Array.isArray(out.verdicts)) ? out.verdicts : []).map((v) => [v && v.slug, v]))
+  blog('inspector', `shared inspection of ${entries.map((e) => e.item.slug).join(', ')}: ${out ? 'returned' : 'no result'}`)
+  for (const e of entries) {
+    const v = byslug.get(e.item.slug)
+    e.resolve(v ? { ...v, findings: asFindings(v.findings) } : null)
+  }
+}
+
+// Runs when no started light item is still on its way to its first inspection. Items that
+// would be alone, or that use a different inspector, get null and inspect themselves.
+function flushSharedInspection() {
+  if (sharedPool.pending > 0 || !sharedPool.queue.length) return
+  const queue = sharedPool.queue.splice(0)
+  const groups = new Map()
+  for (const e of queue) {
+    const key = stationOf(e.item) + '|' + routeFor(e.item).inspector
+    groups.set(key, [...(groups.get(key) || []), e])
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) group[0].resolve(null)
+    else runSharedInspection(group)
+  }
+}
+
 async function runItem(item, promises) {
   // Yield one turn so every item's promise is registered in `promises` before any
   // dependency lookup below runs. The dispatch loop that populates `promises` is
@@ -2144,6 +2255,17 @@ async function runItem(item, promises) {
   // A job item runs through its proxy, not the cook ladder below.
   if (isProxyItem(item)) return runProxyItem(item)
 
+  // A light item counts as on its way to a shared inspection from the moment it gets a cook
+  // slot until it joins one or ends. Items still queued for a slot are not waited on.
+  const sharedEligible = sharesInspection(item)
+  let sharedHeld = false
+  const sharedRelease = () => {
+    if (!sharedHeld) return
+    sharedHeld = false
+    sharedPool.pending -= 1
+    flushSharedInspection()
+  }
+
   const workspace = makeWorkspace(item)
   const worktreePath = workspace.path
   const branch = workspace.branch
@@ -2162,6 +2284,7 @@ async function runItem(item, promises) {
   let reconstructed = []
 
   for (let i = 0; i < ladder.length; i += 1) {
+    if (i > 0) sharedRelease()
     // The breaker can trip while this item is mid-ladder (its own attempt, or a sibling's).
     // Once it has, every further rung reproduces the same unretryable failure, so stop here
     // instead of burning the rest of the ladder.
@@ -2215,6 +2338,10 @@ async function runItem(item, promises) {
       break
     }
     await acquireCookSlot()
+    if (i === 0 && sharedEligible) {
+      sharedHeld = true
+      sharedPool.pending += 1
+    }
     let cookResult
     try {
       cookResult = await guarded(`cook:${item.slug}:${i}`, () => structuredAgent(
@@ -2323,7 +2450,15 @@ async function runItem(item, promises) {
     }
 
     blog('inspector', `inspect ${item.slug}: attempt ${i + 1}`)
-    let verdictResult = await inspect(`inspect:${item.slug}:${i}`, '')
+    let verdictResult = null
+    if (sharedHeld && i === 0) {
+      verdictResult = await new Promise((resolve) => {
+        sharedPool.queue.push({ item, worktreePath, branch, reportPath, verdictPath, resolve })
+        sharedRelease()
+      })
+      if (!verdictResult) blog('inspector', `no shared verdict for ${item.slug}: inspecting it on its own`)
+    }
+    if (!verdictResult) verdictResult = await inspect(`inspect:${item.slug}:${i}`, '')
 
     if (!verdictResult) {
       attempts.push({ agentType, result: 'failed', cause: 'no-result' })
@@ -2445,6 +2580,7 @@ async function runItem(item, promises) {
     break
   }
 
+  sharedRelease()
   if (!status) {
     recordLadderExhaust(item.slug)
     status = 'blocked'

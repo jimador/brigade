@@ -242,6 +242,10 @@ export interface Policy {
   planCheck: 'always' | 'triggers' | 'never' | null
   retro: string | boolean | null
   heavyShareWarn: number
+  /** True sends first attempts to the heavy cook at every tier, the old three-star ladder. */
+  heavyFirst?: boolean
+  /** Context size, in tokens, at which a planner finishes its wave, writes its ledger and resumes in a fresh session. A whole number from 20000 to 200000. */
+  plannerContextBudget: number
   [key: string]: unknown
 }
 
