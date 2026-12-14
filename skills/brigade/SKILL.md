@@ -480,7 +480,7 @@ path relative to this skill's directory. The phases above say when to read each 
 | `RETRO.md` | A retro is due, before applying its report, or before a brain upgrade. |
 | `MEMORY.md` | the cook ledger and the Planner's ledger protocols. |
 | `GRAPHITE.md` | Only when repo config enables `graphite_restack` or `graphite_platform`. |
-| `sources/*.md` | Binding a board: `notion`, `clickup`, `local`, `obsidian`, plus `sources/TEMPLATE.md` for a new adapter. |
+| `sources/*.md` | Binding a board: `notion`, `clickup`, `local`, `obsidian`, `github`, plus `sources/TEMPLATE.md` for a new adapter. |
 | `../groom/SKILL.md` | Whole-board work, tickets that predate brigade. |
 | `../../CONNECTORS.md` | The connector categories brigade binds to. |
 

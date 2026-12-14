@@ -5,9 +5,9 @@
 
 ## Source
 
-- source: obsidian          # notion | clickup | local | obsidian — matches a file in sources/
-- transport: fs             # mcp (session's MCP server) | curl (REST + token) | fs (local/obsidian)
-- database_id: <uuid-or-path>  # notion: database; clickup: list_id; local/obsidian: board_dir path
+- source: obsidian          # notion | clickup | local | obsidian | github — matches a file in sources/
+- transport: fs             # mcp (session's MCP server) | curl (REST + token) | gh (GitHub CLI) | fs (local/obsidian)
+- database_id: <uuid-or-path>  # notion: database; clickup: list_id; github: owner/repo; local/obsidian: board_dir path
 - workspace_id: <id>        # optional; when set with obsidian, list across tickets/<id>/* boards
 - team_id: <id>             # clickup only
 - user_id: <uuid>           # HUMAN operator on mcp/curl sources

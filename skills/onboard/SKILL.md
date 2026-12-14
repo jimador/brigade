@@ -69,7 +69,7 @@ whether to write them to `.gitignore` as the store block, so large outputs stay 
 
 Then the board round:
 
-1. Source type (notion/clickup/local/obsidian) and board id or `board_dir` — skip if
+1. Source type (notion/clickup/local/obsidian/github) and board id or `board_dir` — skip if
    `config.md` already has a non-placeholder value.
 2. Operator identity on the source (`user_id` / `user`) — skip if already set.
 3. Status-mapping deviations from the template default (identity mapping) — offer the

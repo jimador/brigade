@@ -34,6 +34,7 @@ packets. The full contract is
 | Obsidian | [`obsidian.md`](../skills/brigade/sources/obsidian.md) | `fs` | The same ops as local, plus vault and workspace conventions |
 | Notion | [`notion.md`](../skills/brigade/sources/notion.md) | `mcp` or `curl` | An MCP server is preferred (no token); otherwise `NOTION_TOKEN` |
 | ClickUp | [`clickup.md`](../skills/brigade/sources/clickup.md) | `mcp` or `curl` | Statuses are per list; onboarding reads them |
+| GitHub Issues | [`github.md`](../skills/brigade/sources/github.md) | `gh` or `mcp` | Uses issues and labels only; no GitHub Projects scope required |
 | Workspaces | [`workspaces.md`](../skills/brigade/sources/workspaces.md) | `fs` | Multi-repo: the session runs in a parent folder that is not a git repo, and members are separate repos |
 
 `/brigade:onboard` picks the source and writes the wiring to `.brigade/config.md`.
