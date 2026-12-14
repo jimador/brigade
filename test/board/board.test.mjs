@@ -34,6 +34,7 @@ test('boardDirFrom accepts the local source too', () => {
 
 test('boardDirFrom is null for a source that is not obsidian or local', () => {
   assert.equal(boardDirFrom(config.replace('source: obsidian', 'source: notion')), null)
+  assert.equal(boardDirFrom(config.replace('source: obsidian', 'source: github')), null)
 })
 
 test('boardDirFrom is null with no database_id line', () => {
