@@ -212,8 +212,8 @@ entries nested under their key or at its indent), and inline fields come in any 
 with one warning, `C1 checks skipped: <first parse error>`, and the plan does not fail on it;
 never indent one item unlike its siblings.
 
-Body sections, in order: `## Dish` (goal + acceptance criteria from the ticket, and
-`### Ticket test plan` when the ticket has one),
+Body sections, in order: `## Dish` (goal + acceptance criteria from the ticket,
+`### Ticket test plan` when the ticket has one, `### Operator rulings` once the operator rules),
 `## Waves` (planned dispatch order), `## Plan-check dispositions` (when a plan check ran),
 `## Parked` (when questions are held), `## PR feedback` (when the dish came back from
 review), `## Follow-ups` (at handoff), then one `## Packet: <slug>` per item (see `packet`) — build dishes only; a `kind: research`
@@ -233,6 +233,14 @@ The ticket's test plan is the first heading of level 2 or 3 whose text is `Valid
 leading space that start with `- ` (with or without a `[ ]` box) or with a number and `.` or
 `)`. The plan must carry exactly that many `TP<k>` lines; a plan with `TP<k>` lines whose
 ticket has no such section fails too.
+
+`### Operator rulings` sits inside `## Dish` once the operator has decided a design question
+during the dish (DECOMPOSE P12). Each ruling is one line, `- [ ] OR<k>. <the ruling>`, in the
+operator's words, numbered from 1. `brigade-validate` checks it as it checks
+`### Ticket test plan`: a line with no `OR<k>.` id or a duplicate id fails, and an id no
+packet's `### Acceptance criteria` names fails at `level: implementation` and warns at
+`level: contracts`. Execute passes the lines to every inspector as `rulings`, and
+`brigade-pr redteam` copies them into the red-team brief.
 
 `## PR feedback` (when a dish comes back from PR review) is a table with columns
 `id | where | ruling | reply`: one row per actionable review comment. `id` is `PR<k>`, unique.
@@ -1226,8 +1234,9 @@ range: main...0123abcdef
 lenses: [correctness, scope]
 ---
 
-Body: the range, the find pass and its lenses, the verify pass's rules and the finding format.
-No required sections and no budget. Authority: the resolved `review.redTeam` config.
+Body: the range, the find pass and its lenses, the verify pass's rules, the finding format, and
+`## Operator rulings` (the `OR<k>` lines of the dish's PLAN.md) when the plan has any. No
+required sections and no budget. Authority: the resolved `review.redTeam` config.
 
 ### `ledger` — cook working memory (`.brigade/dishes/<dish>/state/<item>.md`)
 

@@ -127,7 +127,7 @@ items:
 
 Optional keys include `level` (`contracts` or `implementation`), `kind` (`build` or `research`), `writing` (a writing preset for packet checks) and `intake`. Each item can carry `attempts`, one entry per cook dispatch with model, trigger, result, cause and reason.
 
-Body sections in order: `## Dish` (with `### Ticket test plan` when the ticket has one), `## Waves`, `## Plan-check dispositions`, `## Parked`, `## PR feedback`, `## Follow-ups`, then one `## Packet: <slug>` per item.
+Body sections in order: `## Dish` (with `### Ticket test plan` when the ticket has one and `### Operator rulings` once the operator rules), `## Waves`, `## Plan-check dispositions`, `## Parked`, `## PR feedback`, `## Follow-ups`, then one `## Packet: <slug>` per item.
 
 ## packet
 

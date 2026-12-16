@@ -522,3 +522,24 @@ test('the red-team brief carries frontmatter that brigade-validate accepts', () 
   assert.equal(r.status, 0, r.stdout)
   assert.match(r.stdout, /^ok\s+\S*red-team-brief\.md \(red_team_brief\)$/m, r.stdout)
 })
+
+test('the red-team brief carries the dish plan\'s operator rulings, and only those lines', () => {
+  const { dir } = fixture()
+  const dishDir = path.join(dir, '.brigade', 'dishes', 'dish')
+  fs.mkdirSync(path.join(dishDir, 'reports'), { recursive: true })
+  fs.writeFileSync(path.join(dishDir, 'PLAN.md'), [
+    '## Dish', 'Goal.', '', '### Ticket test plan', '- [ ] TP1. not a ruling', '',
+    '### Operator rulings', '- [ ] OR1. archived records are never re-sent', 'prose under the list', '',
+    '## Packet: widget', '### Operator rulings', '- [ ] OR9. outside the dish section', '',
+  ].join('\n'))
+  const briefFile = path.join(dishDir, 'reports', 'red-team-brief.md')
+  pr(dir, ['redteam', '--brief', briefFile, '--json'], { PATH: stubPath(dir, ['claude']) })
+  const text = fs.readFileSync(briefFile, 'utf8')
+  assert.match(text, /^## Operator rulings$/m)
+  assert.match(text, /^- \[ \] OR1\. archived records are never re-sent$/m)
+  assert.doesNotMatch(text, /TP1|OR9|prose under the list/)
+
+  fs.rmSync(path.join(dishDir, 'PLAN.md'))
+  pr(dir, ['redteam', '--brief', briefFile, '--json'], { PATH: stubPath(dir, ['claude']) })
+  assert.doesNotMatch(fs.readFileSync(briefFile, 'utf8'), /Operator rulings/)
+})

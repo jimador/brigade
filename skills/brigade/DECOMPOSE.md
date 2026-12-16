@@ -141,6 +141,15 @@ scout claim is an inference to re-derive, not a fact to paste.
   performance-relevant runtime setting (a compiler tier, a collector, a heap or pool size) states
   a measured before and after on the product's own hot path; a flag pinned to save 1.18x memory
   ran the hot path 6.9x slower and took five rework steps to undo.
+- **P12 (universal): Every operator ruling is a required test.** When the operator decides a
+  design question during the dish (a checkpoint answer, a contract decision, a reply such as
+  "archived records are never re-sent"), add it at once to `## Dish` under
+  `### Operator rulings` as `- [ ] OR<k>. <the ruling, in the operator's words>`, numbered from 1
+  (`SCHEMAS.md` § plan). At least one packet's acceptance criteria names the id and a test that
+  fails when the ruling is broken; a ruling no test can show names the command or trace that
+  proves it. A reversed ruling is reworded in place, and its test changes in the same edit.
+  Every inspector, the acceptance pass and the red team get the list. A dish shipped code that
+  did what the operator had ruled out, past every item review, and only the red team caught it.
 
 ## D — Shape the DAG
 
@@ -399,8 +408,10 @@ contract items (interfaces, the questions decided, the `## Parked` table, design
 per D12) and get one confirmation before creating branches. When the contracts have merged,
 set `level: implementation`, write the implementation packets, and take one more confirmation
 (item titles, DAG edges, wave layout, heavy flags, plan check verdict if any). A dish with no
-contract item has one level and one checkpoint.
-The plan summary lists the plan's budgets, recipes (path and hash) and disposable caches when it has any.
+contract item has one level and one checkpoint. The plan summary lists the plan's budgets,
+recipes (path and hash) and disposable caches when it has any. Each answer the operator gives
+at a checkpoint becomes an `OR<k>` line and an owning acceptance line (P12) before the next
+packet is written.
 
 For a visual deliverable, get a mock approved before decomposing: real size, beside today's
 render, sizes in numbers; hold any item whose look waits on the operator's pending answer. Two

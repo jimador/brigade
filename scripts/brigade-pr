@@ -587,7 +587,34 @@ pre-existing.
 ${findingFormat(redTeam)}
 
 Severity: ${severities}.
-`
+${plan.rulings.length ? `
+## Operator rulings
+
+The operator decided these during the dish. A change that breaks one is an \`error\`, however
+the code reads otherwise.
+
+${plan.rulings.join('\n')}
+` : ''}`
+}
+
+// The operator's rulings from a dish's PLAN.md: the `- [ ] OR<k>. ...` lines under
+// `### Operator rulings` inside `## Dish`. A missing plan or section gives none.
+function operatorRulings(planPath) {
+  let text
+  try {
+    text = fs.readFileSync(planPath, 'utf8')
+  } catch {
+    return []
+  }
+  const out = []
+  let section = null
+  let sub = null
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith('## ')) { section = line.trim(); sub = null; continue }
+    if (line.startsWith('### ')) { sub = line.trim(); continue }
+    if (section === '## Dish' && sub === '### Operator rulings' && /^- \[[ xX]\] OR\d+\. \S/.test(line)) out.push(line.trim())
+  }
+  return out
 }
 
 function cmdRedteam(root, config, flags, print) {
@@ -638,7 +665,8 @@ function cmdRedteam(root, config, flags, print) {
   if (briefPath) {
     fs.mkdirSync(path.dirname(briefPath), { recursive: true })
     const dish = briefPath.match(/[\\/]\.brigade[\\/]dishes[\\/]([^\\/]+)[\\/]/)
-    fs.writeFileSync(briefPath, brief(redTeam, lenses, { base, head, dish: dish ? dish[1] : null }))
+    const rulings = dish ? operatorRulings(path.join(briefPath.slice(0, dish.index), '.brigade', 'dishes', dish[1], 'PLAN.md')) : []
+    fs.writeFileSync(briefPath, brief(redTeam, lenses, { base, head, dish: dish ? dish[1] : null, rulings }))
   }
   if (flags.json) print(JSON.stringify(doc, null, 2))
   else {

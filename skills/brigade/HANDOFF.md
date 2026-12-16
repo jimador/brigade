@@ -47,12 +47,14 @@ protocol surface (a server, a wire format, a client-facing API) or handles crede
 per-item reviews are blind to properties that span sibling diffs, proven twice and twice more at
 the writer/consumer boundary, and on protocol and credential dishes this review and the red team
 found disjoint defect classes, so neither stands in for the other. Re-measure a measured claim
-after each round's fixes. Its dispatch prompt demands the section 2 evidence table.
+after each round's fixes. Its dispatch prompt demands the section 2 evidence table and lists
+the plan's `OR<k>` operator rulings for it to check the assembled behavior against.
 
 ## 2. The acceptance pass
 
-Build the checklist (one row per acceptance criterion across all items, one row per `TP<k>`
-ticket test plan item by id, plus ticket-level success criteria) and dispatch `brigade-inspector` in Mode 4 with it, the delivery worktree,
+Build the checklist: one row per acceptance criterion across all items, one row per `TP<k>`
+ticket test plan item and per `OR<k>` operator ruling by id, plus the ticket-level success
+criteria. Dispatch `brigade-inspector` in Mode 4 with it, the delivery worktree,
 the gate commands, stage or run instructions when the deliverable runs, the earlier verdicts of
 reworked items (`reports/<item>-verdict-<n>.md`), and the output path
 `reports/acceptance-verdict.md`, and the resolved `rules.verdict` sentences from
@@ -100,6 +102,8 @@ template).
      --brief .brigade/dishes/<slug>/reports/red-team-brief.md --json
    ```
 
+   With the brief under the dish folder, the script copies the plan's `OR<k>` operator rulings
+   into it, and a change that breaks one is an `error`.
    `--author` is the runtime that wrote the code: `claude` here, `codex` in a Codex session.
    The find pass runs in a tool other than the author's and the verify pass in a tool other
    than the find pass's. A tool that is not installed is skipped and the next one in

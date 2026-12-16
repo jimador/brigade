@@ -76,6 +76,21 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.62.0
+
+- touches: dishes
+- what (operator rulings): DECOMPOSE P12. Each design ruling the operator makes during a dish
+  goes into `## Dish` under `### Operator rulings` as `- [ ] OR<k>. <ruling>`, and a packet's
+  acceptance criteria names the id and a test that fails when the ruling is broken.
+  `brigade-validate` checks the ids and their owners as it checks `TP<k>`. Execute takes the
+  lines as `rulings` and puts them in every inspector prompt, `brigade-pr redteam` copies them
+  into the red-team brief, and the acceptance pass rules each one by id.
+- find: open dishes whose PLAN.md records an operator decision (a checkpoint answer, a contract
+  decision, a `## Parked` question the operator answered) and has no `### Operator rulings`.
+- change: copy each decision into `### Operator rulings` in the operator's words, then add an
+  acceptance line naming the id and its test to the packet that owns it. Edit no landed item;
+  a ruling only landed code can show becomes a rework item.
+
 ### 0.61.0
 
 - touches: none
