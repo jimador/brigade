@@ -40,8 +40,8 @@ tracked-tree fidelity only (see Risks).
 
 ## Evidence
 
-`bash docs/design/fleet-agent-servers/transport-proof.sh`, from a clean clone at 4686ea8, exit 0.
-Step 7 numbers belong to that commit and change with every commit.
+`bash docs/design/fleet-agent-servers/transport-proof.sh` from a clean clone at aab8120 (the script's
+last change; later commits touch only this file), exit 0. Step 7 numbers change with every commit.
 
 ```text
 == 1. controller: repo, delivery branch, item worktree, pinned bundle
@@ -77,6 +77,7 @@ ok   patch without --binary: refused, HEAD unchanged, worktree clean
      checks 1 2 3, REFUSED at check 4 (a 'Binary files differ' stub: patch not self-contained)
 ok   stub patch with blobs present: refused, HEAD unchanged, worktree clean
 == 5d. negative: lossy patch that git apply accepts (mode lines and one binary stripped)
+     plain git apply --check accepts it
      checks 1 2 3, REFUSED at check 5 (trial tree e9cf0164415c != resultTree f9cd92aaabbc; worktree untouched)
 ok   lossy patch: refused, HEAD unchanged, worktree clean
 == 5e. negative: requestId from another launch
@@ -100,15 +101,15 @@ ok   refused; nothing committed, staged result and the edit both kept
      checks 1, REFUSED at check 2 (base 34173dd213fe != HEAD 8b81f0ed3a2f)
 ok   untagged commit with the same tree: refused, HEAD unchanged, worktree clean
 == 7. transfer cost for the checkout this script sits in
-     at 4686ea8: 770 commits, 845 tracked files
-     full bundle 4909014 bytes; HEAD~10..HEAD bundle 92875 bytes; last commit's patch 30100 bytes
+     at aab8120: 772 commits, 845 tracked files
+     full bundle 4912435 bytes; HEAD~10..HEAD bundle 88308 bytes; last commit's patch 6929 bytes
 ok   an incremental bundle needs its prerequisite commits; a fresh worker needs the full bundle
 ALL CHECKS PASSED
 ```
 
 ## Sizes
 
-Full bundle 4.9 MB, needed by a fresh worker; last 10 commits 90 KB but unusable on an empty repo;
+Full bundle 4.9 MB, needed by a fresh worker; last 10 commits 88 KB but unusable on an empty repo;
 demo patch 3 KB. About 5 MB a cook is cheap over SSH; incremental bundles can wait.
 
 ## Changes this suggests to result-contract.md
@@ -130,8 +131,7 @@ demo patch 3 KB. About 5 MB a cook is cheap over SSH; incremental bundles can wa
 ## Collaboration
 
 Codex `gpt-6.3-astra` (medium) answered blind, then critiqued the draft (unable to run the script).
-- **Agreed:** lossless at tree level; named ref; guard before check 2; index and HEAD differ;
-  `--whitespace=nowarn`; local blobs let a stub apply.
+- **Agreed:** lossless at tree level; named ref; guard first; `--whitespace=nowarn`; stub risk.
 - **Codex corrected, verified:** trial apply on a temp index (now in `land`); refuse a staged
   resume with other edits (6c); keep scope checks when committing the index whole
   (`brigade-execute.js:407-409`); the commit gate trusts the report (`:397-400`); no_changes
