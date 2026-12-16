@@ -93,7 +93,7 @@ printf 'def hello():\n    return "hi"\n' > "src/new dir/deep/module.py"
 git add -A
 git commit -qm "cook: remote attempt"
 RESULT=$(git rev-parse HEAD) RESULT_TREE=$(git rev-parse 'HEAD^{tree}')
-git diff --summary -M "$BASE" "$RESULT" | sed 's/^/     /'
+git diff --summary -M "$BASE" "$RESULT" | sed 's/^ *//' | paste -d';' - - - | sed 's/;/; /g; s/^/     /'
 
 # ---------------------------------------------------------------- step 3
 step "3. worker: result folder per result-contract.md"
@@ -113,8 +113,7 @@ json.dump({"protocol": 2, "requestId": req, "jobId": "a1b2c3", "worker": "worker
 PY
 }
 make_result "$WRK/result" --binary
-echo "     $(cd "$WRK/result" && echo *)"
-ok "changes.patch $(fsize "$WRK/result/changes.patch") bytes, resultTree $RESULT_TREE"
+ok "$(cd "$WRK/result" && echo *); patch $(fsize "$WRK/result/changes.patch") bytes, resultTree $RESULT_TREE"
 
 # ---------------------------------------------------------------- step 4
 # The controller side. Returns 0 when landed or already landed, 1 when refused.
@@ -243,7 +242,6 @@ expect_refused "corrupted patch" "$WT" "$CTL/run-corrupt" "$REQ"
 step "5c. negative: patch made without --binary (honest manifest, hash matches)"
 WT=$(fresh_wt neg-nobin)
 make_result "$CTL/run-nobin"
-grep -c '^Binary files .* differ$' "$CTL/run-nobin/changes.patch" | sed 's/^/     "Binary files differ" lines: /'
 expect_refused "patch without --binary" "$WT" "$CTL/run-nobin" "$REQ"
 step "5c'. same patch where the controller already holds the new blobs (after step 4)"
 WT=$(shared_wt nobin-shared)
@@ -323,4 +321,4 @@ if git -C "$WORK/inc-clone" fetch -q "$WORK/inc.bundle" HEAD 2>/dev/null; then
 fi
 ok "incremental bundle needs its prerequisite commits; a fresh worker needs the full bundle"
 
-printf '\nALL CHECKS PASSED\n'
+printf 'ALL CHECKS PASSED\n'
