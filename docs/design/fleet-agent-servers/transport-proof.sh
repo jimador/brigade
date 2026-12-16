@@ -95,15 +95,15 @@ ok "$(cd "$WRK/result" && echo *); patch $(fsize "$WRK/result/changes.patch") by
 # contract's check number. Apply flags default to --whitespace=nowarn (step 5f passes none).
 land() { # $1 worktree, $2 result dir, $3 expected requestId, $4 apply flags
   local wt=$1 m=$2/manifest.json p=$2/changes.patch want=$3 flags=${4---whitespace=nowarn}
-  local base rtree trial t="checks" err=$SCRATCH/apply.err idx=$SCRATCH/trial-index
+  local base rtree trial t="checks" err=$SCRATCH/apply.err idx=$SCRATCH/trial-index; AT=
   base=$(json "$m" base.commit) rtree=$(json "$m" resultTree); cd "$wt"
-  no() { say "$t, REFUSED at check $*"; }
+  no() { AT=${1%% *}; say "$t, REFUSED at check $*"; }   # AT: the refusing check, for refused()
   clean() { git diff --quiet "$@" && [ -z "$(git ls-files --others --exclude-standard)" ]; }
   [ "$(json "$m" protocol)" = 2 ] && [ "$(json "$m" requestId)" = "$want" ] || { no "1 (protocol or requestId)"; return 1; }
   t="$t 1"
   # Repeat guard, before check 2 (after the commit HEAD is past base). The request trailer
   # ties the commit to this attempt; tree and parent alone would not (step 6d).
-  if [ "$(git log -1 --format='%(trailers:key=Brigade-Request,valueonly)' | sed '/^$/d')" = "$want" ] &&
+  if git log -1 --format='%(trailers:key=Brigade-Request,valueonly)' | grep -qFx -- "$want" &&
      [ "$(git rev-parse 'HEAD^{tree}')" = "$rtree" ] && [ "$(git rev-parse -q --verify 'HEAD^1' || true)" = "$base" ]; then
     say "$t, HEAD has this request's trailer, parent = base, tree = resultTree: already landed"; return 0
   fi
@@ -137,9 +137,10 @@ land() { # $1 worktree, $2 result dir, $3 expected requestId, $4 apply flags
   [ "$(git rev-parse 'HEAD^{tree}')" = "$rtree" ] || { say "$t, then the committed tree differs"; return 1; }
   say "$t, committed $(git rev-parse --short HEAD), its tree = resultTree"
 }
-refused() { # $1 label, then land args: refusal, no commit, clean worktree
-  local label=$1 before; shift; before=$(git -C "$1" rev-parse HEAD)
+refused() { # $1 label, $2 expected check, then land args: refused there, no commit, clean worktree
+  local label=$1 at=$2 before; shift 2; before=$(git -C "$1" rev-parse HEAD)
   if land "$@"; then die "$label: landed but should be refused"; fi
+  [ "$AT" = "$at" ] || die "$label: refused at check $AT, expected $at"
   [ "$(git -C "$1" rev-parse HEAD)" = "$before" ] && [ -z "$(git -C "$1" status --porcelain)" ] || die "$label: state changed"
   ok "$label: refused, HEAD unchanged, worktree clean"
 }
@@ -187,33 +188,32 @@ ok "path-limited commit drops the rename's old path; commit the verified index w
 
 step "5a. negative: base does not match HEAD"
 WT=$(fresh_wt neg-base); printf 'someone landed first\n' > "$WT/README.md"; git -C "$WT" commit -qam "moved on"
-refused "base mismatch" "$WT" "$CTL/run" "$REQ"
-step "5b. negative: corrupted patch (hash mismatch)"
-corrupt run-flip flip; refused "corrupted patch" "$(fresh_wt neg-hash)" "$CTL/run-flip" "$REQ"
+refused "base mismatch" 2 "$WT" "$CTL/run" "$REQ"
+step "5b. negative: corrupted patch (hash mismatch)"; corrupt run-flip flip; refused "corrupted patch" 3 "$(fresh_wt neg-hash)" "$CTL/run-flip" "$REQ"
 step "5c. negative: patch made without --binary (honest manifest, hash matches)"
 make_result "$CTL/run-nobin"; WT=$(fresh_wt neg-nobin)
 if git -C "$WT" apply --check --index --binary "$CTL/run-nobin/changes.patch" 2> "$SCRATCH/nobin.err"; then
   die "5c: git applied a stub patch without the blob"; fi
 gitsay < "$SCRATCH/nobin.err"; say "(git alone refuses it here: the controller lacks the new blob)"
-refused "patch without --binary" "$WT" "$CTL/run-nobin" "$REQ"
+refused "patch without --binary" 4 "$WT" "$CTL/run-nobin" "$REQ"
 step "5c'. same patch where the controller already holds the new blobs (after step 4)"
 git -C "$CTL/repo" worktree add -q "$CTL/nobin-shared" -b "wip/$DELIVERY/nobin-shared" "$BASE"
 git -C "$CTL/nobin-shared" apply --check --index --binary "$CTL/run-nobin/changes.patch" || die "5c': expected git to apply the stub"
 say "plain git apply --check passes here: git finds the full-index blob ids locally"
-refused "stub patch with blobs present" "$CTL/nobin-shared" "$CTL/run-nobin" "$REQ"
+refused "stub patch with blobs present" 4 "$CTL/nobin-shared" "$CTL/run-nobin" "$REQ"
 step "5d. negative: lossy patch that git apply accepts (mode lines and one binary stripped)"
-corrupt run-lossy strip; refused "lossy patch" "$(fresh_wt neg-lossy)" "$CTL/run-lossy" "$REQ"
-step "5e. negative: requestId from another launch"
-refused "stale requestId" "$(fresh_wt neg-req)" "$CTL/run" "acme-demo/item-a/a1/20261216T160000Z"
+corrupt run-lossy strip; WT=$(fresh_wt neg-lossy)
+git -C "$WT" apply --check --index --binary "$CTL/run-lossy/changes.patch" || die "5d: git should accept it"; say "plain git apply --check accepts it"
+refused "lossy patch" 5 "$WT" "$CTL/run-lossy" "$REQ"
+step "5e. negative: requestId from another launch"; refused "stale requestId" 1 "$(fresh_wt neg-req)" "$CTL/run" "acme-demo/item-a/a1/20261216T160000Z"
 step "5f. controller with apply.whitespace=fix, apply run without --whitespace=nowarn"
 WT=$(fresh_wt neg-ws); git -C "$WT" config apply.whitespace fix
-refused "whitespace-fixed apply" "$WT" "$CTL/run" "$REQ" ""
+refused "whitespace-fixed apply" 5 "$WT" "$CTL/run" "$REQ" ""
 WT=$(fresh_wt ws-nowarn); git -C "$WT" config apply.whitespace fix
 land "$WT" "$CTL/run" "$REQ" >/dev/null || die "--whitespace=nowarn should land under apply.whitespace=fix"
 ok "same config with --whitespace=nowarn: lands, tree = resultTree"
 
-step "6. repeat safety"
-before=$(git -C "$CTL/wt" rev-parse HEAD)
+step "6. repeat safety"; before=$(git -C "$CTL/wt" rev-parse HEAD)
 land "$CTL/wt" "$CTL/run" "$REQ" || die "repeat refused"
 [ "$(git -C "$CTL/wt" rev-parse HEAD)" = "$before" ] || die "repeat made a commit"
 ok "second run after commit: no apply, no new commit"
@@ -230,7 +230,7 @@ ok "refused; nothing committed, staged result and the edit both kept"
 step "6d. HEAD with parent = base and tree = resultTree but no request trailer"
 WT=$(fresh_wt no-trailer); git -C "$WT" apply --binary --index --whitespace=nowarn "$CTL/run/changes.patch"
 git -C "$WT" -c commit.gpgsign=false commit -qm "same tree, someone else's commit"
-refused "untagged commit with the same tree" "$WT" "$CTL/run" "$REQ"
+refused "untagged commit with the same tree" 2 "$WT" "$CTL/run" "$REQ"
 
 step "7. transfer cost for the checkout this script sits in"
 REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel); cd "$REPO"; N=$(git rev-list --count HEAD)
