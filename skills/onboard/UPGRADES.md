@@ -76,7 +76,7 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
-### Unreleased
+### 0.62.0
 
 - touches: dishes
 - what (operator rulings): DECOMPOSE P12. Each design ruling the operator makes during a dish
