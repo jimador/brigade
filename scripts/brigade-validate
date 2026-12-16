@@ -1527,20 +1527,31 @@ function subsectionLines(lines, heading) {
   return out
 }
 
-function checkTicketTestPlan(body, level, problems, warnings) {
+// Operator rulings (DECOMPOSE P12) follow the same shape under `### Operator rulings`, with
+// `OR<k>` ids, and get the same checks: each ruling the operator made has a test that owns it.
+const OWNED_LISTS = [
+  { heading: '### Ticket test plan', line: TICKET_TEST_PLAN_LINE, prefix: 'TP', label: 'ticket test plan' },
+  { heading: '### Operator rulings', line: /^- \[[ xX]\] (OR\d+)\. \S/, prefix: 'OR', label: 'operator ruling' },
+]
+
+function checkOwnedLists(body, level, problems, warnings) {
+  for (const list of OWNED_LISTS) checkOwnedList(body, level, problems, warnings, list)
+}
+
+function checkOwnedList(body, level, problems, warnings, { heading, line: idLine, prefix, label }) {
   const dish = sectionLines(body, '## Dish')
-  if (dish === null || !dish.some((l) => l.trim() === '### Ticket test plan')) return
+  if (dish === null || !dish.some((l) => l.trim() === heading)) return
   const ids = []
   const seen = new Set()
-  for (const line of subsectionLines(dish, '### Ticket test plan')) {
+  for (const line of subsectionLines(dish, heading)) {
     if (!line.startsWith('- ')) continue
-    const m = line.match(TICKET_TEST_PLAN_LINE)
+    const m = line.match(idLine)
     if (!m) {
-      problems.push(`ticket test plan line "${line.trim()}" has no TP<k>. id`)
+      problems.push(`${label} line "${line.trim()}" has no ${prefix}<k>. id`)
       continue
     }
     if (seen.has(m[1])) {
-      problems.push(`duplicate ticket test plan id: ${m[1]}`)
+      problems.push(`duplicate ${label} id: ${m[1]}`)
       continue
     }
     seen.add(m[1])
@@ -1564,7 +1575,7 @@ function checkTicketTestPlan(body, level, problems, warnings) {
   const report = level === 'contracts' ? warnings : problems
   for (const id of ids) {
     if (!new RegExp(`\\b${id}\\b`).test(owned)) {
-      report.push(`ticket test plan ${id} is in no packet's "### Acceptance criteria"`)
+      report.push(`${label} ${id} is in no packet's "### Acceptance criteria"`)
     }
   }
 }
@@ -2778,7 +2789,7 @@ function validateFile(file, ticketPath = null) {
         }
       }
       if (kind !== 'research') checkDispositions(file, body, problems, warnings)
-      if (kind !== 'research') checkTicketTestPlan(body, fmValue(fm, 'level'), problems, warnings)
+      if (kind !== 'research') checkOwnedLists(body, fmValue(fm, 'level'), problems, warnings)
       if (kind !== 'research') checkRulingTables(body, problems)
       if (kind !== 'research' && ticketPath !== null) checkTicketTestPlanCount(body, ticketPath, problems)
       if (keys.has('writing')) {

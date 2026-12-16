@@ -771,6 +771,15 @@ const PROMPT_EXTRAS = PROMPT_RESOLVED.extras
 if (PROMPT_RESOLVED.dropped) blog('planner', 'prompt overrides were passed but carried no text; pass the whole output of brigade-config prompts --json')
 // The repo's writing rules per artifact (`brigade-config writing --json`); may be absent.
 const WRITING = A.writing
+// The operator's design rulings for this dish, the `OR<k>` lines of PLAN.md (DECOMPOSE P12).
+// Every inspector checks the diff against them, since a packet can drift from a ruling that
+// its own text never repeats.
+const RULINGS = (Array.isArray(A.rulings) ? A.rulings : []).filter((r) => typeof r === 'string' && r.trim())
+const rulingsBlock = () => RULINGS.length ? `
+Operator rulings for this dish. A diff that breaks one is a Blocking finding, even when the
+packet is silent on it or its tests pass:
+${RULINGS.map((r) => r.trim()).join('\n')}
+` : ''
 
 // Every run gets one fixed stamp (A.now) from the harness. The runtime forbids
 // reading the wall clock or generating randomness directly, so every timestamp
@@ -858,7 +867,7 @@ write), frontmatter included, in verdictDoc.
 
 Verification gate the cook should have run — check the evidence is real, not paraphrased:
 ${gateBlock(item)}
-
+${rulingsBlock()}
 ${ledgered ? `Working-memory ledger — audit it: ${ledgerPath(item)}. Canon must match the packet; a missing, stale (updated: predates the final commit), or Canon-edited ledger is a finding.\n` : ''}
 Rule PASS or FAIL with severity-ranked findings. Your report is information for the
 next cook or the planner — you never implement fixes yourself, and you never edit
@@ -2180,7 +2189,7 @@ ${e.item.packet}${pluginRootNote(e.item)}`).join('\n\n')}
 
 Repo root: ${A.repoRoot}
 Stamp for verdict frontmatter (created:): ${A.now}
-
+${rulingsBlock()}
 Write one verdict file per item, at the path named in its section, each following the schema below
 (the item field is that item's slug). Rule PASS or FAIL with severity-ranked findings per item.
 You never implement fixes and never edit any file in a worktree. When you return, give one entry

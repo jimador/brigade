@@ -60,8 +60,10 @@ Invoking `brigade-execute` is the Planner's opt-in to multi-agent orchestration 
 cook/inspect/land loop. Invoke the Workflow tool by name, `name: "brigade:brigade-execute"`,
 the same as research — never by `scriptPath`, which the tool rejects for plugin-cache
 files — with args (may arrive as a JSON string): `{ dishDir, repoRoot, now, tier, deliverySlug, deliveryBranch, gate: [],
-maxParallel, overrides, promptOverrides, writing, validator, busser: true, eventLog: true, station, stations, items: [{slug, status, dependsOn: [],
-heavy, kind, station, files, packet}] }`. `validator` is the absolute path of `brigade-validate` in the helpers directory
+maxParallel, overrides, promptOverrides, writing, validator, rulings, busser: true, eventLog: true, station, stations, items: [{slug, status, dependsOn: [],
+heavy, kind, station, files, packet}] }`. `rulings` is the list of `OR<k>` lines under
+`### Operator rulings` in PLAN.md (DECOMPOSE P12). Every inspector checks the diff against them,
+so leave none out. `validator` is the absolute path of `brigade-validate` in the helpers directory
 the session-start state names; pass it every time, since workflow agents often have no
 `CLAUDE_PLUGIN_ROOT`. `packet` is the item's full, standalone work-packet text; `gate` is the repo's
 verification gate commands (resolved `gate` wins over `.brigade/config.md`); `overrides` is

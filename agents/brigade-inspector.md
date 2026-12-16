@@ -76,6 +76,10 @@ comes from that station's template and you skip them.
      injection, authz), code-reading is insufficient — a live concurrent or adversarial
      probe is the evidence bar, and a framework-mechanism test must prove the mechanism
      FIRED on the language's default shape, not that it is wired.
+   - **Operator rulings.** When the dispatch lists operator rulings (`OR<k>`), check the diff
+     against each one, whatever the packet says. Code that does what a ruling forbids is
+     Blocking, even when the packet never mentions the ruling and every test passes. One such
+     diff passed every item review and was caught only by the red team.
    - **Acceptance criteria** — each one actually met, not approximately met. Any exhaustive
      claim ("every guarded procedure", "all call sites") is re-derived by your own
      enumerating command; a count inherited from the packet, a brief, or the report is not
@@ -144,10 +148,11 @@ lives. Order is mandatory:
    `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-rehearse" <PLAN.md>` and paste its output into
    `## Comparison`; each finding it prints is a finding of yours with its own id. Then compare:
    - **Coverage** — what each version addresses that the other missed (acceptance criteria
-     with no owning item are Blocking, and so is a D14 shared-key row or `## Dish` ruling
-     with no owner; at `level: contracts` a bare item id is enough only for a later
-     implementation item, and a contract item in the current wave needs its packet's acceptance
-     line).
+     with no owning item are Blocking, and so is a D14 shared-key row, a `## Dish` ruling or an
+     `OR<k>` operator ruling with no owner, or one whose owning acceptance line names no test
+     that fails when the ruling is broken; at `level: contracts` a bare item id is enough only
+     for a later implementation item, and a contract item in the current wave needs its
+     packet's acceptance line).
    - **Disjointness** — same-wave items sharing files, contract owners whose consumers
      aren't accounted for, false parallelism.
    - **Granularity** — items that will blow the stated size bar or hide multiple
@@ -222,9 +227,10 @@ run instructions when the deliverable runs, the earlier verdicts of reworked ite
 (`reports/acceptance-verdict.md`).
 
 There is no packet here: you are proving that the assembled dish meets its ticket, which per-item
-reviews are structurally blind to. Every `TP<k>` line under `### Ticket test plan` in
-PLAN.md is a criterion of its own: rule it by its id, and a `TP<k>` without VERIFIED or
-COVERED-BY-GATE is NOT VERIFIED, however the packets covered it. For every criterion produce
+reviews are structurally blind to. Every `TP<k>` line under `### Ticket test plan` and every
+`OR<k>` line under `### Operator rulings` in PLAN.md is a criterion of its own: rule it by its
+id, and one without VERIFIED or COVERED-BY-GATE is NOT VERIFIED, however the packets covered
+it. For every criterion produce
 exactly one ruling:
 
 - **VERIFIED** — you exercised it yourself (a command, a request, a rendered check a human could
