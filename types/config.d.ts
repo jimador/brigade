@@ -38,6 +38,42 @@ export interface KindAgentSpec {
   offered?: boolean
 }
 
+/** What an operation needs from a machine. Checked by the fleet module's validators. */
+export interface FleetRequires {
+  executionOS?: Array<'linux' | 'macos' | 'windows'>
+  agent?: string
+  account?: string
+  tools?: string[]
+  labels?: string[]
+  cpu?: number
+  ramGiB?: number
+  scratchGiB?: number
+  wallMinutes?: number
+  display?: boolean
+  gpu?: unknown
+}
+
+/** Where one operation of a kind runs and what it requires. A station never pins a host. */
+export interface ExecutionPlacement {
+  /** local, prefer-fleet or fleet. */
+  placement?: string
+  requires?: FleetRequires
+}
+
+/** Where each operation of a kind runs. */
+export interface KindExecution {
+  cook?: ExecutionPlacement
+  job?: ExecutionPlacement
+  verify?: ExecutionPlacement
+}
+
+/** Binds a station resource to one a worker machine reports. */
+export interface WorkerResource {
+  resource: 'gpu' | 'vram' | 'cpu' | 'ram' | 'disk' | 'host-mutex'
+  /** Unit conversion, a positive number. Defaults to 1. */
+  factor?: number
+}
+
 /** One kind of work item in a station and how the fleet handles it. */
 export interface Kind {
   id: KebabId
@@ -65,6 +101,8 @@ export interface Kind {
   prompt?: string
   /** The kind's agent, defined inline and registered at run time instead of shipped as a file. */
   agentSpec?: KindAgentSpec
+  /** Where each operation runs and what it requires. */
+  execution?: KindExecution
   metrics?: Array<{ name: string; command: string; threshold: number | string; required?: boolean }>
   /** Shortcuts a cook must never take for this kind. */
   forbid?: string[]
@@ -98,7 +136,7 @@ export interface StationFields {
     review: string[]
     apply?: { dryRun: string; command: string; effects: 'none' | 'reversible' | 'physical' }
   }
-  resources?: Array<{ name: string; kind: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string }>
+  resources?: Array<{ name: string; kind: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string; workerResource?: WorkerResource }>
   storage?: { classes?: unknown; budgetGb?: number; minFreeGb?: number; patterns?: unknown }
   /**
    * Tool calls refused for subagents while this station is active: a Read of a file whose path
@@ -139,6 +177,7 @@ export interface KindFragment {
   rubric?: boolean | string
   prompt?: string
   agentSpec?: Partial<KindAgentSpec>
+  execution?: KindExecution
   metrics?: Array<{ name?: string; command?: string; threshold?: number | string; required?: boolean }>
   forbid?: string[]
   compare?: 'none' | 'champion' | {
@@ -163,7 +202,7 @@ export interface StationFragment {
     review?: string[]
     apply?: { dryRun?: string; command?: string; effects?: 'none' | 'reversible' | 'physical' }
   }
-  resources?: Array<{ name?: string; kind?: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string }>
+  resources?: Array<{ name?: string; kind?: 'mutex' | 'capacity' | 'budget'; limit?: number; unit?: string; workerResource?: Partial<WorkerResource> }>
   storage?: { classes?: unknown; budgetGb?: number; minFreeGb?: number; patterns?: unknown }
   toolGuard?: { reason?: string; denyReads?: string[]; denyTools?: string[] }
   review?: {

@@ -217,6 +217,16 @@ field name, one per line.
 | `kinds.agentSpec.model` | An alias like `sonnet` or `opus`, a full model id, or `inherit`. A reviewer may not be haiku-class. |
 | `kinds.agentSpec.effort` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `kinds.agentSpec.offered` | `false` keeps the agent out of the model's agent listing, so only execute dispatches it. Defaults to `true`. |
+| `kinds.execution` | Where each operation of the kind runs and what it needs. Closed: only `cook`, `job` and `verify`. |
+| `kinds.execution.cook` | The `cook` operation's `placement` and `requires`. A proxy kind uses `job`, any other kind uses `cook`. |
+| `kinds.execution.cook.placement` | `local`, `prefer-fleet` or `fleet`. A station never pins a host, so `fleet:<name>` is refused. `fleet` is refused on a kind with an `agentSpec`. |
+| `kinds.execution.cook.requires` | What a machine must offer, checked by the fleet module (`executionOS`, `tools`, `labels`, `cpu`, `ramGiB` and the rest). |
+| `kinds.execution.job` | The `job` operation's `placement` and `requires`. A proxy kind uses `job`, any other kind uses `cook`. |
+| `kinds.execution.job.placement` | `local`, `prefer-fleet` or `fleet`. A station never pins a host, so `fleet:<name>` is refused. `fleet` is refused on a kind with an `agentSpec`. |
+| `kinds.execution.job.requires` | What a machine must offer, checked by the fleet module (`executionOS`, `tools`, `labels`, `cpu`, `ramGiB` and the rest). |
+| `kinds.execution.verify` | The `verify` operation's `placement` and `requires`. |
+| `kinds.execution.verify.placement` | `local`, `prefer-fleet` or `fleet`. A station never pins a host, so `fleet:<name>` is refused. `fleet` is refused on a kind with an `agentSpec`. |
+| `kinds.execution.verify.requires` | What a machine must offer, checked by the fleet module (`executionOS`, `tools`, `labels`, `cpu`, `ramGiB` and the rest). |
 | `kinds.metrics` | Measured checks: `name`, `command`, `threshold` and optional `required`. |
 | `kinds.metrics.name` | The metric's name in reports. |
 | `kinds.metrics.command` | The command that measures it. |
@@ -253,6 +263,9 @@ field name, one per line.
 | `resources.kind` | `mutex`, `capacity` or `budget`. |
 | `resources.limit` | How many holders, or how much budget, at once. |
 | `resources.unit` | The unit a budget counts in. |
+| `resources.workerResource` | Binds the resource to one a worker machine reports. Never inferred from the name. Not allowed on a `budget`. |
+| `resources.workerResource.resource` | `gpu`, `vram`, `cpu`, `ram`, `disk` or `host-mutex`. `host-mutex` binds only a `mutex` resource, the others only a `capacity` one. |
+| `resources.workerResource.factor` | A positive number converting units. Defaults to 1. |
 | `storage` | Where outputs outside git go and how long they stay: `classes`, `budgetGb`, `minFreeGb`, `patterns`. |
 | `storage.classes` | Retention classes for stored outputs. |
 | `storage.budgetGb` | The disk the store may use, in GB; wins over `store.budgetGb` while the station is active. |

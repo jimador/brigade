@@ -79,6 +79,72 @@
       },
       "type": "object"
     },
+    "ExecutionPlacement": {
+      "additionalProperties": false,
+      "description": "Where one operation of a kind runs and what it requires. A station never pins a host.",
+      "properties": {
+        "placement": {
+          "description": "local, prefer-fleet or fleet.",
+          "type": "string"
+        },
+        "requires": {
+          "$ref": "#/definitions/FleetRequires"
+        }
+      },
+      "type": "object"
+    },
+    "FleetRequires": {
+      "additionalProperties": false,
+      "description": "What an operation needs from a machine. Checked by the fleet module's validators.",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "cpu": {
+          "type": "number"
+        },
+        "display": {
+          "type": "boolean"
+        },
+        "executionOS": {
+          "items": {
+            "enum": [
+              "linux",
+              "macos",
+              "windows"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gpu": {},
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ramGiB": {
+          "type": "number"
+        },
+        "scratchGiB": {
+          "type": "number"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wallMinutes": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "IdEntry": {
       "additionalProperties": {},
       "description": "An entry in a list that later sources merge by id.",
@@ -171,6 +237,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "execution": {
+          "$ref": "#/definitions/KindExecution",
+          "description": "Where each operation runs and what it requires."
         },
         "forbid": {
           "description": "Shortcuts a cook must never take for this kind.",
@@ -326,6 +396,22 @@
       ],
       "type": "object"
     },
+    "KindExecution": {
+      "additionalProperties": false,
+      "description": "Where each operation of a kind runs.",
+      "properties": {
+        "cook": {
+          "$ref": "#/definitions/ExecutionPlacement"
+        },
+        "job": {
+          "$ref": "#/definitions/ExecutionPlacement"
+        },
+        "verify": {
+          "$ref": "#/definitions/ExecutionPlacement"
+        }
+      },
+      "type": "object"
+    },
     "KindFragment": {
       "additionalProperties": false,
       "description": "A kind as an override fragment gives it: every field optional. The fragment merges into the kind with the same id, so it names only what changes; a kind the station does not have yet still needs an agent once merged, and doctor checks that.",
@@ -434,6 +520,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "execution": {
+          "$ref": "#/definitions/KindExecution"
         },
         "forbid": {
           "items": {
@@ -1006,6 +1095,27 @@
               },
               "unit": {
                 "type": "string"
+              },
+              "workerResource": {
+                "additionalProperties": false,
+                "properties": {
+                  "factor": {
+                    "description": "Unit conversion, a positive number. Defaults to 1.",
+                    "type": "number"
+                  },
+                  "resource": {
+                    "enum": [
+                      "gpu",
+                      "vram",
+                      "cpu",
+                      "ram",
+                      "disk",
+                      "host-mutex"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
               }
             },
             "type": "object"
@@ -1147,6 +1257,31 @@
         "three-star"
       ],
       "type": "string"
+    },
+    "WorkerResource": {
+      "additionalProperties": false,
+      "description": "Binds a station resource to one a worker machine reports.",
+      "properties": {
+        "factor": {
+          "description": "Unit conversion, a positive number. Defaults to 1.",
+          "type": "number"
+        },
+        "resource": {
+          "enum": [
+            "gpu",
+            "vram",
+            "cpu",
+            "ram",
+            "disk",
+            "host-mutex"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "resource"
+      ],
+      "type": "object"
     },
     "Writing": {
       "additionalProperties": {},
@@ -1635,6 +1770,9 @@
           },
           "unit": {
             "type": "string"
+          },
+          "workerResource": {
+            "$ref": "#/definitions/WorkerResource"
           }
         },
         "required": [
