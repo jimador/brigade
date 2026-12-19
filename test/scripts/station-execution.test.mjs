@@ -109,3 +109,23 @@ test('job needs a proxy kind and cook refuses one; a station proxy needs models.
   const named = doctor(labRepo(t, { kind: own, base: { models: { proxy: 'brigade:lab-proxy' } } }))
   assert.doesNotMatch(named.text, /execution\.job/)
 })
+
+test('R10: a customized models.proxy still leaves the shipped proxy names as job runners', (t) => {
+  const job = { job: { placement: 'prefer-fleet' } }
+  const r = doctor(labRepo(t, { kind: { agent: PROXY, execution: job }, base: { models: { proxy: 'brigade:lab-proxy' } } }))
+  assert.doesNotMatch(r.text, /execution\.job/)
+  assert.equal(r.status, 0)
+})
+
+test('R10: doctor judges job or cook from the first rung, as execute does', (t) => {
+  const job = { job: { placement: 'prefer-fleet' } }
+  // A plain kind starts on agent, so a proxy only in heavyAgent does not make it a job kind.
+  const plain = doctor(labRepo(t, { kind: { agent: 'brigade:lab-cook', heavyAgent: PROXY, execution: job } }))
+  assert.match(plain.text, /execution\.job needs a proxy agent/)
+  // A heavy kind starts on heavyAgent, so a proxy there makes it a job kind.
+  const heavy = doctor(labRepo(t, { kind: { agent: 'brigade:lab-cook', heavyAgent: PROXY, heavy: true, execution: job } }))
+  assert.doesNotMatch(heavy.text, /execution\.job/)
+  // A cook block on a plain kind whose only proxy is the heavy rung is fine.
+  const cook = doctor(labRepo(t, { kind: { agent: 'brigade:lab-cook', heavyAgent: PROXY, execution: { cook: { placement: 'local' } } } }))
+  assert.doesNotMatch(cook.text, /execution\.cook is not allowed/)
+})

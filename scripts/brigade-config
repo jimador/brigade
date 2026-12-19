@@ -495,12 +495,15 @@ function agentSpecProblems(config) {
   return problems
 }
 
-// The two proxy agents execute treats as job runners: models.proxy and models.proxyHeavy when
-// set, else the shipped ones.
+// The proxy agents execute treats as job runners: models.proxy and models.proxyHeavy when set,
+// plus the shipped ones, which execute always recognizes.
 function proxyAgentNames(config) {
   const models = isPlainObject(config.models) ? config.models : {}
-  const pick = (v, fallback) => (typeof v === 'string' && v ? v : fallback)
-  return [pick(models.proxy, 'brigade:brigade-proxy'), pick(models.proxyHeavy, 'brigade:brigade-proxy-heavy')]
+  const names = ['brigade:brigade-proxy', 'brigade:brigade-proxy-heavy']
+  for (const v of [models.proxy, models.proxyHeavy]) {
+    if (typeof v === 'string' && v && !names.includes(v)) names.unshift(v)
+  }
+  return names
 }
 
 // Rules that span fields: a kind's execution block against its agent, and a resource's worker
@@ -512,7 +515,9 @@ function executionProblems(config) {
   for (const kind of kinds) {
     if (!isPlainObject(kind) || !isPlainObject(kind.execution)) continue
     const where = 'kinds[' + kind.id + ']'
-    const isProxy = [kind.agent, kind.heavyAgent].some((a) => typeof a === 'string' && proxies.includes(a))
+    // Execute decides from the first rung: agent, or heavyAgent (else agent) for a heavy kind.
+    const first = (kind.heavy === true || kind.startHeavy === true) && typeof kind.heavyAgent === 'string' && kind.heavyAgent ? kind.heavyAgent : kind.agent
+    const isProxy = typeof first === 'string' && proxies.includes(first)
     for (const op of OPERATIONS) {
       const entry = kind.execution[op]
       if (!isPlainObject(entry)) continue
