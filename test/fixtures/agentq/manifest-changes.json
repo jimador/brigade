@@ -1,0 +1,21 @@
+{
+  "protocol": 2,
+  "requestId": "req/1",
+  "jobId": "20261219-095816-3298",
+  "worker": "mac1",
+  "agent": "claude",
+  "account": "default",
+  "model": null,
+  "base": {
+    "ref": "refs/brigade/base/d/item/a1",
+    "commit": "dc17e7ac7394e1796370edc35ffc28d87452cfc7",
+    "tree": "a7f7b334e345b561d078a3195f44f9e17005abd3"
+  },
+  "startedAt": "2026-12-19T14:58:16Z",
+  "finishedAt": "2026-12-19T14:58:25Z",
+  "outcome": "changes",
+  "resultTree": "b912fb5a6627fcef895e7aa41f3277daa945cfd6",
+  "patchSha256": "22fe6000f50d18af71647481ea0ef4fff8c67d4fccf45e7be4828bc7205ef93b",
+  "commits": 2,
+  "exitCode": 0
+}

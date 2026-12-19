@@ -1,0 +1,9 @@
+{
+  "_note": "contract-authored until agentq writes it",
+  "protocol": 2,
+  "operations": [
+    "cook",
+    "job",
+    "verify"
+  ]
+}

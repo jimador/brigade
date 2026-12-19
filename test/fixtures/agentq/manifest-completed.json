@@ -1,0 +1,30 @@
+{
+  "_note": "contract-authored until agentq writes it",
+  "protocol": 2,
+  "requestId": "req/1",
+  "jobId": "20261219-095816-3298",
+  "worker": "mac1",
+  "agent": "claude",
+  "account": "default",
+  "model": null,
+  "base": {
+    "ref": "refs/brigade/base/d/item/a1",
+    "commit": "dc17e7ac7394e1796370edc35ffc28d87452cfc7",
+    "tree": "a7f7b334e345b561d078a3195f44f9e17005abd3"
+  },
+  "startedAt": "2026-12-19T14:58:16Z",
+  "finishedAt": "2026-12-19T14:58:25Z",
+  "outcome": "completed",
+  "exitCode": 0,
+  "measurements": {
+    "loss": 0.12
+  },
+  "outputs": [
+    {
+      "path": "out/metrics.json",
+      "bytes": 41,
+      "sha256": "177a7ea3611fe6b138557deaf44941614b66c0ece1766308044c8b65c8ba2123",
+      "file": "metrics.json"
+    }
+  ]
+}
