@@ -2590,6 +2590,10 @@ function checkPlanPlacement(items, problems) {
     }
     for (const key of REMOTE_KEYS) {
       if (!remote[key]) problems.push(label + ' remote needs ' + key)
+      else if (['job_id', 'host', 'operation'].includes(key) && (typeof remote[key] !== 'string' || !remote[key].trim())) {
+        // remote-run only accepts these as non-empty strings, so a number or blank text would pass here and fail at resume
+        problems.push(label + ' remote.' + key + ' must be a non-blank string')
+      }
     }
     if (remote.request_id && !requestLib.loadError && !requestLib.REQUEST_ID.test(String(remote.request_id))) {
       problems.push(label + ' remote.request_id ' + remote.request_id + ' is not a valid request id')

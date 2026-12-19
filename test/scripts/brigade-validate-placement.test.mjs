@@ -116,3 +116,19 @@ test('R11: a remote.request_id that could not come from a launch is a problem', 
   const good = remoteText({ host: 'mac1', job_id: 'j1', request_id: 'req-1.a:b/c', operation: 'job' })
   assert.equal(validate(good + RUN_DIR, 'running').code, 0)
 })
+
+test('R16: a remote.job_id that is blank or not a string is a problem', () => {
+  const blank = remoteText({ host: 'mac1', job_id: '"   "', request_id: 'req-1', operation: 'job' })
+  const r1 = validate(blank + RUN_DIR, 'running')
+  assert.equal(r1.code, 1)
+  assert.match(r1.out, /item 'train' remote\.job_id must be a non-blank string/)
+  // the plan reader turns a bare 5 into the string "5" and a list into an empty value, so the list is
+  // refused as missing and the number is a valid string id
+  const num = remoteText({ host: 'mac1', job_id: '[5]', request_id: 'req-1', operation: 'job' })
+  const r2 = validate(num + RUN_DIR, 'running')
+  assert.equal(r2.code, 1)
+  assert.match(r2.out, /item 'train' remote needs job_id/)
+  assert.equal(validate(remoteText({ host: 'mac1', job_id: '5', request_id: 'req-1', operation: 'job' }) + RUN_DIR, 'running').code, 0)
+  const good = remoteText({ host: 'mac1', job_id: 'j1', request_id: 'req-1', operation: 'job' })
+  assert.equal(validate(good + RUN_DIR, 'running').code, 0)
+})
