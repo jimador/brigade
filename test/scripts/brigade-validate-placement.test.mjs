@@ -107,3 +107,12 @@ test('E6: planRemoteFields on a launch record validates as remote', () => {
   assert.equal(r.code, 0, r.out)
   assert.deepEqual(parsePlan(planText(remoteText(fields) + RUN_DIR, 'running')).items[0].remote, fields)
 })
+
+test('R11: a remote.request_id that could not come from a launch is a problem', () => {
+  const bad = remoteText({ host: 'mac1', job_id: 'j1', request_id: 'bad id', operation: 'job' })
+  const r = validate(bad + RUN_DIR, 'running')
+  assert.notEqual(r.code, 0)
+  assert.match(r.out, /item 'train' remote\.request_id bad id is not a valid request id/)
+  const good = remoteText({ host: 'mac1', job_id: 'j1', request_id: 'req-1.a:b/c', operation: 'job' })
+  assert.equal(validate(good + RUN_DIR, 'running').code, 0)
+})

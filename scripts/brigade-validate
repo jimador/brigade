@@ -2559,6 +2559,9 @@ function checkStandin(file, text, problems) {
 // fleet.mjs loads here rather than in a static import, so a copy of this script carried
 // without its lib folder still checks plans that use neither field.
 const fleetLib = await import('./lib/fleet.mjs').catch((err) => ({ loadError: err }))
+// The shape a launch gives a request id. A plan record with any other id could not have come
+// from a launch. Loaded like the fleet module, so a moved copy still checks the other fields.
+const requestLib = await import('./lib/agentq-request.mjs').catch((err) => ({ loadError: err }))
 const REMOTE_KEYS = ['host', 'job_id', 'request_id', 'operation']
 function checkPlanPlacement(items, problems) {
   const used = items.filter((item) => item.placement !== undefined || item.remote !== undefined)
@@ -2587,6 +2590,9 @@ function checkPlanPlacement(items, problems) {
     }
     for (const key of REMOTE_KEYS) {
       if (!remote[key]) problems.push(label + ' remote needs ' + key)
+    }
+    if (remote.request_id && !requestLib.loadError && !requestLib.REQUEST_ID.test(String(remote.request_id))) {
+      problems.push(label + ' remote.request_id ' + remote.request_id + ' is not a valid request id')
     }
     if (remote.operation && !FLEET_OPERATIONS.includes(remote.operation)) {
       problems.push(label + ' remote.operation must be one of ' + FLEET_OPERATIONS.join(', '))
