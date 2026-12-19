@@ -81,10 +81,10 @@ only versioned headings, so it is never applied before then.
 - touches: dishes
 - what (scope gate): after each cook commits and before any inspector runs, the execute workflow
   runs `brigade-scope` and the new `brigade-scope --tests` on the item branch and reads their
-  exit lines in code. A path outside the packet, a contract-owned path, or a deleted test file,
-  fewer test cases or an added skip or focus marker fails the attempt with `cause: scope-fail`
-  and one blocking finding per path, and the next rung reworks it. A new item key,
-  `drops_tests: true`, lets a packet remove tests on purpose.
+  exit lines in code. A path outside the packet or a contract-owned path fails the attempt with
+  `cause: scope-fail` and one blocking finding per path, and the next rung reworks it. A deleted
+  test file, fewer test cases or an added skip or focus marker goes to the inspector, which must
+  rule on each flag. A new item key, `drops_tests: true`, lets a packet remove tests on purpose.
 - find: open dishes with a `todo` or `rework` item whose packet deletes, trims or skips tests
   on purpose (for example, it removes the feature those tests cover).
 - change: add `drops_tests: true` to that item's plan line. Edit no landed or dispatched item.

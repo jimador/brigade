@@ -162,8 +162,8 @@ Optional additions (schema stays 1; a plan without them validates as before):
   item lists, whatever that item's status; change a merged contract through a new contract item.
 - `drops_tests: true|false` on an item (default false) — the packet deletes or trims tests on
   purpose, for example because it removes the feature they cover. Without it, the workflow's
-  scope gate fails any attempt that deletes a test file, removes test cases or adds a skip or
-  focus marker (`brigade-scope --tests`).
+  scope gate flags any attempt that deletes a test file, removes test cases or adds a skip or
+  focus marker (`brigade-scope --tests`), and the inspector must rule on each flag.
 - `station` (top level, default `code`): the station the dish runs in, as a lowercase kebab-case id
   matching `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. A plan without it runs in the `code` station, so every
   existing plan validates unchanged. `brigade-validate` checks the shape only, not that the

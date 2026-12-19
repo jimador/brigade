@@ -1909,9 +1909,13 @@ const COORD_BIN = SCRIPT_DIR ? championQuote(SCRIPT_DIR + '/brigade-coord') : '$
 // checks two things a cook is told never to do: change a file outside its packet's list, and
 // delete, remove or disable a test. A steward runs the one command and hands its output back word
 // for word; judgeScopeGate reads the exit lines here, so no model decides whether the gate held.
-// A violation fails the attempt with one blocking finding per flagged path, and the next rung of
-// the ladder reworks it. An output with no exit lines means the gate could not run (the script
-// missing, say), and inspection goes ahead as before, where the inspector runs brigade-scope too.
+// A file outside the packet fails the attempt with one blocking finding per flagged path, and the
+// next rung of the ladder reworks it. A weakened test does not: a legitimate refactor (merging two
+// test files, folding cases into a table) reads the same, and the cook cannot mark the item
+// drops_tests, so an automatic rework could climb the whole ladder for nothing. Test flags go to
+// the inspector instead, which must rule on each one. An output with no exit lines means the gate
+// could not run (the script missing, say), and inspection goes ahead as before, where the
+// inspector runs brigade-scope too.
 const SCOPE_BIN = SCRIPT_DIR ? championQuote(SCRIPT_DIR + '/brigade-scope') : '"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-scope"'
 
 const scopeGatePrompt = (item, worktreePath, branch) => {
@@ -1929,19 +1933,20 @@ reports; the workflow reads it.
 `
 }
 
-const SCOPE_FLAG = /^(out of scope|contract-owned|test deleted|tests removed|test disabled): (\S+)/
+const SCOPE_FLAG = /^(out of scope|contract-owned): (\S+)/
+const TEST_FLAG = /^(test deleted|tests removed|test disabled): (\S+)/
 const SCOPE_FIX = {
   'out of scope': 'revert this change; the packet does not list this path',
   'contract-owned': 'revert this change; a contract item owns this path',
-  'test deleted': 'restore this test file; the packet does not allow dropping tests',
-  'tests removed': 'restore the removed test cases; the packet does not allow dropping tests',
-  'test disabled': 'remove the added skip or focus marker and make the test pass',
 }
 
 // Judges the gate's raw output. Returns one of:
 //   pass     both checks exited 0
-//   fail     a check exited 1 and named what it flagged; findings hold one entry per flag
+//   fail     the scope check exited 1 and named paths outside the packet; findings hold one
+//            blocking entry per path
+//   flagged  scope held, but the tests check exited 1; testFlags holds its lines for the inspector
 //   unknown  the output carries no usable exit lines, so the gate did not run
+// Every state but fail carries testFlags, empty when nothing was flagged.
 const judgeScopeGate = (gate) => {
   const out = gate && typeof gate.detail === 'string' ? gate.detail : ''
   const exitOf = (name) => {
@@ -1950,18 +1955,31 @@ const judgeScopeGate = (gate) => {
   }
   const scope = exitOf('scope')
   const tests = exitOf('tests')
-  const flags = out.split('\n').map((line) => line.trim()).filter((line) => SCOPE_FLAG.test(line))
-  if ((scope === 1 || tests === 1) && flags.length) {
+  const lines = out.split('\n').map((line) => line.trim())
+  const flags = lines.filter((line) => SCOPE_FLAG.test(line))
+  const testFlags = tests === 1 ? lines.filter((line) => TEST_FLAG.test(line)) : []
+  if (scope === 1 && flags.length) {
     const findings = flags.map((line, k) => {
       const [, kind, where] = line.match(SCOPE_FLAG)
       return { id: `S${k + 1}`, severity: 'blocking', location: where, summary: `scope gate: ${line} (${SCOPE_FIX[kind]})` }
     })
     return { state: 'fail', findings, detail: flags.join('; ') }
   }
-  if (scope === 0 && tests === 0) return { state: 'pass', detail: 'scope and tests hold' }
+  if (scope === 0 && testFlags.length) return { state: 'flagged', testFlags, detail: testFlags.join('; ') }
+  if (scope === 0 && tests === 0) return { state: 'pass', testFlags, detail: 'scope and tests hold' }
   const first = out.trim().split('\n')[0] || 'no output'
-  return { state: 'unknown', detail: `scope exit ${scope ?? 'missing'}, tests exit ${tests ?? 'missing'}: ${first.slice(0, 160)}` }
+  return { state: 'unknown', testFlags, detail: `scope exit ${scope ?? 'missing'}, tests exit ${tests ?? 'missing'}: ${first.slice(0, 160)}` }
 }
+
+// What the inspector reads when the tests check flagged something. It rules on every line: the
+// check counts test cases by line pattern, so it cannot tell a deleted test from a moved one.
+const testFlagsBlock = (testFlags) => testFlags.length ? `
+The scope gate's tests check flagged this diff for weakened tests:
+${testFlags.map((line) => `  - ${line}`).join('\n')}
+Rule on every line. Each is a Blocking finding unless the diff shows the same behaviour is still
+tested somewhere else (the cases moved to another file, or folded into a table-driven test); then
+name where in the verdict body. A skip or focus marker added to a test is always Blocking.
+` : ''
 
 const SCHEMA_CHAMPION_PREPARE = { type: 'object', required: ['ok', 'gates', 'pairs', 'detail'], properties: { ok: { type: 'boolean' }, gates: { enum: ['pass', 'fail'] }, gateDetail: { type: 'string' }, champion: { type: ['string', 'null'] }, pairing: { type: ['string', 'null'] }, pairs: { type: 'array', items: { type: 'object', required: ['pair_id', 'a_pack', 'b_pack'], properties: { pair_id: { type: 'string' }, a_pack: { type: 'string' }, b_pack: { type: 'string' } } } }, missingLabel: { type: ['string', 'null'] }, detail: { type: 'string' } } }
 const SCHEMA_JUDGE_COMMAND = { type: 'object', required: ['exitCode', 'valid', 'detail'], properties: { exitCode: { type: 'integer' }, valid: { type: 'boolean' }, outcome: { type: 'string' }, detail: { type: 'string' } } }
@@ -2467,7 +2485,8 @@ async function runItem(item, promises) {
       blog('steward', `scope gate FAIL for ${item.slug} attempt ${i + 1}: ${gate.detail}`)
       continue
     }
-    blog('steward', `scope gate ${gate.state === 'pass' ? 'passed' : 'did not run'} for ${item.slug} attempt ${i + 1}: ${gate.detail}`)
+    const gateWord = { pass: 'passed', flagged: 'flagged tests for the inspector', unknown: 'did not run' }[gate.state]
+    blog('steward', `scope gate ${gateWord} for ${item.slug} attempt ${i + 1}: ${gate.detail}`)
 
     // One inspector dispatch. The redo variant is a fresh inspector with the same prompt plus
     // one sentence telling it the previous inspector's verdict file never reached disk.
@@ -2475,7 +2494,7 @@ async function runItem(item, promises) {
     const inspect = (label, extra) => guarded(label, () => structuredAgent(
       withWritingRules(
         withPromptOverrides(
-          inspectorPrompt(item, worktreePath, branch, reportPath, verdictPath, POLICY.workingMemory && (item.heavy || i > 0)) + extra,
+          inspectorPrompt(item, worktreePath, branch, reportPath, verdictPath, POLICY.workingMemory && (item.heavy || i > 0)) + testFlagsBlock(gate.testFlags) + extra,
           extrasFor(item).inspector,
         ),
         WRITING,

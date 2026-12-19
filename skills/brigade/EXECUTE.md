@@ -301,9 +301,11 @@ commands directly; PLAN.md still gets the landed SHA range for traceability.
 
 The workflow gates every cooked attempt before inspection: it runs `brigade-scope` and
 `brigade-scope --tests` on the item branch and reads their exit lines itself. A changed path
-outside the packet, a contract-owned path, or a deleted, trimmed or skipped test fails the
-attempt with `cause: scope-fail` and one blocking finding per path, and the next rung reworks
-it. Mark an item `drops_tests: true` when its packet removes tests on purpose. The inspector
+outside the packet or a contract-owned path fails the attempt with `cause: scope-fail` and one
+blocking finding per path, and the next rung reworks it. A deleted, trimmed or skipped test
+does not fail the attempt, because a moved or merged test reads the same: its flags go into the
+inspector's prompt, and the inspector rules on each one. Mark an item `drops_tests: true` when
+its packet removes tests on purpose, so nothing is flagged. The inspector
 runs `brigade-scope` too, so a gate that could not run still has a check behind it. Run both
 yourself before a landing you perform by hand (rework, rung-3, manual landing).
 
