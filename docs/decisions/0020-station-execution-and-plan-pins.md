@@ -14,7 +14,7 @@ something ties it to what a worker reports, and guessing from the name hides mis
 
 - Each operation is placed on its own (OR12). `kinds.execution` is closed to `cook`, `job` and
   `verify`, and each entry carries its own `placement` and `requires`
-  (`skills/brigade/STATIONS.md:221-231`; closed set proved by the test `OR1: execution is
+  (`skills/brigade/STATIONS.md:220-230`; closed set proved by the test `OR1: execution is
   closed, so inspect and proxy are unknown fields` in `test/scripts/station-execution.test.mjs`).
   A proxy kind uses `job` and any other kind uses `cook`; `job` on a non-proxy kind and `cook` on
   a proxy kind are problems (`scripts/brigade-config:523-528`; test `job needs a proxy kind and

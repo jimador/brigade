@@ -162,10 +162,21 @@ guessed from the resource's name, and `factor` converts units.
 
 ```json
 {
-  "kinds": { "render": { "execution": { "job": { "placement": "prefer-fleet", "requires": { "labels": ["gpu"] } } } } },
-  "resources": { "gpu-slots": { "kind": "capacity", "workerResource": { "resource": "gpu", "factor": 1 } } }
+  "kinds": [
+    {
+      "id": "render",
+      "agent": "brigade:brigade-proxy",
+      "execution": { "job": { "placement": "prefer-fleet", "requires": { "labels": ["gpu"] } } }
+    }
+  ],
+  "resources": [
+    { "name": "gpu-slots", "kind": "capacity", "limit": 1, "workerResource": { "resource": "gpu", "factor": 1 } }
+  ]
 }
 ```
+
+A kind with `execution.job` needs a proxy `agent`, since only proxy kinds run jobs. `kinds` and
+`resources` are lists, each entry carrying its `id` or `name`.
 
 Fleet machines in examples are `mac1`, `linux1` and `gpu1`.
 

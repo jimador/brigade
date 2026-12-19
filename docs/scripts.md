@@ -247,9 +247,9 @@ Exit codes:
 | --- | --- |
 | 0 | Done |
 | 1 | Usage error, bad input, or `preflight` found conflicts |
-| 2 | Owner token mismatch, `path-acquire` without a held dish lease, a `preflight` usage error, or a `res-acquire` that disagrees with the resource's recorded kind, limit or unit |
-| 3 | `acquire` found the lease held, `path-acquire` found a path another dish holds, `res-acquire` would go past the resource's limit, or `res-break --dead` found the run not proven over |
-| 4 | No lease or hold to act on, an invalid lease, or an ambiguous existing dish for `key` |
+| 2 | Owner token mismatch, `path-acquire` without a held dish lease, a `preflight` usage error, a `res-acquire` or `res-reserve` that disagrees with the resource's recorded kind, limit or unit, or a `res-reserve` or `res-finalize` on a resource that is not a budget |
+| 3 | `acquire` found the lease held, `path-acquire` found a path another dish holds, `res-acquire` or `res-reserve` would go past the resource's limit, or `res-break --dead` found the run not proven over |
+| 4 | No lease or hold to act on (including a `res-finalize` with no matching hold), an invalid lease, or an ambiguous existing dish for `key` |
 | 5 | Another coordination operation is running on the same lock |
 | 6 | No repository found from the working directory, the project variables or `--repo` |
 
