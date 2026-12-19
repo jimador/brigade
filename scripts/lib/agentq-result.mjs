@@ -41,11 +41,14 @@ function readBody(input) {
 }
 
 // Where a job stands in the worker's queue, from its job.json. agentq sets `started` when the
-// job begins running, so a job without it is still waiting for a slot.
+// job begins running, so a job without it is still waiting for a slot. A job that ended without
+// ever starting, say cancelled or failed while queued, is `never-started`: the worker never ran
+// it, so its budget hold is given back instead of drawn.
 export function admissionOf(job) {
   const j = isObj(job) ? job : {}
-  if (TERMINAL.includes(j.status)) return 'finished'
-  if (isStr(j.started)) return 'admitted'
+  const started = isStr(j.started)
+  if (TERMINAL.includes(j.status)) return started ? 'finished' : 'never-started'
+  if (started) return 'admitted'
   return 'queued'
 }
 

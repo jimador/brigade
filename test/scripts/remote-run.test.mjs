@@ -11,7 +11,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import {
-  RUN_STATES, launchRecordProblems, remoteEligible, nextRunState, holdActions, requestResources,
+  RUN_STATES, launchRecordProblems, remoteEligible, nextRunState, holdActions, pendingHoldAction, requestResources,
   cookResultFrom, planRemoteFields,
 } from '../../scripts/lib/remote-run.mjs'
 import { requestIdFor, baseRefFor, parseSubmit } from '../../scripts/lib/agentq-request.mjs'
@@ -26,14 +26,14 @@ const fixture = (name) => {
   return body
 }
 
-const EVENTS = ['submitted', 'admitted', 'refused', 'finished', 'imported', 'lost', 'failed']
+const EVENTS = ['submitted', 'admitted', 'refused', 'finished', 'imported', 'lost', 'failed', 'never-started']
 // The table from the packet, written out by hand so the test does not read it back from the code.
 const ALLOWED = {
   launching: { submitted: 'submitted', failed: 'failed', lost: 'unknown' },
-  submitted: { admitted: 'admitted', refused: 'refused', failed: 'failed', lost: 'unknown' },
+  submitted: { admitted: 'admitted', refused: 'refused', failed: 'failed', lost: 'unknown', 'never-started': 'failed' },
   admitted: { finished: 'finished', failed: 'failed', lost: 'unknown' },
   finished: { imported: 'imported', lost: 'unknown' },
-  unknown: { admitted: 'admitted', finished: 'finished', lost: 'unknown' },
+  unknown: { admitted: 'admitted', finished: 'finished', lost: 'unknown', 'never-started': 'failed' },
   imported: {},
   refused: {},
   failed: {},
@@ -104,6 +104,7 @@ test('hold actions: reserve before submit, finalize on admission, release on ref
   assert.equal(holdActions('unknown', 'finished'), 'finalize')
   assert.equal(holdActions('submitted', 'refused'), 'release')
   assert.equal(holdActions('submitted', 'failed'), 'release')
+  assert.equal(holdActions('unknown', 'failed'), 'release')
   assert.equal(holdActions('launching', 'failed'), null)
   assert.equal(holdActions('admitted', 'failed'), null)
   assert.equal(holdActions('admitted', 'finished'), null)
@@ -145,6 +146,21 @@ test('cook outcomes map to done and blocked, with files from numstat only', () =
   assert.equal(cookResultFrom(fixture('manifest-changes.json'), { numstat: '' }), null)
   assert.equal(cookResultFrom(fixture('manifest-no_changes.json'), { numstat: '1\t0\ta.txt\n' }), null)
   assert.equal(cookResultFrom(fixture('manifest-changes.json'), { numstat: 'garbage' }), null)
+})
+
+test('R8: NUL-separated numstat keeps a newline inside a path and cannot be spoofed by one', () => {
+  const changes = fixture('manifest-changes.json')
+  const files = (numstat) => cookResultFrom(changes, { numstat })?.filesChanged ?? null
+  assert.deepEqual(files('1\t0\ta\nb.txt\0'), ['a\nb.txt'])
+  assert.deepEqual(files('1\t0\ta\nb.txt\0' + '2\t1\tsrc/c.js\0'), ['a\nb.txt', 'src/c.js'])
+  // A crafted name that looks like a second record stays one path.
+  const crafted = files('1\t0\tx\n1\t0\t.github/y\0')
+  assert.deepEqual(crafted, ['x\n1\t0\t.github/y'])
+  assert.ok(!crafted.includes('.github/y'))
+  // Text with no NUL is split on newlines, and a list is taken as already split.
+  assert.deepEqual(files('1\t0\ta.txt\n2\t0\tb.txt\n'), ['a.txt', 'b.txt'])
+  assert.deepEqual(files(['1\t0\ta\nb.txt', '2\t1\tsrc/c.js']), ['a\nb.txt', 'src/c.js'])
+  assert.equal(files(['1\t0\ta.txt', 7]), null)
 })
 
 test('L1: planRemoteFields equals the record\'s four fields', () => {
@@ -282,4 +298,121 @@ test('OR9 thin path: a refused submit releases the reserved hold', () => {
   assert.equal(launch.runState, 'refused')
   b = budget(dir)
   assert.deepEqual([b.drawn, b.reserved, b.used, b.remaining, b.holds.length], [0, 0, 0, 10, 0])
+})
+
+// Runs the move the way a careful caller does, then stops before the hold command, as if the
+// controller died right after writing the new state.
+function moveThenCrash(dir, launch, event) {
+  const to = nextRunState(launch.runState, event)
+  const action = holdActions(launch.runState, to)
+  if (action === 'reserve') applyHold(dir, launch, action)
+  launch.runState = to
+  return action
+}
+
+const holdState = (dir) => budget(dir).holds[0]?.state ?? null
+
+// What a resumed controller does: ask which hold command is still owed and run it.
+function resume(dir, launch, options) {
+  const action = pendingHoldAction(launch.runState, holdState(dir), options)
+  if (action) applyHold(dir, launch, action)
+  return action
+}
+
+test('R6: a job cancelled while queued releases its hold', () => {
+  const dir = project()
+  const launch = record({ runState: 'launching', jobId: null, runDir: path.join(dir, 'runs', 'widget-a1') })
+  assert.equal(move(dir, launch, 'submitted'), 'reserve')
+  const event = admissionOf({ ...fixture('status-queued.json'), status: 'cancelled' })
+  assert.equal(event, 'never-started')
+  assert.equal(move(dir, launch, event), 'release')
+  assert.equal(launch.runState, 'failed')
+  const b = budget(dir)
+  assert.deepEqual([b.drawn, b.reserved, b.used, b.remaining, b.holds.length], [0, 0, 0, 10, 0])
+})
+
+test('R6: a job that failed while queued after lost contact releases its hold', () => {
+  const dir = project()
+  const launch = record({ runState: 'launching', jobId: null, runDir: path.join(dir, 'runs', 'widget-a1') })
+  move(dir, launch, 'submitted')
+  assert.equal(move(dir, launch, 'lost'), null)
+  const event = admissionOf({ ...fixture('status-queued.json'), status: 'failed' })
+  assert.equal(move(dir, launch, event), 'release')
+  assert.equal(launch.runState, 'failed')
+  assert.deepEqual([budget(dir).drawn, budget(dir).used, budget(dir).remaining], [0, 0, 10])
+})
+
+test('R6: a job that finished after it started finalizes its hold', () => {
+  const dir = project()
+  const launch = record({ runState: 'launching', jobId: null, runDir: path.join(dir, 'runs', 'widget-a1') })
+  move(dir, launch, 'submitted')
+  move(dir, launch, 'lost')
+  const event = admissionOf({ ...fixture('status-running.json'), status: 'done' })
+  assert.equal(event, 'finished')
+  launch.jobId = fixture('status-running.json').id
+  assert.equal(move(dir, launch, event), 'finalize')
+  const b = budget(dir)
+  assert.deepEqual([b.drawn, b.reserved, b.used, b.remaining], [4, 0, 4, 6])
+})
+
+test('R7: pendingHoldAction names the hold command a resumed run still owes', () => {
+  // A hold that is drawn or gone owes nothing, whatever the state.
+  for (const state of RUN_STATES) {
+    for (const hold of ['drawn', null, undefined]) {
+      assert.equal(pendingHoldAction(state, hold, { admitted: true }), null, `${state} ${hold}`)
+      assert.equal(pendingHoldAction(state, hold), null, `${state} ${hold}`)
+    }
+  }
+  // A reserved hold on a run that is still waiting, or still launching, stays as it is.
+  for (const state of ['launching', 'submitted', 'unknown']) assert.equal(pendingHoldAction(state, 'reserved'), null, state)
+  // The worker took the job, so the hold is drawn.
+  for (const state of ['admitted', 'finished', 'imported']) assert.equal(pendingHoldAction(state, 'reserved'), 'finalize', state)
+  // The worker never ran it, so the money comes back.
+  assert.equal(pendingHoldAction('refused', 'reserved'), 'release')
+  assert.equal(pendingHoldAction('failed', 'reserved', { admitted: false }), 'release')
+  assert.equal(pendingHoldAction('failed', 'reserved', { admitted: true }), 'finalize')
+  // A failed run alone does not say whether it was admitted, and guessing either way is wrong.
+  assert.throws(() => pendingHoldAction('failed', 'reserved'), /admitted/)
+  assert.throws(() => pendingHoldAction('failed', 'reserved', { admitted: 'yes' }), /admitted/)
+  assert.throws(() => pendingHoldAction('queued', 'reserved'), /unknown run state/)
+  assert.throws(() => pendingHoldAction('admitted', 'held'), /hold state/)
+})
+
+test('R7: a crash between writing admitted and res-finalize is settled on resume, once', () => {
+  const dir = project()
+  const launch = record({ runState: 'launching', jobId: null, runDir: path.join(dir, 'runs', 'widget-a1') })
+  move(dir, launch, 'submitted')
+  launch.jobId = fixture('status-running.json').id
+  assert.equal(moveThenCrash(dir, launch, 'admitted'), 'finalize')
+  assert.deepEqual([budget(dir).drawn, budget(dir).reserved], [0, 4])
+  // The next move needs no hold command, so without the resume rule the hold would stay reserved.
+  assert.equal(holdActions('admitted', 'finished'), null)
+  assert.equal(resume(dir, launch), 'finalize')
+  assert.deepEqual([budget(dir).drawn, budget(dir).reserved, budget(dir).remaining], [4, 0, 6])
+  assert.equal(resume(dir, launch), null)
+  assert.equal(budget(dir).drawn, 4)
+})
+
+test('R7: a crash between writing refused and res-release is settled on resume', () => {
+  const dir = project()
+  const launch = record({ runState: 'launching', jobId: null, runDir: path.join(dir, 'runs', 'widget-a1') })
+  move(dir, launch, 'submitted')
+  assert.equal(moveThenCrash(dir, launch, 'refused'), 'release')
+  assert.equal(budget(dir).reserved, 4)
+  assert.equal(resume(dir, launch), 'release')
+  const b = budget(dir)
+  assert.deepEqual([b.drawn, b.reserved, b.remaining, b.holds.length], [0, 0, 10, 0])
+  assert.equal(resume(dir, launch), null)
+})
+
+test('R7: a failed run with a reserved hold settles by whether the worker started it', () => {
+  for (const [admitted, drawn] of [[false, 0], [true, 4]]) {
+    const dir = project()
+    const launch = record({ runState: 'launching', jobId: null, runDir: path.join(dir, 'runs', 'widget-a1') })
+    move(dir, launch, 'submitted')
+    launch.runState = 'failed'
+    assert.equal(resume(dir, launch, { admitted }), admitted ? 'finalize' : 'release')
+    assert.equal(budget(dir).drawn, drawn)
+    assert.equal(budget(dir).reserved, 0)
+  }
 })

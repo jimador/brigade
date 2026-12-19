@@ -39,6 +39,7 @@ of them would release a hold on a run that is still going, or draw one twice.
   | any non-terminal | lost | unknown |
   | unknown | admitted | admitted |
   | unknown | finished | finished |
+  | submitted, unknown | never-started | failed |
   | launching, submitted, admitted | failed | failed |
 
   Every other move throws. `imported`, `refused` and `failed` are terminal. `submitted` cannot
@@ -46,9 +47,19 @@ of them would release a hold on a run that is still going, or draw one twice.
   move first, so the hold is finalized.
 - **Hold actions.** `holdActions(from, to)` names the budget command a move needs:
   `reserve` before `launching -> submitted`; `finalize` on any move to `admitted` and on
-  `unknown -> finished`; `release` on `submitted -> refused` and `submitted -> failed`; nothing
+  `unknown -> finished`; `release` on `submitted -> refused`, `submitted -> failed` and
+  `unknown -> failed`; nothing
   on any move to `unknown`, on `launching -> failed`, or on `admitted -> failed`. Lost contact
   is never proof a run is dead, so it never gives money back (OR9, OR21).
+- **Never started.** `admissionOf` reads `never-started` for a job that ended before agentq set
+  `started`, such as one cancelled while queued, and `finished` only once `started` is set. The
+  `never-started` event moves `submitted` or `unknown` to `failed` and releases the hold, since
+  the worker never ran the job.
+- **Resume rule.** `finalize` and `release` run after the state is written, so a controller that
+  dies in between leaves the hold reserved. Before any other move, a resumed run reads its
+  hold's state and runs what `pendingHoldAction(state, holdState, { admitted })` names. It names a
+  command only while the hold is still reserved, so a second resume runs nothing. A `failed` run
+  also passes whether its job ever started.
 - **Eligibility.** `remoteEligible({ rung, heavy })` is true only for rung 1 of an item that is
   not heavy. Rework and heavy rungs stay local (OR7). A cook launch record with any other rung
   is a problem.

@@ -22,13 +22,15 @@ const TERMINAL_STATES = ['imported', 'refused', 'failed']
 
 // Every move the table allows: state -> event -> next state. Anything missing here throws.
 // Lost contact is allowed from every state that is not terminal and leads to unknown, which
-// can only come back to admitted or finished: a run we cannot see is never treated as dead.
+// comes back to admitted or finished, or to failed only when the worker shows the job ended
+// without ever starting: a run we cannot see is never treated as dead.
+// `never-started` is what admissionOf reads for a job cancelled or failed while queued.
 const MOVES = {
   launching: { submitted: 'submitted', failed: 'failed', lost: 'unknown' },
-  submitted: { admitted: 'admitted', refused: 'refused', failed: 'failed', lost: 'unknown' },
+  submitted: { admitted: 'admitted', refused: 'refused', failed: 'failed', lost: 'unknown', 'never-started': 'failed' },
   admitted: { finished: 'finished', failed: 'failed', lost: 'unknown' },
   finished: { imported: 'imported', lost: 'unknown' },
-  unknown: { admitted: 'admitted', finished: 'finished', lost: 'unknown' },
+  unknown: { admitted: 'admitted', finished: 'finished', lost: 'unknown', 'never-started': 'failed' },
   imported: {},
   refused: {},
   failed: {},
@@ -134,7 +136,8 @@ export function nextRunState(state, event) {
 // - unknown -> finished: finalize as well. A job that finished was admitted, and the admission
 //   may have happened while we could not see it. res-finalize draws a hold once only, so this
 //   is safe when the hold was already drawn before contact was lost.
-// - submitted -> refused, submitted -> failed: release, since the worker never ran it.
+// - submitted -> refused, submitted -> failed, unknown -> failed: release, since the worker
+//   never ran it. unknown -> failed happens only on never-started.
 // - anything -> unknown: nothing. Lost contact is never proof the run is dead.
 // - launching -> failed: nothing, because the reserve is taken only on the way to submitted.
 // - admitted -> failed: nothing. The run was admitted, so its budget stays spent.
@@ -149,6 +152,37 @@ export function holdActions(fromState, toState) {
   if (toState === 'admitted') return 'finalize'
   if (fromState === 'unknown' && toState === 'finished') return 'finalize'
   if (fromState === 'submitted' && (toState === 'refused' || toState === 'failed')) return 'release'
+  if (fromState === 'unknown' && toState === 'failed') return 'release'
+  return null
+}
+
+// The hold command a resumed run still owes, or null. finalize and release run after the state
+// is written, so a controller that dies in between leaves the hold reserved, and the next move
+// may need no hold command at all. On resume, before any other move, a caller reads its hold's
+// state from brigade-coord (`reserved`, `drawn`, or null when there is none) and runs what this
+// names. It names a command only while the hold is still reserved, so a second resume runs nothing.
+//
+// - A hold that is drawn or gone owes nothing.
+// - launching, submitted, unknown: nothing yet. The run may still be admitted or given back.
+// - admitted, finished, imported: finalize, because the worker took the job.
+// - refused: release, because the worker never ran it.
+// - failed: finalize when the worker started the job and release when it did not. The state
+//   alone cannot tell, so the caller passes `admitted`, read from the job's `started` field
+//   (false when no submit went out). Without it this throws rather than guess.
+export function pendingHoldAction(state, holdState, { admitted } = {}) {
+  if (!RUN_STATES.includes(state)) throw new Error(`unknown run state ${JSON.stringify(state)}`)
+  if (![null, undefined, 'reserved', 'drawn'].includes(holdState)) {
+    throw new Error(`unknown hold state ${JSON.stringify(holdState)}`)
+  }
+  if (holdState !== 'reserved') return null
+  if (['admitted', 'finished', 'imported'].includes(state)) return 'finalize'
+  if (state === 'refused') return 'release'
+  if (state === 'failed') {
+    if (typeof admitted !== 'boolean') {
+      throw new Error('a failed run with a reserved hold needs admitted: true or false to settle it')
+    }
+    return admitted ? 'finalize' : 'release'
+  }
   return null
 }
 
@@ -176,11 +210,21 @@ export function requestResources(requires, sizeEstimate) {
 }
 
 // The file paths in `git apply --numstat -z` output (newline-separated output works too, for
-// paths git did not need to quote). A rename lists its new path.
+// paths git did not need to quote). A rename lists its new path. Output with a NUL in it is
+// split on NUL only, because with -z a path may itself hold a newline; splitting there as well
+// would break the record, or let a crafted name pass as an extra one. A list is taken as
+// already split, one record per entry.
 function numstatPaths(numstat) {
-  const text = Array.isArray(numstat) ? numstat.join('\n') : typeof numstat === 'string' ? numstat : ''
+  let records
+  if (Array.isArray(numstat)) {
+    if (!numstat.every((entry) => typeof entry === 'string')) return null
+    records = numstat
+  } else {
+    const text = typeof numstat === 'string' ? numstat : ''
+    records = text.split(text.includes('\0') ? '\0' : '\n')
+  }
   const paths = []
-  for (const line of text.split(/\0|\n/)) {
+  for (const line of records) {
     if (line.trim() === '') continue
     const fields = line.split('\t')
     if (fields.length < 3 || fields[2] === '') return null

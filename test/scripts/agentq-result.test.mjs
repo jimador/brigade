@@ -73,7 +73,20 @@ test('E4 admissionOf gives queued before the job starts and admitted once it is 
   assert.equal(admissionOf(fixture('status-queued.json')), 'queued')
   assert.equal(admissionOf(fixture('status-running.json')), 'admitted')
   for (const status of TERMINAL) assert.equal(admissionOf({ ...fixture('status-running.json'), status }), 'finished')
-  assert.equal(admissionOf({ status: 'done' }), 'finished')
+  // A terminal job with no `started` never ran; R6 below covers it.
+  assert.equal(admissionOf({ status: 'done' }), 'never-started')
+})
+
+test('R6 admissionOf gives never-started for a job that ended before it started', () => {
+  // Cancelled or failed while still queued: the worker never ran it, so its hold must not be drawn.
+  for (const status of TERMINAL) {
+    assert.equal(admissionOf({ ...fixture('status-queued.json'), status }), 'never-started', status)
+    assert.equal(admissionOf({ ...fixture('status-queued.json'), status, started: '  ' }), 'never-started', status)
+  }
+  assert.equal(parseStatus({ ...fixture('status-queued.json'), status: 'cancelled' }).admission, 'never-started')
+  // Finished means it started first.
+  assert.equal(admissionOf({ ...fixture('status-running.json'), status: 'done' }), 'finished')
+  assert.equal(parseStatus({ ...fixture('status-running.json'), status: 'failed' }).admission, 'finished')
 })
 
 test('E5 OR16 a completed outcome is a problem for a cook manifest', () => {
