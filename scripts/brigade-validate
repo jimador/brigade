@@ -2552,6 +2552,57 @@ function checkStandin(file, text, problems) {
   for (const rel of evalCaseLookalikes(dir)) problems.push(`${rel}: a plugin eval would read this as an eval case`)
 }
 
+// The placement an item asks for and the remote job it has launched. `placement` must parse
+// (a fleet:<name> pin is allowed on an item). `remote` carries host, job_id, request_id and
+// operation, only while the item is running with a run_dir, and its host may not contradict a
+// pin. Items without either field are not looked at.
+// fleet.mjs loads here rather than in a static import, so a copy of this script carried
+// without its lib folder still checks plans that use neither field.
+const fleetLib = await import('./lib/fleet.mjs').catch((err) => ({ loadError: err }))
+const REMOTE_KEYS = ['host', 'job_id', 'request_id', 'operation']
+function checkPlanPlacement(items, problems) {
+  const used = items.filter((item) => item.placement !== undefined || item.remote !== undefined)
+  if (used.length === 0) return
+  if (fleetLib.loadError) {
+    problems.push('cannot check placement or remote: scripts/lib/fleet.mjs did not load: ' + fleetLib.loadError.message)
+    return
+  }
+  const { parsePlacement, OPERATIONS: FLEET_OPERATIONS, MACHINE_NAME } = fleetLib
+  for (const item of used) {
+    const label = "item '" + item.slug + "'"
+    let pinned = null
+    if (item.placement !== undefined) {
+      const parsed = parsePlacement(item.placement, { allowPin: true })
+      if (parsed.error) problems.push(label + ' ' + parsed.error)
+      else pinned = parsed.host
+    }
+    if (item.remote === undefined) continue
+    const remote = item.remote
+    if (remote === null) {
+      problems.push(label + ' remote must be a mapping { host, job_id, request_id, operation }')
+      continue
+    }
+    for (const key of Object.keys(remote)) {
+      if (!REMOTE_KEYS.includes(key)) problems.push(label + ' remote.' + key + ' is not a known field')
+    }
+    for (const key of REMOTE_KEYS) {
+      if (!remote[key]) problems.push(label + ' remote needs ' + key)
+    }
+    if (remote.operation && !FLEET_OPERATIONS.includes(remote.operation)) {
+      problems.push(label + ' remote.operation must be one of ' + FLEET_OPERATIONS.join(', '))
+    }
+    if (remote.host && !MACHINE_NAME.test(remote.host)) {
+      problems.push(label + ' remote.host ' + remote.host + ' does not name a machine')
+    }
+    if (item.status !== 'running') problems.push(label + ' has remote but is not running')
+    const runDir = item.raw && item.raw.run_dir !== undefined ? plainScalar(item.raw.run_dir) : ''
+    if (!runDir) problems.push(label + ' has remote but no run_dir')
+    if (pinned && remote.host && remote.host !== pinned) {
+      problems.push(label + ' remote.host ' + remote.host + ' contradicts placement fleet:' + pinned)
+    }
+  }
+}
+
 // The job fields a plan item may carry beside the recipe and resources checked above: the run
 // folder of a launched job and the ladder rung to launch next. A running item is a launched
 // job, so it must say where its run folder is.
@@ -2728,6 +2779,7 @@ function validateFile(file, ticketPath = null) {
       }
       checkPlanItemJobs(plan.items, file, problems, warnings)
       checkPlanResources(plan, file, body, problems, warnings)
+      checkPlanPlacement(plan.items, problems)
       const kind = fmValue(fm, 'kind')
       if (kind && !['build', 'research'].includes(kind)) {
         problems.push(`invalid plan kind: ${kind} (allowed: build|research)`)

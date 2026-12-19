@@ -13,6 +13,7 @@
 //   frontmatter: { [key]: string },   // top-level scalar keys, unquoted
 //   items: [{ slug, status, depends_on, files, heavy, contract, kind?,   // kind only when written
 //             drops_tests?, resources?, outputs?, recipe?, recipe_sha256?,             // each only when written
+//             placement?, remote?,   // remote: { host, job_id, request_id, operation } as written, or null
 //             attempts: [{ model, trigger, result, cause, reason }] }],
 //   budgets?: [{ name, limit, unit }],   // only when the frontmatter writes `budgets`
 //   disposableCaches?: [string],         // only when it writes `disposable_caches`
@@ -362,6 +363,15 @@ function normaliseItem(raw, errors, n, at) {
   if (raw.outputs !== undefined) item.outputs = pathList(raw.outputs)
   if (raw.recipe !== undefined) item.recipe = str(raw.recipe)
   if (raw.recipe_sha256 !== undefined) item.recipe_sha256 = str(raw.recipe_sha256)
+  // Where the item runs, and the remote job it has launched. `remote` keeps only the keys the
+  // item wrote, as text, so the validator can tell a missing key from an empty one; anything
+  // that is not a mapping is null.
+  if (raw.placement !== undefined) item.placement = str(raw.placement)
+  if (raw.remote !== undefined) {
+    item.remote = isMap(raw.remote)
+      ? Object.fromEntries(Object.entries(raw.remote).map(([k, v]) => [k, str(v)]))
+      : null
+  }
   return withRaw(item, raw)
 }
 
