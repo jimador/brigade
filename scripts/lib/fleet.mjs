@@ -193,3 +193,123 @@ export function inventoryProblems(inventory, where = 'fleet') {
   }
   return out
 }
+
+// ---- Matching ----------------------------------------------------------------------------
+//
+// Probe facts for one machine are written by the probe, never typed by hand:
+// { host, probedAt, protocol, operations, executionOS, hostOS, slots, cpu, ramGiB, freeDiskGiB,
+//   agents: { claude: { accounts }, codex: { accounts } }, tools, display,
+//   gpus: [{ id, backend, totalVramMiB, freeVramMiB, computeOk }] }
+
+// Why a machine was dropped. A machine reports the first reason that fails, in this order.
+export const REFUSALS = ['unknown-host', 'disabled', 'repo-not-allowed', 'agent-not-allowed',
+  'no-facts', 'stale-facts', 'drift', 'protocol', 'operation', 'os', 'agent', 'account',
+  'tools', 'labels', 'display', 'gpu', 'capacity']
+
+// What a machine can really give: the smaller of the inventory cap and the probed number, the
+// probed number alone when there is no cap, and null for anything the probe did not report.
+export function effectiveCapacity(machine, facts) {
+  const limits = (machine && machine.limits) || {}
+  const pick = (cap, probed) => {
+    if (!isNum(probed)) return null
+    return isNum(cap) ? Math.min(cap, probed) : probed
+  }
+  const f = facts || {}
+  return {
+    slots: pick(limits.slots, f.slots),
+    cpu: pick(limits.cpu, f.cpu),
+    ramGiB: pick(limits.ramGiB, f.ramGiB),
+    diskGiB: pick(limits.diskGiB, f.freeDiskGiB),
+  }
+}
+
+// Returns the first refusal a set of facts earns against `requires`, or null when they meet it.
+// `labels` are the inventory labels of the machine (empty for the controller).
+function requiresFailure(facts, caps, labels, requires) {
+  const r = requires || {}
+  if (r.executionOS && !r.executionOS.includes(facts.executionOS)) return 'os'
+  if (r.agent && !(facts.agents && isObj(facts.agents[r.agent]))) return 'agent'
+  if (r.account) {
+    const accounts = facts.agents && facts.agents[r.agent] && facts.agents[r.agent].accounts
+    if (!(Array.isArray(accounts) && accounts.includes(r.account))) return 'account'
+  }
+  if (r.tools && !r.tools.every((t) => (facts.tools || []).includes(t))) return 'tools'
+  if (r.labels && !r.labels.every((l) => labels.includes(l))) return 'labels'
+  if (r.display && facts.display !== true) return 'display'
+  if (r.gpu) {
+    const good = (facts.gpus || []).filter((g) => g.backend === r.gpu.backend && g.computeOk === true &&
+      (r.gpu.minFreeVramMiB === undefined || (isNum(g.freeVramMiB) && g.freeVramMiB >= r.gpu.minFreeVramMiB)))
+    if (good.length < r.gpu.count) return 'gpu'
+  }
+  const need = [['cpu', r.cpu], ['ramGiB', r.ramGiB], ['diskGiB', r.scratchGiB]]
+  for (const [dim, want] of need) {
+    if (want !== undefined && !(caps[dim] !== null && caps[dim] >= want)) return 'capacity'
+  }
+  return null
+}
+
+// Why one inventory machine cannot take the operation, or null when it can. Checks run in
+// REFUSALS order so the first failing reason is the one reported.
+function machineRefusal(inv, name, ctx) {
+  const m = inv.machines && inv.machines[name]
+  if (!m) return 'unknown-host'
+  const d = inv.defaults || {}
+  const { requires, operation, repo, now } = ctx
+  if (m.enabled === false) return 'disabled'
+  if (!(m.allowRepos || d.allowRepos || []).includes(repo)) return 'repo-not-allowed'
+  if (requires.agent && !(m.allowAgents || d.allowAgents || []).includes(requires.agent)) return 'agent-not-allowed'
+  const f = ctx.facts && ctx.facts[name]
+  if (!isObj(f)) return 'no-facts'
+  const age = now - Date.parse(f.probedAt)
+  if (!Number.isFinite(age) || age > (d.probeMaxAgeSeconds ?? 300) * 1000) return 'stale-facts'
+  const seen = (f.gpus || []).map((g) => g.id)
+  if ((m.gpus || []).some((g) => !seen.includes(g.id))) return 'drift'
+  if (d.protocol !== undefined && f.protocol !== d.protocol) return 'protocol'
+  if (!(f.operations || []).includes(operation)) return 'operation'
+  return requiresFailure(f, effectiveCapacity(m, f), m.labels || [], requires)
+}
+
+// Picks where an operation may run. Pure: everything it needs, including `now` (a Date or
+// milliseconds), comes in as an argument. The worker still decides at admission.
+//   local          -> { decision: 'local' }
+//   a machine fits -> { decision: 'fleet', host, ranked }
+//   nothing fits   -> { decision: 'refuse', reasons } (key 'local' when the fallback failed)
+export function matchPlacement({ inventory, facts, controllerFacts, operation, placement, requires, repo, now }) {
+  const inv = inventory || {}
+  const p = parsePlacement(placement === undefined ? (inv.defaults || {}).placement || 'local' : placement)
+  if (p.error) return { decision: 'refuse', reasons: {}, error: p.error }
+  if (p.mode === 'local') return { decision: 'local' }
+  const req = requires || {}
+  const ctx = { facts, requires: req, operation, repo, now: now instanceof Date ? now.getTime() : Date.parse(now) }
+  const names = p.mode === 'fleet' && p.host ? [p.host] : Object.keys(inv.machines || {}).sort()
+  const reasons = {}
+  const alive = []
+  for (const name of names) {
+    const why = machineRefusal(inv, name, ctx)
+    if (why) reasons[name] = why
+    else alive.push(name)
+  }
+  if (alive.length > 0) {
+    const noGpu = !req.gpu
+    const key = (n) => {
+      const eff = effectiveCapacity(inv.machines[n], facts[n])
+      return [noGpu && (facts[n].gpus || []).length > 0 ? 1 : 0, eff.cpu ?? Infinity, eff.ramGiB ?? Infinity]
+    }
+    const ranked = alive.sort((a, b) => {
+      const ka = key(a)
+      const kb = key(b)
+      for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i]
+      return a < b ? -1 : a > b ? 1 : 0
+    })
+    return { decision: 'fleet', host: ranked[0], ranked }
+  }
+  if (p.mode === 'prefer-fleet') {
+    if (!isObj(controllerFacts)) reasons.local = 'no-facts'
+    else {
+      const why = requiresFailure(controllerFacts, effectiveCapacity(null, controllerFacts), [], req)
+      if (!why) return { decision: 'local' }
+      reasons.local = why
+    }
+  }
+  return { decision: 'refuse', reasons }
+}
