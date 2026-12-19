@@ -1,0 +1,5 @@
+{
+  "mac1": { "host": "mac1", "probedAt": "2026-12-19T05:00:00Z", "protocol": 2, "operations": ["cook"], "executionOS": "macos", "hostOS": "macos", "slots": 3, "cpu": 16, "ramGiB": 32, "freeDiskGiB": 300, "agents": { "claude": { "accounts": ["default", "second"] }, "codex": { "accounts": ["default"] } }, "tools": [], "display": false, "gpus": [] },
+  "linux1": { "host": "linux1", "probedAt": "2026-12-19T05:00:00Z", "protocol": 2, "operations": ["cook", "verify"], "executionOS": "linux", "hostOS": "linux", "slots": 2, "cpu": 8, "ramGiB": 15, "freeDiskGiB": 80, "agents": { "claude": { "accounts": ["default"] } }, "tools": ["xvfb-run"], "display": true, "gpus": [] },
+  "gpu1": { "host": "gpu1", "probedAt": "2026-12-19T05:00:00Z", "protocol": 2, "operations": ["cook", "job", "verify"], "executionOS": "linux", "hostOS": "windows", "slots": 2, "cpu": 32, "ramGiB": 64, "freeDiskGiB": 400, "agents": { "claude": { "accounts": ["default"] }, "codex": { "accounts": ["default"] } }, "tools": [], "display": false, "gpus": [{ "id": "gpu0", "backend": "cuda", "totalVramMiB": 16384, "freeVramMiB": 14000, "computeOk": true }] }
+}

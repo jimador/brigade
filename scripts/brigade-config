@@ -49,6 +49,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { validateConfig } from './lib/config-schema.mjs'
+import { OPERATIONS, parsePlacement, requiresProblems } from './lib/fleet.mjs'
 
 const TIERS = ['three-star', 'two-star', 'one-star']
 const PLAN_CHECKS = ['always', 'triggers', 'never']
@@ -156,6 +157,11 @@ const COMPARE_OBJECT = T.fields({
   requireLabels: T.strings,
   fallback: T.fields({ agent: T.string, command: T.string }),
 })
+// Where one operation of a kind runs and what it needs from a machine. A station never pins a host.
+const EXECUTION_OPERATION = T.fields({
+  placement: { type: 'placement' },
+  requires: { type: 'requires' },
+})
 const KIND_FIELDS = T.fields({
   id: req(T.stationId),
   agent: req(T.string),
@@ -172,6 +178,12 @@ const KIND_FIELDS = T.fields({
   metrics: T.list(T.fields({ name: req(T.string), command: req(T.string), threshold: req(T.any), required: T.boolean }), 'name'),
   forbid: T.strings,
   compare: { type: 'compare', object: COMPARE_OBJECT },
+  // Where each operation runs: cook, job and verify, each optional.
+  execution: T.fields({
+    cook: EXECUTION_OPERATION,
+    job: EXECUTION_OPERATION,
+    verify: EXECUTION_OPERATION,
+  }),
   // An agent the kind defines inline, which the Claude Code hooks module registers at run time.
   agentSpec: T.fields({
     description: req(T.string),
@@ -201,6 +213,11 @@ const STATION_FIELDS = {
     kind: req(T.oneOf('mutex', 'capacity', 'budget')),
     limit: T.positive,
     unit: T.string,
+    // Binds this resource to one a worker machine reports; factor converts units (default 1).
+    workerResource: T.fields({
+      resource: req(T.oneOf('gpu', 'vram', 'cpu', 'ram', 'disk', 'host-mutex')),
+      factor: T.positive,
+    }),
   }), 'name'),
   storage: T.fields({ classes: T.any, budgetGb: T.positive, minFreeGb: T.atLeastZero, patterns: T.any }),
   // Tool calls a station refuses for subagents while it is active: reads of matching files and
@@ -313,6 +330,14 @@ function checkField(spec, value, where, problems, partial = false) {
       return
     case 'object':
       if (!isPlainObject(value)) bad('must be an object')
+      return
+    case 'placement': {
+      const parsed = parsePlacement(value, { allowPin: false })
+      if (parsed.error) bad(parsed.error)
+      return
+    }
+    case 'requires':
+      for (const p of requiresProblems(value, where)) problems.push(p)
       return
     case 'stationId':
       if (typeof value !== 'string' || !STATION_ID_SHAPE.test(value)) bad('must be lowercase kebab-case, like render-check (got ' + JSON.stringify(value) + ')')
@@ -466,6 +491,60 @@ function agentSpecProblems(config) {
     if (reviewer && typeof spec.model === 'string' && /haiku/i.test(spec.model)) {
       problems.push(where + '.agentSpec.model is a haiku-class model (' + spec.model + ') for a reviewer ("' + kind.agent + '"); reviewers must be sonnet or stronger')
     }
+  }
+  return problems
+}
+
+// The proxy agents execute treats as job runners: models.proxy and models.proxyHeavy when set,
+// plus the shipped ones, which execute always recognizes.
+function proxyAgentNames(config) {
+  const models = isPlainObject(config.models) ? config.models : {}
+  const names = ['brigade:brigade-proxy', 'brigade:brigade-proxy-heavy']
+  for (const v of [models.proxy, models.proxyHeavy]) {
+    if (typeof v === 'string' && v && !names.includes(v)) names.unshift(v)
+  }
+  return names
+}
+
+// Rules that span fields: a kind's execution block against its agent, and a resource's worker
+// binding against its kind. The field table already checks each value on its own.
+function executionProblems(config) {
+  const problems = []
+  const proxies = proxyAgentNames(config)
+  const models = isPlainObject(config.models) ? config.models : {}
+  const kinds = Array.isArray(config.kinds) ? config.kinds : []
+  for (const kind of kinds) {
+    if (!isPlainObject(kind) || !isPlainObject(kind.execution)) continue
+    const where = 'kinds[' + kind.id + ']'
+    // Execute starts a kind on its first rung: the ladder's first agent when it has one, the
+    // heavy agent (else the configured heavy cook) for a heavy kind, otherwise its agent.
+    const named = (v) => (typeof v === 'string' && v ? v : null)
+    const ladder = Array.isArray(kind.ladder) && kind.ladder.length && kind.ladder.every(named) ? kind.ladder : null
+    const heavyCook = named(kind.heavyAgent) || named(models.cookHeavy) || 'brigade:brigade-cook-heavy'
+    const first = ladder ? ladder[0] : kind.heavy === true || kind.startHeavy === true ? heavyCook : kind.agent
+    const isProxy = typeof first === 'string' && proxies.includes(first)
+    for (const op of OPERATIONS) {
+      const entry = kind.execution[op]
+      if (!isPlainObject(entry)) continue
+      if (entry.placement === 'fleet' && kind.agentSpec !== undefined) {
+        problems.push(where + '.execution.' + op + '.placement is fleet, but a kind with an agentSpec runs its inline agent locally; use prefer-fleet or local')
+      }
+    }
+    if (kind.execution.job !== undefined && !isProxy) {
+      problems.push(where + '.execution.job needs a proxy agent: set agent or heavyAgent to ' + proxies.join(' or ') + ' (or the models.proxy this station names)')
+    }
+    if (kind.execution.cook !== undefined && isProxy) {
+      problems.push(where + '.execution.cook is not allowed on a proxy kind, which runs as a job; use execution.job')
+    }
+  }
+  const resources = Array.isArray(config.resources) ? config.resources : []
+  for (const res of resources) {
+    if (!isPlainObject(res) || !isPlainObject(res.workerResource)) continue
+    const where = 'resources[' + res.name + '].workerResource'
+    const bound = res.workerResource.resource
+    if (res.kind === 'budget') problems.push(where + ' is not allowed on a budget resource; budgets stay on the controller')
+    else if (bound === 'host-mutex' && res.kind !== 'mutex') problems.push(where + '.resource host-mutex binds only a mutex resource (this one is ' + res.kind + ')')
+    else if (bound !== undefined && bound !== 'host-mutex' && res.kind === 'mutex') problems.push(where + '.resource ' + bound + ' binds only a capacity resource (this one is a mutex)')
   }
   return problems
 }
@@ -661,6 +740,7 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
   problems.push(...kindReviewerProblems(config, agentModelOf))
   problems.push(...compareJudgeProblems(config, agentModelOf))
   problems.push(...agentSpecProblems(config))
+  problems.push(...executionProblems(config))
   problems.push(...settingsProblems(config.settings))
   const { problems: valueProblems, declared } = stationSettingValues(config, stationId)
   problems.push(...valueProblems)
@@ -688,6 +768,7 @@ function stationBlockProblems(config, stationId, agentModelOf = () => null) {
     }
     inner.push(...kindReviewerProblems(patched, agentModelOf))
     inner.push(...agentSpecProblems(patched))
+    inner.push(...executionProblems(patched))
     inner.push(...compareJudgeProblems(patched, agentModelOf))
     for (const p of inner) if (!problems.includes(p)) problems.push('overrides[' + i + '] would leave the profile broken: ' + p)
   })

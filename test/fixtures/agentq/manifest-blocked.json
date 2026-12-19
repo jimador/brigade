@@ -1,0 +1,21 @@
+{
+  "protocol": 2,
+  "requestId": "req/4",
+  "jobId": "20261219-095826-06b1",
+  "worker": "mac1",
+  "agent": "claude",
+  "account": null,
+  "model": null,
+  "base": {
+    "ref": "refs/brigade/base/d/item/a1",
+    "commit": "dc17e7ac7394e1796370edc35ffc28d87452cfc7",
+    "tree": "a7f7b334e345b561d078a3195f44f9e17005abd3"
+  },
+  "startedAt": "2026-12-19T14:58:26Z",
+  "finishedAt": "2026-12-19T14:58:27Z",
+  "outcome": "blocked",
+  "resultTree": "a7f7b334e345b561d078a3195f44f9e17005abd3",
+  "patchSha256": null,
+  "commits": 0,
+  "exitCode": 0
+}

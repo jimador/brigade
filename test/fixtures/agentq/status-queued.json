@@ -1,0 +1,22 @@
+{
+  "id": "20261219-095816-3298",
+  "protocol": 2,
+  "status": "queued",
+  "created": "2026-12-19T14:58:16Z",
+  "repo": "acme/demo",
+  "request_id": "req/1",
+  "request_hash": "633f2e992dd0ee74b8bf95c1917b1133a93e3954b6be38ee58e535b0e19f045d",
+  "base": "refs/brigade/base/d/item/a1",
+  "base_commit": "dc17e7ac7394e1796370edc35ffc28d87452cfc7",
+  "agent": "claude",
+  "model": null,
+  "account": "default",
+  "title": "Make the change.",
+  "prompt": "(see in/prompt.md)",
+  "timeout_minutes": 2,
+  "branch": null,
+  "submitted_by": "local",
+  "pr_url": null,
+  "error": null,
+  "acked": false
+}

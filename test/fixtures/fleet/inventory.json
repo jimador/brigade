@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "defaults": {
+    "placement": "local",
+    "transport": "agentq",
+    "protocol": 2,
+    "allowRepos": ["acme/web"],
+    "allowAgents": ["claude", "codex"],
+    "maxWallMinutes": 60,
+    "diskReserveGiB": 20,
+    "probeMaxAgeSeconds": 300
+  },
+  "machines": {
+    "mac1": {
+      "ssh": "mac1",
+      "environment": { "hostOS": "macos", "runner": "native", "shell": "zsh" },
+      "limits": { "slots": 3, "cpu": 12, "ramGiB": 12, "diskGiB": 200 },
+      "labels": ["mac"],
+      "allowRepos": ["acme/web"],
+      "accounts": { "claude": ["default", "second"], "codex": ["default"] }
+    },
+    "linux1": {
+      "ssh": "linux1",
+      "environment": { "hostOS": "linux", "runner": "native", "distro": "Ubuntu", "shell": "bash" },
+      "limits": { "slots": 1, "cpu": 4, "ramGiB": 8, "diskGiB": 100 },
+      "labels": ["linux"],
+      "allowRepos": ["acme/web"],
+      "accounts": { "claude": ["default"] }
+    },
+    "gpu1": {
+      "ssh": "gpu1",
+      "environment": { "hostOS": "windows", "runner": "wsl2", "distro": "Ubuntu", "shell": "bash" },
+      "gpus": [{ "id": "gpu0", "backend": "cuda", "mode": "exclusive" }],
+      "labels": ["gpu"],
+      "allowRepos": ["acme/web"],
+      "accounts": { "claude": ["default"], "codex": ["default"] }
+    }
+  }
+}

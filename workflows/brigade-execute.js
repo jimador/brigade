@@ -1616,12 +1616,18 @@ function seedResource(state, def) {
   const mine = ownRunDirs()
   const holds = Array.isArray(entry.holds) ? entry.holds : []
   state.external = holds.filter((h) => !mine.some((dir) => sameDir(dir, h.run_dir))).reduce((sum, h) => sum + (Number(h.amount) || 0), 0)
-  if (def.kind === 'budget') state.drawn = Math.max(Number(entry.drawn) || 0, state.seedDrawn + state.ownDrawn)
+  if (def.kind === 'budget') {
+    state.drawn = Math.max(Number(entry.drawn) || 0, state.seedDrawn + state.ownDrawn)
+    // Budget another dish has set aside but not drawn yet: it leaves less room, so an item waits for it.
+    state.reserved = holds
+      .filter((h) => h.state === 'reserved' && !mine.some((dir) => sameDir(dir, h.run_dir)))
+      .reduce((sum, h) => sum + (Number(h.amount) || 0), 0)
+  }
 }
 
 function resourceState(def) {
   if (!RESOURCES[def.lease]) {
-    RESOURCES[def.lease] = { held: 0, external: 0, drawn: 0, seedDrawn: 0, ownDrawn: 0, mismatch: null }
+    RESOURCES[def.lease] = { held: 0, external: 0, drawn: 0, reserved: 0, seedDrawn: 0, ownDrawn: 0, mismatch: null }
     seedResource(RESOURCES[def.lease], def)
     RESOURCES[def.lease].seedDrawn = RESOURCES[def.lease].drawn
   }
@@ -1645,7 +1651,7 @@ function resourceRefusal(needs) {
 
 const resourceFits = (need) => {
   const state = resourceState(need)
-  return need.kind === 'budget' ? state.drawn + need.amount <= need.limit : state.external + state.held + need.amount <= need.limit
+  return need.kind === 'budget' ? state.drawn + state.reserved + need.amount <= need.limit : state.external + state.held + need.amount <= need.limit
 }
 // True when the room this need is waiting for is held by items of this run, which always finish.
 const freesInRun = (need) => {

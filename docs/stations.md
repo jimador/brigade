@@ -148,6 +148,38 @@ Code builds without the hooks module work the same without them.
 - **Typed tools.** `mcp__brigade__brigade_config`, `mcp__brigade__brigade_station` and
   `mcp__brigade__busser_dry_run` answer with the same JSON as the scripts, read-only.
 
+## Fleet placement
+
+A kind can say where each of its operations runs. `execution.cook`, `execution.job` and
+`execution.verify` each take a `placement` (`local`, `prefer-fleet` or `fleet`) and a `requires`
+block listing what a machine must offer, such as its OS, tools, labels, CPU or RAM. A station
+file never names a host: `fleet:mac1` is refused, and the fleet module picks a machine that
+meets `requires`. A kind with an `agentSpec` cannot use `fleet`.
+
+A resource can carry `workerResource { resource, factor }` to bind it to something a worker
+machine reports (`gpu`, `vram`, `cpu`, `ram`, `disk` or `host-mutex`). The binding is never
+guessed from the resource's name, and `factor` converts units.
+
+```json
+{
+  "kinds": [
+    {
+      "id": "render",
+      "agent": "brigade:brigade-proxy",
+      "execution": { "job": { "placement": "prefer-fleet", "requires": { "labels": ["gpu"] } } }
+    }
+  ],
+  "resources": [
+    { "name": "gpu-slots", "kind": "capacity", "limit": 1, "workerResource": { "resource": "gpu", "factor": 1 } }
+  ]
+}
+```
+
+A kind with `execution.job` needs a proxy `agent`, since only proxy kinds run jobs. `kinds` and
+`resources` are lists, each entry carrying its `id` or `name`.
+
+Fleet machines in examples are `mac1`, `linux1` and `gpu1`.
+
 ## Media station
 
 The plugin ships a `media` station for short video. Pick it with `--station media` or

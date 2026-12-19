@@ -130,6 +130,29 @@ test('X2: a budget already partly spent in res-status counts toward the limit', 
   assert.ok(!labels.some((l) => l.startsWith('steward-create:') || l.startsWith('cook:')))
 })
 
+test('R9: a budget another dish has reserved makes the item wait, not get dispatched and refused', async () => {
+  const hold = { owner: 'other-dish', amount: 8, state: 'reserved', run_dir: '/elsewhere/run' }
+  const record = (holds, reserved) => ({ name: 'dish.gpu-hours', kind: 'budget', limit: 10, unit: 'hours', used: 0, drawn: 0, reserved, remaining: 10 - reserved, holds })
+  let polls = 0
+  const poll = () => {
+    polls += 1
+    return { ok: true, detail: JSON.stringify(statusWith([polls < 2 ? record([hold], 8) : record([], 0)])) }
+  }
+  const args = {
+    budgets: [{ name: 'gpu-hours', limit: 10, unit: 'hours' }],
+    resourceStatus: statusWith([record([hold], 8)]),
+    items: [item('a', [{ name: 'gpu-hours', amount: 4 }])],
+  }
+  const waited = await run(args, { 'resources:poll:': poll })
+  assert.equal(waited.ledger.items[0].status, 'done')
+  assert.equal(polls, 2)
+  assert.ok(waited.labels.findIndex((l) => l.startsWith('resources:poll:')) < waited.labels.findIndex((l) => l.startsWith('cook:')))
+  const stuck = await run(args, { 'resources:poll:': { ok: true, detail: JSON.stringify(statusWith([record([hold], 8)])) } })
+  assert.equal(stuck.ledger.items[0].status, 'blocked')
+  assert.match(stuck.ledger.items[0].blockedReason, /waited 30 minutes for gpu-hours, held by other dishes/)
+  assert.ok(!stuck.labels.some((l) => l.startsWith('cook:')))
+})
+
 test('X3: a cook that ends without a result gets its leases released by a steward', async () => {
   for (const failure of [new Error('agent hit maxTurns'), null]) {
     const { calls, ledger } = await run({ overrides: gpuStation(), items: [item('a', [{ name: 'gpu', amount: 1 }])] }, {

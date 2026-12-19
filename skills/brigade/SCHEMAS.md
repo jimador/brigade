@@ -195,6 +195,12 @@ Optional additions (schema stays 1; a plan without them validates as before):
   described under Resources, outputs, recipes and budgets below (the recipe never repeats the
   resources); `run_dir` (the launched job's `.brigade/dishes/<dish>/runs/<run-id>` folder) and
   `attempt` (the ladder rung to launch next, from 1).
+- Placement fields on an item (optional): `placement` (`local`, `prefer-fleet`, `fleet`, or
+  `fleet:<name>` to pin one machine) and, while a remote job runs, `remote: { host, job_id,
+  request_id, operation }` (the four values of the launch record; `operation` is `cook`, `job` or
+  `verify`, `host` a machine name). An item with `remote` must be `status: running` and carry a
+  `run_dir`, and a `remote.host` that differs from a `fleet:<name>` pin is a problem. A plan
+  without either key reads and validates as before.
 - `status: running`: the item's job is launched and not yet reported. Like `dispatched`, it is
   not finished, so the dish is not done while any item is running. A running item must carry
   `run_dir`.
