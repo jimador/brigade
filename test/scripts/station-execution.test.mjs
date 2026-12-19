@@ -129,3 +129,19 @@ test('R10: doctor judges job or cook from the first rung, as execute does', (t) 
   const cook = doctor(labRepo(t, { kind: { agent: 'brigade:lab-cook', heavyAgent: PROXY, execution: { cook: { placement: 'local' } } } }))
   assert.doesNotMatch(cook.text, /execution\.cook is not allowed/)
 })
+
+test('R15: a kind whose ladder starts on a proxy takes a job block and refuses a cook block', (t) => {
+  const job = { job: { placement: 'local' } }
+  const ok = doctor(labRepo(t, { kind: { agent: 'brigade:lab-cook', ladder: [PROXY, 'brigade:lab-cook'], execution: job } }))
+  assert.equal(ok.status, 0, ok.text)
+  const cook = doctor(labRepo(t, { kind: { agent: 'brigade:lab-cook', ladder: [PROXY], execution: { cook: { placement: 'local' } } } }))
+  assert.match(cook.text, /execution\.cook is not allowed on a proxy kind/)
+})
+
+test('R15: a heavy kind with a proxy agent and no heavyAgent starts on the heavy cook, not the proxy', (t) => {
+  const job = { job: { placement: 'local' } }
+  const r = doctor(labRepo(t, { kind: { agent: PROXY, heavy: true, execution: job } }))
+  assert.match(r.text, /execution\.job needs a proxy agent/)
+  const withProxy = doctor(labRepo(t, { kind: { agent: 'brigade:lab-cook', heavy: true, heavyAgent: PROXY, execution: job } }))
+  assert.equal(withProxy.status, 0, withProxy.text)
+})

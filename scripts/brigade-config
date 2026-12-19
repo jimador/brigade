@@ -511,12 +511,17 @@ function proxyAgentNames(config) {
 function executionProblems(config) {
   const problems = []
   const proxies = proxyAgentNames(config)
+  const models = isPlainObject(config.models) ? config.models : {}
   const kinds = Array.isArray(config.kinds) ? config.kinds : []
   for (const kind of kinds) {
     if (!isPlainObject(kind) || !isPlainObject(kind.execution)) continue
     const where = 'kinds[' + kind.id + ']'
-    // Execute decides from the first rung: agent, or heavyAgent (else agent) for a heavy kind.
-    const first = (kind.heavy === true || kind.startHeavy === true) && typeof kind.heavyAgent === 'string' && kind.heavyAgent ? kind.heavyAgent : kind.agent
+    // Execute starts a kind on its first rung: the ladder's first agent when it has one, the
+    // heavy agent (else the configured heavy cook) for a heavy kind, otherwise its agent.
+    const named = (v) => (typeof v === 'string' && v ? v : null)
+    const ladder = Array.isArray(kind.ladder) && kind.ladder.length && kind.ladder.every(named) ? kind.ladder : null
+    const heavyCook = named(kind.heavyAgent) || named(models.cookHeavy) || 'brigade:brigade-cook-heavy'
+    const first = ladder ? ladder[0] : kind.heavy === true || kind.startHeavy === true ? heavyCook : kind.agent
     const isProxy = typeof first === 'string' && proxies.includes(first)
     for (const op of OPERATIONS) {
       const entry = kind.execution[op]
