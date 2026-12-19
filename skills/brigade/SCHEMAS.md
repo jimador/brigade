@@ -148,7 +148,7 @@ items:                             # the DAG, one entry per work item
       attempts: [{ model: haiku|sonnet|opus|frontier|planner,
                    trigger: initial|fail-retry|escalation|answer-retry,
                    result: done|failed|blocked,
-                   cause: inspector-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result,
+                   cause: inspector-fail|scope-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result,
                    reason: slip|framework-semantics|other }] }
 ---
 
@@ -160,6 +160,10 @@ Optional additions (schema stays 1; a plan without them validates as before):
   interface, its doc comment, the contract test suite every implementation must pass, one thin
   end-to-end path, and its decision record. A non-contract item may not list a path a contract
   item lists, whatever that item's status; change a merged contract through a new contract item.
+- `drops_tests: true|false` on an item (default false) — the packet deletes or trims tests on
+  purpose, for example because it removes the feature they cover. Without it, the workflow's
+  scope gate flags any attempt that deletes a test file, removes test cases or adds a skip or
+  focus marker (`brigade-scope --tests`), and the inspector must rule on each flag.
 - `station` (top level, default `code`): the station the dish runs in, as a lowercase kebab-case id
   matching `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. A plan without it runs in the `code` station, so every
   existing plan validates unchanged. `brigade-validate` checks the shape only, not that the

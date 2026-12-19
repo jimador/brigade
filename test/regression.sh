@@ -3032,13 +3032,13 @@ PLAN_EOF
   # The inspector's repro, in both attempt shapes.
   write_bplan "" "$base" "$ok_files" "      - { model: haiku, trigger: nope, result: failed, cause: bad }"
   expect_cplan_fail 'invalid attempt trigger: nope (allowed: initial|fail-retry|escalation|answer-retry)'
-  expect_cplan_fail 'invalid attempt cause: bad (allowed: inspector-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result)'
+  expect_cplan_fail 'invalid attempt cause: bad (allowed: inspector-fail|scope-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result)'
   write_bplan "" "$base" "$ok_files" "      - model: haiku
         trigger: nope
         result: failed
         cause: bad"
   expect_cplan_fail 'invalid attempt trigger: nope (allowed: initial|fail-retry|escalation|answer-retry)'
-  expect_cplan_fail 'invalid attempt cause: bad (allowed: inspector-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result)'
+  expect_cplan_fail 'invalid attempt cause: bad (allowed: inspector-fail|scope-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result)'
   write_bplan "" "$base" "$ok_files" "      - model: haiku
         trigger: initial
         result: failed
@@ -3141,7 +3141,7 @@ test_validate_plan_layouts() {
       trigger: nope
       cause: bad" a
   expect_lplan_fail 'invalid attempt trigger: nope (allowed: initial|fail-retry|escalation|answer-retry)'
-  expect_lplan_fail 'invalid attempt cause: bad (allowed: inspector-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result)'
+  expect_lplan_fail 'invalid attempt cause: bad (allowed: inspector-fail|scope-fail|turn-limit|wrap-up|blocked-missing-fact|blocked-other|no-result)'
 
   # File entries at the indent of their `files:` key are paths, never the token `-`.
   write_lplan "  - slug: iface

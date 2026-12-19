@@ -6,6 +6,12 @@
 // because changing another contract's paths is how a merged contract changes. Pure data in,
 // verdict out: no model, no judgment.
 //
+// With --tests it checks the same diff for weakened tests instead: a test file deleted, fewer
+// test cases in a test file than before, or more skip or focus markers than before. An item
+// marked `drops_tests: true` in the plan is meant to remove tests, so the check passes for it.
+// The counts are line patterns for the common test frameworks, not a parser: a renamed file is
+// compared with its old self, and a file with no test cases before the change is never flagged.
+//
 // With --report it checks a cook report instead: every artifact the report says it stored must
 // be named inside the item's `outputs` list in the plan, which uses the same dialect as `files`
 // (an entry ending in `/` covers everything under that folder, any other entry exactly that
@@ -14,6 +20,7 @@
 //
 // Usage:
 //   brigade-scope [--json] [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>
+//   brigade-scope [--json] --tests [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>
 //   brigade-scope [--json] --report <path> --item <slug> [<PLAN.md>]
 //
 // Exit codes: 0 scope holds, 1 violations found, 2 usage or I/O error.
@@ -25,6 +32,7 @@ import { parseReportArtifacts } from './lib/store.mjs'
 
 function usage() {
   console.error('usage: brigade-scope [--json] [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>')
+  console.error('       brigade-scope [--json] --tests [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>')
   console.error('       brigade-scope [--json] --report <path> --item <slug> [<PLAN.md>]')
   return 2
 }
@@ -64,6 +72,96 @@ function isTree(head, p) {
   } catch {
     return false
   }
+}
+
+// A path counts as a test file when it sits under a test folder or is named like one.
+const TEST_DIR = /(^|\/)(test|tests|__tests__|spec|specs)\//
+const TEST_NAME = /(^test_[^/]*\.py$|_test\.(py|go|rb|exs?)$|\.(test|spec)\.[cm]?[jt]sx?$|(Test|Tests|Spec|IT)\.(java|kt|kts|scala|groovy|cs)$|_spec\.rb$|\.bats$)/
+function isTestPath(p) {
+  return TEST_DIR.test(p) || TEST_NAME.test(path.posix.basename(p))
+}
+
+// One line declares one test case. Grouping blocks (describe, context) are not counted.
+const TEST_CASE = [
+  /^\s*(?:it|test|specify)\s*(?:\.\w+\s*)*\(/,             // JS/TS: it(, test(, test.each(...)(
+  /^\s*(?:it|specify|scenario)\s+['"]/,                    // Ruby: it "does x" do
+  /^\s*(?:async\s+)?def\s+test\w*\s*\(/,                   // Python
+  /^\s*@(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b/, // JVM
+  /^func\s+Test\w*\s*\(/,                                  // Go
+  /^\s*#\[(?:\w+::)?test\b/,                               // Rust
+  /^@test\s/,                                              // bats
+]
+
+// A skip or focus marker turns a test off, or turns every other test off.
+const SKIP_MARK = [
+  /\b(?:it|test|describe|context|specify)\s*\.\s*(?:skip|only|todo)\b/,
+  /\b(?:xit|xtest|xdescribe|xcontext|fit|fdescribe)\s*\(/,
+  /@(?:Disabled|Ignore)\b/,
+  /@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.skip\w*)\b/,
+  /\bpytest\.skip\s*\(/,
+  /\bt\.Skip(?:f|Now)?\s*\(/,
+  /#\[ignore\b/,
+  /\{\s*(?:skip|todo|only)\s*:\s*(?:true|['"`])/,
+]
+
+function countLines(text, patterns) {
+  let n = 0
+  for (const line of text.split('\n')) if (patterns.some((re) => re.test(line))) n++
+  return n
+}
+
+// The file's text at a commit, or '' when it is not there.
+function fileAt(ref, p) {
+  try {
+    return execFileSync('git', ['show', `${ref}:${p}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 })
+  } catch {
+    return ''
+  }
+}
+
+// Each changed path with its status and, for a rename, its old path. Rename detection is on here
+// so a moved test file is compared with its old self instead of reading as a deletion.
+function gitChangedStatus(base, head) {
+  const out = execFileSync('git', ['diff', '--name-status', '-M', '-z', `${base}...${head}`], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const parts = out.split('\0').filter((p) => p !== '')
+  const rows = []
+  for (let i = 0; i < parts.length; ) {
+    const status = parts[i++]
+    if (/^[RC]/.test(status)) rows.push({ status: status[0], from: normalize(parts[i++]), path: normalize(parts[i++]) })
+    else rows.push({ status: status[0], from: normalize(parts[i]), path: normalize(parts[i++]) })
+  }
+  return rows
+}
+
+// Looks for weakened tests in base...head. Returns the flag lines, empty when the tests hold.
+function weakenedTests(base, head) {
+  const mergeBase = execFileSync('git', ['merge-base', base, head], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const flags = []
+  for (const row of gitChangedStatus(base, head)) {
+    if (row.status === 'A' || row.status === 'C') continue
+    if (!isTestPath(row.from) && !isTestPath(row.path)) continue
+    const before = fileAt(mergeBase, row.from)
+    const casesBefore = countLines(before, TEST_CASE)
+    if (casesBefore === 0) continue
+    if (row.status === 'D') {
+      flags.push({ kind: 'test deleted', path: row.from, line: `test deleted: ${row.from} (${casesBefore} tests)` })
+      continue
+    }
+    const after = fileAt(head, row.path)
+    const casesAfter = countLines(after, TEST_CASE)
+    if (casesAfter < casesBefore) {
+      flags.push({ kind: 'tests removed', path: row.path, line: `tests removed: ${row.path} (${casesBefore} -> ${casesAfter})` })
+    }
+    const skipsBefore = countLines(before, SKIP_MARK)
+    const skipsAfter = countLines(after, SKIP_MARK)
+    if (skipsAfter > skipsBefore) {
+      flags.push({ kind: 'test disabled', path: row.path, line: `test disabled: ${row.path} (${skipsBefore} -> ${skipsAfter} skip or focus markers)` })
+    }
+  }
+  return flags
 }
 
 // A YAML scalar without its quotes, the way plan.mjs hands back list entries.
@@ -165,6 +263,29 @@ function checkArtifacts({ json, reportArg, slug, planArg }) {
   return ok ? 0 : 1
 }
 
+// The --tests check for one item. Exit 0 when the tests hold or the item may drop tests, 1 when
+// any are weakened, 2 when git cannot read the range.
+function checkTests({ json, slug, item, base, head }) {
+  if (item.drops_tests) {
+    if (json) console.log(JSON.stringify({ item: slug, base, head, dropsTests: true, flags: [], ok: true }))
+    else console.log(`tests OK: ${slug} is marked drops_tests, so removed tests are allowed`)
+    return 0
+  }
+  let flags
+  try {
+    flags = weakenedTests(base, head)
+  } catch (err) {
+    const detail = err.stderr ? String(err.stderr).trim() : err.message
+    console.error(`git could not read ${base}...${head}: ${detail}`)
+    return 2
+  }
+  const ok = flags.length === 0
+  if (json) console.log(JSON.stringify({ item: slug, base, head, dropsTests: false, flags: flags.map(({ kind, path: p }) => ({ kind, path: p })), ok }))
+  else if (ok) console.log(`tests OK: no test deleted, removed or disabled in ${slug}`)
+  else for (const f of flags) console.log(f.line)
+  return ok ? 0 : 1
+}
+
 function main() {
   const argv = process.argv.slice(2)
   let json = false
@@ -173,10 +294,12 @@ function main() {
   let refSeen = false
   let reportArg = null
   let itemArg = null
+  let tests = false
   const positional = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--json') json = true
+    else if (arg === '--tests') tests = true
     else if (arg === '--base' || arg === '--head') {
       const value = argv[i + 1]
       if (value === undefined || value.startsWith('--')) return usage()
@@ -195,7 +318,7 @@ function main() {
   }
   if (reportArg !== null || itemArg !== null) {
     // The artifact check reads no git history, so refs make no sense with it.
-    if (reportArg === null || itemArg === null || refSeen || positional.length > 1) return usage()
+    if (reportArg === null || itemArg === null || refSeen || tests || positional.length > 1) return usage()
     return checkArtifacts({ json, reportArg, slug: itemArg, planArg: positional[0] })
   }
   if (positional.length !== 2) return usage()
@@ -219,6 +342,8 @@ function main() {
     console.error('no base: pass --base or set delivery_branch in the plan frontmatter')
     return 2
   }
+
+  if (tests) return checkTests({ json, slug, item, base, head })
 
   let changed
   try {

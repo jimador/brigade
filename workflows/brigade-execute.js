@@ -1905,6 +1905,82 @@ const championQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
 const CHAMPION_BIN = SCRIPT_DIR ? championQuote(SCRIPT_DIR + '/brigade-champion') : '${CLAUDE_PLUGIN_ROOT}/scripts/brigade-champion'
 const COORD_BIN = SCRIPT_DIR ? championQuote(SCRIPT_DIR + '/brigade-coord') : '${CLAUDE_PLUGIN_ROOT}/scripts/brigade-coord'
 
+// The scope gate runs after a cook commits and before any inspector is dispatched. brigade-scope
+// checks two things a cook is told never to do: change a file outside its packet's list, and
+// delete, remove or disable a test. A steward runs the one command and hands its output back word
+// for word; judgeScopeGate reads the exit lines here, so no model decides whether the gate held.
+// A file outside the packet fails the attempt with one blocking finding per flagged path, and the
+// next rung of the ladder reworks it. A weakened test does not: a legitimate refactor (merging two
+// test files, folding cases into a table) reads the same, and the cook cannot mark the item
+// drops_tests, so an automatic rework could climb the whole ladder for nothing. Test flags go to
+// the inspector instead, which must rule on each one. An output with no exit lines means the gate
+// could not run (the script missing, say), and inspection goes ahead as before, where the
+// inspector runs brigade-scope too.
+const SCOPE_BIN = SCRIPT_DIR ? championQuote(SCRIPT_DIR + '/brigade-scope') : '"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-scope"'
+
+const scopeGatePrompt = (item, worktreePath, branch) => {
+  const args = `--base ${championQuote(A.deliveryBranch)} --head ${championQuote(branch)} ${championQuote(`${DISH_DIR}/PLAN.md`)} ${championQuote(item.slug)}`
+  return `
+You are the Steward running the scope gate on ONE cooked work item. You only run one command:
+never create, edit, move or delete any file, and never change git state.
+
+Run exactly this one command, unchanged:
+  cd ${championQuote(worktreePath)} && ${SCOPE_BIN} ${args}; echo "scope exit: $?"; ${SCOPE_BIN} --tests ${args}; echo "tests exit: $?"
+
+Return ok: true, with detail set to everything the command printed, stdout and stderr, exactly as
+printed: unedited, unsummarized, every line. Do not interpret it, retry it or fix anything it
+reports; the workflow reads it.
+`
+}
+
+const SCOPE_FLAG = /^(out of scope|contract-owned): (\S+)/
+const TEST_FLAG = /^(test deleted|tests removed|test disabled): (\S+)/
+const SCOPE_FIX = {
+  'out of scope': 'revert this change; the packet does not list this path',
+  'contract-owned': 'revert this change; a contract item owns this path',
+}
+
+// Judges the gate's raw output. Returns one of:
+//   pass     both checks exited 0
+//   fail     the scope check exited 1 and named paths outside the packet; findings hold one
+//            blocking entry per path
+//   flagged  scope held, but the tests check exited 1; testFlags holds its lines for the inspector
+//   unknown  the output carries no usable exit lines, so the gate did not run
+// Every state but fail carries testFlags, empty when nothing was flagged.
+const judgeScopeGate = (gate) => {
+  const out = gate && typeof gate.detail === 'string' ? gate.detail : ''
+  const exitOf = (name) => {
+    const m = out.match(new RegExp(`^${name} exit: (\\d+)\\s*$`, 'm'))
+    return m ? Number(m[1]) : null
+  }
+  const scope = exitOf('scope')
+  const tests = exitOf('tests')
+  const lines = out.split('\n').map((line) => line.trim())
+  const flags = lines.filter((line) => SCOPE_FLAG.test(line))
+  const testFlags = tests === 1 ? lines.filter((line) => TEST_FLAG.test(line)) : []
+  if (scope === 1 && flags.length) {
+    const findings = flags.map((line, k) => {
+      const [, kind, where] = line.match(SCOPE_FLAG)
+      return { id: `S${k + 1}`, severity: 'blocking', location: where, summary: `scope gate: ${line} (${SCOPE_FIX[kind]})` }
+    })
+    return { state: 'fail', findings, detail: flags.join('; ') }
+  }
+  if (scope === 0 && testFlags.length) return { state: 'flagged', testFlags, detail: testFlags.join('; ') }
+  if (scope === 0 && tests === 0) return { state: 'pass', testFlags, detail: 'scope and tests hold' }
+  const first = out.trim().split('\n')[0] || 'no output'
+  return { state: 'unknown', testFlags, detail: `scope exit ${scope ?? 'missing'}, tests exit ${tests ?? 'missing'}: ${first.slice(0, 160)}` }
+}
+
+// What the inspector reads when the tests check flagged something. It rules on every line: the
+// check counts test cases by line pattern, so it cannot tell a deleted test from a moved one.
+const testFlagsBlock = (testFlags) => testFlags.length ? `
+The scope gate's tests check flagged this diff for weakened tests:
+${testFlags.map((line) => `  - ${line}`).join('\n')}
+Rule on every line. Each is a Blocking finding unless the diff shows the same behaviour is still
+tested somewhere else (the cases moved to another file, or folded into a table-driven test); then
+name where in the verdict body. A skip or focus marker added to a test is always Blocking.
+` : ''
+
 const SCHEMA_CHAMPION_PREPARE = { type: 'object', required: ['ok', 'gates', 'pairs', 'detail'], properties: { ok: { type: 'boolean' }, gates: { enum: ['pass', 'fail'] }, gateDetail: { type: 'string' }, champion: { type: ['string', 'null'] }, pairing: { type: ['string', 'null'] }, pairs: { type: 'array', items: { type: 'object', required: ['pair_id', 'a_pack', 'b_pack'], properties: { pair_id: { type: 'string' }, a_pack: { type: 'string' }, b_pack: { type: 'string' } } } }, missingLabel: { type: ['string', 'null'] }, detail: { type: 'string' } } }
 const SCHEMA_JUDGE_COMMAND = { type: 'object', required: ['exitCode', 'valid', 'detail'], properties: { exitCode: { type: 'integer' }, valid: { type: 'boolean' }, outcome: { type: 'string' }, detail: { type: 'string' } } }
 const SCHEMA_CHAMPION_PROMOTE = { type: 'object', required: ['ok', 'outcome', 'detail'], properties: { ok: { type: 'boolean' }, outcome: { enum: ['WIN', 'LOSE', 'TIE', 'none'] }, champion: { type: ['string', 'null'] }, previous: { type: ['string', 'null'] }, detail: { type: 'string' } } }
@@ -2402,13 +2478,23 @@ async function runItem(item, promises) {
     }
     blog('steward', `commit ${item.slug}: ${committed ? committed.detail : 'commit step returned no result'}`)
 
+    const gate = judgeScopeGate(await stewardAgent(`scope:${item.slug}:${i}`, 'Cook', scopeGatePrompt(item, worktreePath, branch), SCHEMA_STEWARD_RETURN))
+    if (gate.state === 'fail') {
+      attempts.push({ agentType, result: 'failed', cause: 'scope-fail' })
+      findingsHistory.push({ agentType, attempt: i, findings: gate.findings })
+      blog('steward', `scope gate FAIL for ${item.slug} attempt ${i + 1}: ${gate.detail}`)
+      continue
+    }
+    const gateWord = { pass: 'passed', flagged: 'flagged tests for the inspector', unknown: 'did not run' }[gate.state]
+    blog('steward', `scope gate ${gateWord} for ${item.slug} attempt ${i + 1}: ${gate.detail}`)
+
     // One inspector dispatch. The redo variant is a fresh inspector with the same prompt plus
     // one sentence telling it the previous inspector's verdict file never reached disk.
     // Findings are read through asFindings so an inspector that returns them as text can't crash the run.
     const inspect = (label, extra) => guarded(label, () => structuredAgent(
       withWritingRules(
         withPromptOverrides(
-          inspectorPrompt(item, worktreePath, branch, reportPath, verdictPath, POLICY.workingMemory && (item.heavy || i > 0)) + extra,
+          inspectorPrompt(item, worktreePath, branch, reportPath, verdictPath, POLICY.workingMemory && (item.heavy || i > 0)) + testFlagsBlock(gate.testFlags) + extra,
           extrasFor(item).inspector,
         ),
         WRITING,
