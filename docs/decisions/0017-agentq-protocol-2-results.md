@@ -14,8 +14,13 @@ controller itself recorded when it launched the job.
 `scripts/lib/agentq-result.mjs` holds Brigade's side of reading results. It is pure: no file,
 clock or network access.
 
-- `admissionOf` and `parseStatus` read `job.json`: `finished` when the status is `done`,
-  `failed` or `cancelled`, `admitted` once agentq has set `started`, `queued` otherwise. An
+- `admissionOf` and `parseStatus` read `job.json` and give one of four answers. `finished`:
+  the status is `done`, `failed` or `cancelled` and agentq set `started`. `never-started`: the
+  status is terminal but `started` is missing or blank, so the worker never ran the job and its
+  budget hold is given back. `admitted`: `started` is set and the status is not terminal.
+  `queued`: anything else. The tests `E4 admissionOf gives queued before the job starts and
+  admitted once it is running` and `R6 admissionOf gives never-started for a job that ended
+  before it started` in `test/scripts/agentq-result.test.mjs` cover the four cases. An
   unreadable reply gives nulls, never a guessed status. Only a literal `acked: true` counts.
 - `parseWait` takes the reply and the exit code together. `done` needs status `done` and exit
   0; `timeout` needs `timeout: true` and exit 2. A reply that disagrees with its exit code is
