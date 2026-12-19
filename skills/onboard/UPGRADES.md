@@ -76,6 +76,15 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.64.0
+
+- touches: none
+- what (fleet contracts): the fleet contracts landed: inventory and placement validators, the
+  matcher, provisional budget holds (`brigade-coord res-reserve` and `res-finalize`), station
+  `execution` and `workerResource` fields, agentq protocol 2 request and result readers, the
+  remote run lifecycle, and the plan item fields `placement` and `remote`. Every field and
+  command is optional and nothing runs remotely yet.
+
 ### 0.63.0
 
 - touches: dishes

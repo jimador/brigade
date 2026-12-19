@@ -209,6 +209,8 @@ brigade-coord path-list
 brigade-coord hot-files [--days <n>] [--min <n>] [--json]
 brigade-coord res-acquire <name> <dish> --kind mutex|capacity|budget [--amount <n>] [--limit <n>] [--unit <u>] --run-dir <dir>
 brigade-coord res-release <name> <dish> [--run-dir <dir>]
+brigade-coord res-reserve <name> <owner> --kind budget --amount <n> --limit <n> [--unit <u>] --run-dir <dir>
+brigade-coord res-finalize <name> <owner> --run-dir <dir>
 brigade-coord res-status [<name>] [--json]
 brigade-coord res-break --dead <name> <run-dir>
 ```
@@ -233,6 +235,8 @@ Every command also takes `--repo <folder>`. Without it the repo is the one `CLAU
 - `res-acquire`: takes a hold on a shared resource for a dish. A `mutex` has one holder, a `capacity` resource shares its `--limit` between holders, and a `budget` draws its amount down for good. The first acquire records the kind, limit and unit; a later one that disagrees exits 2. The run folder is where the holder shows it is alive: the mtime of `heartbeat`, a `pid` file, and an `exit` file when it is done.
 - `res-release`: ends a dish's hold (one run folder, or all of them). Capacity comes back; a budget stays drawn.
 - `res-status`: each resource's use and what remains, and each hold's heartbeat age and run state (`exited`, `dead`, `alive` or `unknown`).
+- `res-reserve`: holds part of a budget without drawing it, for work that may still be turned away. The amount counts against the limit at once, so reserves never overcommit. A reserve past the limit exits 3 and changes nothing; reserving again for the same owner and run folder returns the hold it has. Releasing the hold gives the amount back.
+- `res-finalize`: draws a reserved hold once its work is accepted. The amount is then spent for good, and finalizing a hold that is already drawn draws nothing more.
 - `res-break --dead`: releases the holds of a run folder only when its `exit` file exists or the process in its `pid` file is gone.
 
 Dish and resource names must match `[a-z0-9][a-z0-9._-]*`.
