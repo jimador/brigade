@@ -197,7 +197,7 @@ function writeMetadata(value, metadata) {
 
 const USAGE = 'usage: brigade-coord key|review-key|acquire|status|heartbeat|release|break|' +
   'recover-lock|list|watch|preflight|path-acquire|path-release|path-list|hot-files|' +
-  'res-acquire|res-release|res-status|res-break [...] [--repo <folder>]'
+  'res-acquire|res-reserve|res-finalize|res-release|res-status|res-break [...] [--repo <folder>]'
 
 // A dish's path leases live next to its dish lease as <dish>.paths. They only count while
 // the dish's .lease exists and is held by the owner the file names, so a dish that released
@@ -265,6 +265,10 @@ function pathsDishes() {
 //   capacity  holders share a limit (slots, GB); releasing gives the amount back
 //   budget    every acquire draws the amount down for good; releasing ends the hold but the
 //             drawn amount stays spent
+// A budget can also be held before it is spent. res-reserve puts a hold marked
+// state: 'reserved' on it, which counts against the limit but is not drawn yet. res-finalize
+// draws it once the work is really accepted, and releasing it instead gives the amount back.
+// A hold with no state is drawn, so older records read the same as before.
 // The first acquire records the kind, limit and unit, and a later acquire that disagrees is
 // refused, so two dishes can never count one resource two ways. A hold names its owner (the
 // dish slug) and a run folder. The run folder is how a holder shows it is alive: the mtime of
@@ -301,6 +305,10 @@ function readRes(name) {
     if (!parsed || !Array.isArray(parsed.holds) || !RES_KINDS.includes(parsed.kind)) {
       throw new Error('not a resource record')
     }
+    // A hold state nobody knows could hide an amount from the count, so the record is refused.
+    if (parsed.holds.some((hold) => hold && hold.state !== undefined && hold.state !== 'reserved')) {
+      throw new Error('a hold has an unknown state')
+    }
     return parsed
   } catch (error) {
     return { name, invalid: true, error: error.message }
@@ -330,11 +338,57 @@ function withResMutex(name, operation) {
   return BUSY
 }
 
-// How much of a resource is taken: the sum of the holds for a mutex or capacity, and everything
-// ever drawn for a budget.
+// How much of a resource is taken: the sum of the holds for a mutex or capacity. For a budget it
+// is everything ever drawn plus what reserved holds are keeping aside.
 function resUsed(record) {
-  if (record.kind === 'budget') return Number(record.drawn) || 0
+  if (record.kind === 'budget') return resDrawn(record) + resReserved(record)
   return record.holds.reduce((sum, hold) => sum + (Number(hold.amount) || 0), 0)
+}
+
+function resDrawn(record) {
+  return Number(record.drawn) || 0
+}
+
+// The amount a budget's reserved holds keep aside. A drawn hold's amount is already in drawn.
+function resReserved(record) {
+  return record.holds
+    .filter((hold) => hold.state === 'reserved')
+    .reduce((sum, hold) => sum + (Number(hold.amount) || 0), 0)
+}
+
+// The first acquire or reserve records a resource's kind, limit and unit. This names what a later
+// call disagrees with, or returns null when it agrees.
+function resMismatch(record, name, kind, limit, unit) {
+  const mismatch = []
+  if (record.kind !== kind) mismatch.push(`kind ${record.kind}, not ${kind}`)
+  if (resLimit(record) !== limit) mismatch.push(`limit ${resLimit(record)}, not ${limit}`)
+  if (unit !== undefined && (record.unit ?? null) !== unit) {
+    mismatch.push(`unit ${record.unit ?? '(none)'}, not ${unit}`)
+  }
+  if (!mismatch.length) return null
+  return `resource ${name} was recorded with ${mismatch.join(', ')}; every acquire must agree`
+}
+
+// What a refused acquire or reserve prints with exit 3.
+function resRefusal(record, name, limit, used, amount) {
+  return {
+    acquired: false,
+    name,
+    kind: record.kind,
+    limit,
+    unit: record.unit ?? null,
+    used,
+    remaining: Math.max(0, limit - used),
+    requested: amount,
+    holders: record.holds.map((hold) => ({ owner: hold.owner, amount: hold.amount, run_dir: hold.run_dir })),
+  }
+}
+
+// Makes sure a hold's run folder and its heartbeat file exist.
+function touchRunDir(runDir) {
+  fs.mkdirSync(runDir, { recursive: true })
+  const heartbeat = path.join(runDir, 'heartbeat')
+  if (!fs.existsSync(heartbeat)) fs.writeFileSync(heartbeat, '')
 }
 
 function resLimit(record) {
@@ -385,6 +439,7 @@ function resSummary(name) {
   if (record.invalid) return { name, invalid: true, error: record.error }
   const limit = resLimit(record)
   const used = resUsed(record)
+  const budget = record.kind === 'budget'
   return {
     name,
     kind: record.kind,
@@ -392,12 +447,14 @@ function resSummary(name) {
     unit: record.unit ?? null,
     used,
     remaining: Math.max(0, limit - used),
-    drawn: record.kind === 'budget' ? used : undefined,
+    drawn: budget ? resDrawn(record) : undefined,
+    reserved: budget ? resReserved(record) : undefined,
     holds: record.holds.map((hold) => ({
       owner: hold.owner,
       amount: hold.amount,
       run_dir: hold.run_dir,
       acquired_at: hold.acquired_at,
+      state: budget ? (hold.state ?? 'drawn') : undefined,
       heartbeat_age_seconds: heartbeatAgeSeconds(hold.run_dir),
       run: runState(hold.run_dir),
     })),
@@ -432,8 +489,9 @@ function positiveNumber(value, label) {
 }
 
 // Drops every hold one owner has on every resource; used when that owner's dish lease is
-// released or broken. Budgets keep what was drawn. A resource whose mutex stays busy is left
-// alone and named in `busy`, because a dish release must never fail halfway over a hold.
+// released or broken. Budgets keep what was drawn, and a reserved hold gives its amount back
+// because it was never drawn. A resource whose mutex stays busy is left alone and named in
+// `busy`, because a dish release must never fail halfway over a hold.
 function releaseOwnerHolds(owner) {
   const released = []
   const busy = []
@@ -445,7 +503,12 @@ function releaseOwnerHolds(owner) {
       if (mine.length === 0) return []
       record.holds = record.holds.filter((hold) => hold.owner !== owner)
       writeRes(name, record)
-      return mine.map((hold) => ({ name, amount: hold.amount, run_dir: hold.run_dir }))
+      return mine.map((hold) => ({
+        name,
+        amount: hold.amount,
+        run_dir: hold.run_dir,
+        ...(hold.state ? { state: hold.state } : {}),
+      }))
     })
     if (result === BUSY) busy.push(name)
     else released.push(...result)
@@ -922,7 +985,8 @@ if (command === 'break') {
     archived_at: result.archive,
     paths_archived_at: result.pathsArchive,
   }
-  // A broken dish's resource holds are dropped with it; a budget keeps what was drawn.
+  // A broken dish's resource holds are dropped with it; a budget keeps what was drawn and gets
+  // back what was only reserved.
   if (result.resources.released.length) breakOutput.resources_released = result.resources.released
   if (result.resources.busy.length) breakOutput.resources_busy = result.resources.busy
   emit(breakOutput)
@@ -1201,44 +1265,24 @@ if (command === 'res-acquire') {
       record = { schema: 1, name, kind: flags.kind, limit, created_at: now, drawn: 0, holds: [] }
       if (flags.unit !== undefined) record.unit = flags.unit
     } else {
-      const mismatch = []
-      if (record.kind !== flags.kind) mismatch.push(`kind ${record.kind}, not ${flags.kind}`)
-      if (resLimit(record) !== limit) mismatch.push(`limit ${resLimit(record)}, not ${limit}`)
-      if (flags.unit !== undefined && (record.unit ?? null) !== flags.unit) {
-        mismatch.push(`unit ${record.unit ?? '(none)'}, not ${flags.unit}`)
-      }
-      if (mismatch.length) {
-        return { code: 2, error: `resource ${name} was recorded with ${mismatch.join(', ')}; every acquire must agree` }
-      }
+      const mismatch = resMismatch(record, name, flags.kind, limit, flags.unit)
+      if (mismatch) return { code: 2, error: mismatch }
     }
     const existing = record.holds.find((hold) => hold.owner === owner && hold.run_dir === runDir)
+    // A reserved hold is drawn by res-finalize. Drawing it here as well would spend it twice.
+    if (existing && existing.state === 'reserved') {
+      return { code: 2, error: `hold is reserved; finalize or release it (${name}, ${owner}, ${runDir})` }
+    }
     if (existing) {
       return { code: 0, output: { acquired: true, already_held: true, ...resSummary(name), hold: existing } }
     }
     const used = resUsed(record)
     const taken = record.kind === 'mutex' ? record.holds.length > 0 : used + amount > limit
-    if (taken) {
-      return {
-        code: 3,
-        output: {
-          acquired: false,
-          name,
-          kind: record.kind,
-          limit,
-          unit: record.unit ?? null,
-          used,
-          remaining: Math.max(0, limit - used),
-          requested: amount,
-          holders: record.holds.map((hold) => ({ owner: hold.owner, amount: hold.amount, run_dir: hold.run_dir })),
-        },
-      }
-    }
+    if (taken) return { code: 3, output: resRefusal(record, name, limit, used, amount) }
     const hold = { owner, amount, run_dir: runDir, acquired_at: now }
     record.holds.push(hold)
-    if (record.kind === 'budget') record.drawn = used + amount
-    fs.mkdirSync(runDir, { recursive: true })
-    const heartbeat = path.join(runDir, 'heartbeat')
-    if (!fs.existsSync(heartbeat)) fs.writeFileSync(heartbeat, '')
+    if (record.kind === 'budget') record.drawn = resDrawn(record) + amount
+    touchRunDir(runDir)
     writeRes(name, record)
     return { code: 0, output: { acquired: true, ...resSummary(name), hold } }
   })
@@ -1248,9 +1292,97 @@ if (command === 'res-acquire') {
   process.exit(result.code)
 }
 
+if (command === 'res-reserve') {
+  // Holds part of a budget without drawing it, for work that may still be turned away (a remote
+  // submission a worker has not admitted yet). The reserved amount counts against the limit
+  // straight away, so reserves never overcommit, but it is drawn only by res-finalize. Releasing
+  // the hold instead gives the amount back. A reserve past the limit is refused with exit 3 and
+  // changes nothing; reserving again for the same owner and run folder returns the hold it has.
+  const name = dish
+  const owner = process.argv[4]
+  const usage = 'usage: brigade-coord res-reserve <name> <owner> --kind budget --amount N --limit N [--unit u] ' +
+    '--run-dir <dir>'
+  if (!owner || owner.startsWith('--')) fail(usage)
+  if (!validDish(owner)) fail('owner must be a dish slug matching [a-z0-9][a-z0-9._-]*')
+  resFile(name)
+  const flags = resFlags(process.argv.slice(5), ['kind', 'amount', 'limit', 'unit', 'run-dir'])
+  if (flags.kind === undefined) fail(usage)
+  if (flags.kind !== 'budget') fail('res-reserve is for budgets', 2)
+  if (!flags['run-dir']) fail('--run-dir is required: the folder whose heartbeat, pid and exit files show the run is alive')
+  if (flags.amount === undefined) fail('res-reserve needs --amount')
+  if (flags.limit === undefined) fail('a budget resource needs --limit')
+  const amount = positiveNumber(flags.amount, '--amount')
+  const limit = positiveNumber(flags.limit, '--limit')
+  const runDir = path.resolve(flags['run-dir'])
+  const result = withResMutex(name, () => {
+    const now = new Date().toISOString()
+    let record = readRes(name)
+    if (record && record.invalid) return { code: 2, error: `invalid resource record for ${name}: ${record.error}` }
+    if (record && record.kind !== 'budget') {
+      return { code: 2, error: `res-reserve is for budgets; ${name} is a ${record.kind}` }
+    }
+    if (!record) {
+      record = { schema: 1, name, kind: 'budget', limit, created_at: now, drawn: 0, holds: [] }
+      if (flags.unit !== undefined) record.unit = flags.unit
+    } else {
+      const mismatch = resMismatch(record, name, 'budget', limit, flags.unit)
+      if (mismatch) return { code: 2, error: mismatch }
+    }
+    const existing = record.holds.find((hold) => hold.owner === owner && hold.run_dir === runDir)
+    if (existing) {
+      return { code: 0, output: { acquired: true, already_held: true, ...resSummary(name), hold: existing } }
+    }
+    const used = resUsed(record)
+    if (used + amount > limit) return { code: 3, output: resRefusal(record, name, limit, used, amount) }
+    const hold = { owner, amount, run_dir: runDir, acquired_at: now, state: 'reserved' }
+    record.holds.push(hold)
+    touchRunDir(runDir)
+    writeRes(name, record)
+    return { code: 0, output: { acquired: true, ...resSummary(name), hold } }
+  })
+  if (result === BUSY) fail(`coordination operation already active for resource ${name}`, 5)
+  if (result.error) fail(result.error, result.code)
+  emit(result.output)
+  process.exit(result.code)
+}
+
+if (command === 'res-finalize') {
+  // Draws a reserved budget hold once the work it was kept for has been accepted. The hold
+  // stays, now drawn, and its amount is spent for good like any res-acquire draw. Finalizing a
+  // hold that is already drawn draws nothing more, so a retried finalize never spends twice.
+  const name = dish
+  const owner = process.argv[4]
+  const usage = 'usage: brigade-coord res-finalize <name> <owner> --run-dir <dir>'
+  if (!owner || owner.startsWith('--')) fail(usage)
+  resFile(name)
+  const flags = resFlags(process.argv.slice(5), ['run-dir'])
+  if (!flags['run-dir']) fail(usage)
+  const runDir = path.resolve(flags['run-dir'])
+  const result = withResMutex(name, () => {
+    const record = readRes(name)
+    if (!record) return { code: 4, error: `no resource ${name}` }
+    if (record.invalid) return { code: 2, error: `invalid resource record for ${name}: ${record.error}` }
+    if (record.kind !== 'budget') return { code: 2, error: `res-finalize is for budgets; ${name} is a ${record.kind}` }
+    const hold = record.holds.find((candidate) => candidate.owner === owner && candidate.run_dir === runDir)
+    if (!hold) return { code: 4, error: `no hold on ${name} for ${owner} in ${runDir}` }
+    if (hold.state !== 'reserved') {
+      return { code: 0, output: { finalized: true, already_final: true, name, amount: hold.amount, drawn: resDrawn(record) } }
+    }
+    delete hold.state
+    record.drawn = resDrawn(record) + (Number(hold.amount) || 0)
+    writeRes(name, record)
+    return { code: 0, output: { finalized: true, name, amount: hold.amount, drawn: record.drawn } }
+  })
+  if (result === BUSY) fail(`coordination operation already active for resource ${name}`, 5)
+  if (result.error) fail(result.error, result.code)
+  emit(result.output)
+  process.exit(0)
+}
+
 if (command === 'res-release') {
   // Ends one owner's hold on a resource: the hold for that run folder, or every hold the owner
-  // has there when no --run-dir is given. Capacity comes back; a budget stays drawn.
+  // has there when no --run-dir is given. Capacity comes back; a budget stays drawn, except
+  // for a reserved hold, whose amount comes back because it was never drawn.
   const name = dish
   const owner = process.argv[4]
   if (!owner || owner.startsWith('--')) fail('usage: brigade-coord res-release <name> <owner> [--run-dir <dir>]')
@@ -1295,11 +1427,17 @@ if (command === 'res-status') {
       continue
     }
     const unit = r.unit ? ` ${r.unit}` : ''
-    const verb = r.kind === 'budget' ? 'drawn' : 'in use'
-    process.stdout.write(`${r.name} (${r.kind}): ${r.used} of ${r.limit}${unit} ${verb}, ${r.remaining} left\n`)
+    if (r.kind === 'budget' && r.reserved > 0) {
+      process.stdout.write(`${r.name} (${r.kind}): ${r.used} of ${r.limit}${unit} used (${r.drawn} drawn, ` +
+        `${r.reserved} reserved), ${r.remaining} left\n`)
+    } else {
+      const verb = r.kind === 'budget' ? 'drawn' : 'in use'
+      process.stdout.write(`${r.name} (${r.kind}): ${r.used} of ${r.limit}${unit} ${verb}, ${r.remaining} left\n`)
+    }
     for (const hold of r.holds) {
       const age = hold.heartbeat_age_seconds === null ? 'no heartbeat' : `heartbeat ${hold.heartbeat_age_seconds}s ago`
-      process.stdout.write(`  ${hold.owner} holds ${hold.amount}: ${age}, run ${hold.run}, ${hold.run_dir}\n`)
+      const verb = hold.state === 'reserved' ? 'reserves' : 'holds'
+      process.stdout.write(`  ${hold.owner} ${verb} ${hold.amount}: ${age}, run ${hold.run}, ${hold.run_dir}\n`)
     }
   }
   process.exit(0)
@@ -1309,6 +1447,7 @@ if (command === 'res-break') {
   // Removes the holds a finished or dead run left behind, and only those: the run folder must
   // hold an exit file, or a pid file naming a process that is gone. Anything else is refused
   // with exit 3, because a quiet run is not proof that it died.
+  // A reserved budget hold removed here gives its amount back; finalize an admitted run first.
   if (process.argv[3] !== '--dead') fail('usage: brigade-coord res-break --dead <name> <run-dir>')
   const name = process.argv[4]
   const rawRunDir = process.argv[5]
