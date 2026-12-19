@@ -8,9 +8,9 @@
 // A push target, a PR setting or a credential has no field here, so it cannot ride along.
 
 import { createHash } from 'node:crypto'
-import { OPERATIONS } from './fleet.mjs'
+import { OPERATIONS, PROTOCOL, workerCapabilityProblems } from './fleet.mjs'
 
-export const PROTOCOL = 2
+export { PROTOCOL }
 // The worker refuses a tar holding any other entry, and needs all three for every operation.
 export const PAYLOAD_FILES = ['request.json', 'prompt.md', 'base.bundle']
 // Same pattern the worker checks; an id that fails it is refused at admission.
@@ -200,12 +200,9 @@ export function buildRequest(input) {
 }
 
 // Whether a worker's probe facts say it can take this operation. Returns a list of problems.
+// The rule lives in fleet.mjs so placement and submit share it.
 export function capabilityProblems(facts, operation = 'cook') {
-  if (!isObj(facts) || facts.protocol !== PROTOCOL) return [`worker does not speak protocol ${PROTOCOL}`]
-  if (!OPERATIONS.includes(operation)) return [`unknown operation ${operation}`]
-  // A worker that predates the operations list only cooks.
-  const ops = Array.isArray(facts.operations) ? facts.operations : ['cook']
-  return ops.includes(operation) ? [] : [`worker does not advertise ${operation}`]
+  return workerCapabilityProblems(facts, operation)
 }
 
 // Reads what `agentq submit --json` printed and its exit code. Anything that is not one of the

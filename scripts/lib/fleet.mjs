@@ -9,6 +9,8 @@
 // Problem strings read `<where>.<path> <message>`, for example `fleet.machines[mac1].ssh is required`.
 
 export const OPERATIONS = ['cook', 'job', 'verify']
+// The agentq protocol a worker has to speak before Brigade sends it anything.
+export const PROTOCOL = 2
 export const PLACEMENT_MODES = ['local', 'prefer-fleet', 'fleet']
 // 'fleet:<name>' pins one machine; <name> has to look like this.
 export const MACHINE_NAME = /^[a-z][a-z0-9-]{0,62}$/
@@ -130,15 +132,17 @@ function machineProblems(m, where, defaults, out) {
     })
   }
   if ('labels' in m && !strList(m.labels)) out.push(`${where}.labels must be a list of non-empty strings`)
+  // A defaults list that failed its own check is null here: that problem is already reported,
+  // so the machine is not also compared with it.
   if ('allowRepos' in m) {
     if (!strList(m.allowRepos)) out.push(`${where}.allowRepos must be a list of non-empty strings`)
-    else for (const r of m.allowRepos) {
+    else if (defaults.allowRepos !== null) for (const r of m.allowRepos) {
       if (!(defaults.allowRepos || []).includes(r)) out.push(`${where}.allowRepos ${r} is not in defaults.allowRepos (a machine narrows only)`)
     }
   }
   if ('allowAgents' in m) {
     if (!listOf(AGENTS)(m.allowAgents)) out.push(`${where}.allowAgents must be a list of ${AGENTS.join(', ')}`)
-    else for (const a of m.allowAgents) {
+    else if (defaults.allowAgents !== null) for (const a of m.allowAgents) {
       if (!(defaults.allowAgents || []).includes(a)) out.push(`${where}.allowAgents ${a} is not in defaults.allowAgents (a machine narrows only)`)
     }
   }
@@ -159,12 +163,12 @@ export function inventoryProblems(inventory, where = 'fleet') {
   const out = []
   unknownKeys(inventory, ['version', 'defaults', 'machines'], where, out)
   if (inventory.version !== 1) out.push(`${where}.version must be 1`)
+  // The lists a machine may narrow: a good list, or null for one that failed its check.
   const defaults = {}
   if ('defaults' in inventory) {
     const d = inventory.defaults
     if (!isObj(d)) out.push(`${where}.defaults must be a mapping`)
     else {
-      Object.assign(defaults, d)
       const w = `${where}.defaults`
       unknownKeys(d, ['placement', 'transport', 'protocol', 'allowRepos', 'allowAgents', 'maxWallMinutes',
         'diskReserveGiB', 'probeMaxAgeSeconds'], w, out)
@@ -179,8 +183,20 @@ export function inventoryProblems(inventory, where = 'fleet') {
       if ('diskReserveGiB' in d && !(isNum(d.diskReserveGiB) && d.diskReserveGiB >= 0)) {
         out.push(`${w}.diskReserveGiB must be a number of 0 or more`)
       }
-      if ('allowRepos' in d && !strList(d.allowRepos)) out.push(`${w}.allowRepos must be a list of non-empty strings`)
-      if ('allowAgents' in d && !listOf(AGENTS)(d.allowAgents)) out.push(`${w}.allowAgents must be a list of ${AGENTS.join(', ')}`)
+      if ('allowRepos' in d) {
+        if (strList(d.allowRepos)) defaults.allowRepos = d.allowRepos
+        else {
+          defaults.allowRepos = null
+          out.push(`${w}.allowRepos must be a list of non-empty strings`)
+        }
+      }
+      if ('allowAgents' in d) {
+        if (listOf(AGENTS)(d.allowAgents)) defaults.allowAgents = d.allowAgents
+        else {
+          defaults.allowAgents = null
+          out.push(`${w}.allowAgents must be a list of ${AGENTS.join(', ')}`)
+        }
+      }
     }
   }
   const ms = inventory.machines
@@ -204,7 +220,7 @@ export function inventoryProblems(inventory, where = 'fleet') {
 // Why a machine was dropped. A machine reports the first reason that fails, in this order.
 export const REFUSALS = ['unknown-host', 'disabled', 'repo-not-allowed', 'agent-not-allowed',
   'no-facts', 'stale-facts', 'drift', 'protocol', 'operation', 'os', 'agent', 'account',
-  'tools', 'labels', 'display', 'gpu', 'capacity']
+  'tools', 'labels', 'display', 'gpu', 'wall', 'capacity']
 
 // What a machine can really give: the smaller of the inventory cap and the probed number, the
 // probed number alone when there is no cap, and null for anything the probe did not report.
@@ -223,15 +239,38 @@ export function effectiveCapacity(machine, facts) {
   }
 }
 
+// Whether a worker's probe facts say it can take an operation, as { refusal, problem }, or null
+// when it can. Placement and submit both go through here, so they never disagree.
+function capability(facts, operation) {
+  if (!isObj(facts) || facts.protocol !== PROTOCOL) {
+    return { refusal: 'protocol', problem: `worker does not speak protocol ${PROTOCOL}` }
+  }
+  if (!OPERATIONS.includes(operation)) return { refusal: 'operation', problem: `unknown operation ${operation}` }
+  // A worker that predates the operations list only cooks.
+  const ops = Array.isArray(facts.operations) ? facts.operations : ['cook']
+  return ops.includes(operation) ? null : { refusal: 'operation', problem: `worker does not advertise ${operation}` }
+}
+
+// Whether a worker's probe facts say it can take this operation. Returns a list of problems.
+export function workerCapabilityProblems(facts, operation = 'cook') {
+  const c = capability(facts, operation)
+  return c ? [c.problem] : []
+}
+
 // Returns the first refusal a set of facts earns against `requires`, or null when they meet it.
-// `labels` are the inventory labels of the machine (empty for the controller).
-function requiresFailure(facts, caps, labels, requires) {
+// `labels` are the inventory labels of the machine (empty for the controller). `limits` carries
+// what the inventory allows on top of the probe: `accounts`, the accounts listed for the requested
+// agent, and `maxWallMinutes`. The controller has no inventory entry, so it passes nothing.
+function requiresFailure(facts, caps, labels, requires, limits = {}) {
   const r = requires || {}
   if (r.executionOS && !r.executionOS.includes(facts.executionOS)) return 'os'
   if (r.agent && !(facts.agents && isObj(facts.agents[r.agent]))) return 'agent'
   if (r.account) {
+    // The probe says the account is there; the inventory, when it lists accounts for this
+    // agent, says whether it may be used.
     const accounts = facts.agents && facts.agents[r.agent] && facts.agents[r.agent].accounts
     if (!(Array.isArray(accounts) && accounts.includes(r.account))) return 'account'
+    if (Array.isArray(limits.accounts) && !limits.accounts.includes(r.account)) return 'account'
   }
   if (r.tools && !r.tools.every((t) => (facts.tools || []).includes(t))) return 'tools'
   if (r.labels && !r.labels.every((l) => labels.includes(l))) return 'labels'
@@ -241,6 +280,7 @@ function requiresFailure(facts, caps, labels, requires) {
       (r.gpu.minFreeVramMiB === undefined || (isNum(g.freeVramMiB) && g.freeVramMiB >= r.gpu.minFreeVramMiB)))
     if (good.length < r.gpu.count) return 'gpu'
   }
+  if (r.wallMinutes !== undefined && isNum(limits.maxWallMinutes) && r.wallMinutes > limits.maxWallMinutes) return 'wall'
   const need = [['cpu', r.cpu], ['ramGiB', r.ramGiB], ['diskGiB', r.scratchGiB]]
   for (const [dim, want] of need) {
     if (want !== undefined && !(caps[dim] !== null && caps[dim] >= want)) return 'capacity'
@@ -264,13 +304,28 @@ function machineRefusal(inv, name, ctx) {
   if (!Number.isFinite(age) || age > (d.probeMaxAgeSeconds ?? 300) * 1000) return 'stale-facts'
   const seen = (f.gpus || []).map((g) => g.id)
   if ((m.gpus || []).some((g) => !seen.includes(g.id))) return 'drift'
-  if (d.protocol !== undefined && f.protocol !== d.protocol) return 'protocol'
-  if (!(f.operations || []).includes(operation)) return 'operation'
-  return requiresFailure(f, effectiveCapacity(m, f), m.labels || [], requires)
+  // The worker rule comes first; defaults.protocol can only narrow it further.
+  const cap = capability(f, operation)
+  if ((cap && cap.refusal === 'protocol') || (d.protocol !== undefined && f.protocol !== d.protocol)) return 'protocol'
+  if (cap) return 'operation'
+  // The machine's own setting wins over defaults. Today the validator allows account lists only
+  // on a machine and the wall cap only in defaults.
+  const listed = (src) => (isObj(src) && Array.isArray(src[requires.agent]) ? src[requires.agent] : undefined)
+  return requiresFailure(f, effectiveCapacity(m, f), m.labels || [], requires, {
+    accounts: listed(m.accounts) ?? listed(d.accounts),
+    maxWallMinutes: m.maxWallMinutes ?? d.maxWallMinutes,
+  })
 }
 
-// Picks where an operation may run. Pure: everything it needs, including `now` (a Date or
-// milliseconds), comes in as an argument. The worker still decides at admission.
+// Reads `now` as epoch milliseconds, a Date or an ISO string, and returns milliseconds.
+function toMillis(now) {
+  if (typeof now === 'number') return now
+  if (now instanceof Date) return now.getTime()
+  return Date.parse(now)
+}
+
+// Picks where an operation may run. Pure: everything it needs, including `now` (a Date,
+// milliseconds or an ISO string), comes in as an argument. The worker still decides at admission.
 //   local          -> { decision: 'local' }
 //   a machine fits -> { decision: 'fleet', host, ranked }
 //   nothing fits   -> { decision: 'refuse', reasons } (key 'local' when the fallback failed)
@@ -280,7 +335,7 @@ export function matchPlacement({ inventory, facts, controllerFacts, operation, p
   if (p.error) return { decision: 'refuse', reasons: {}, error: p.error }
   if (p.mode === 'local') return { decision: 'local' }
   const req = requires || {}
-  const ctx = { facts, requires: req, operation, repo, now: now instanceof Date ? now.getTime() : Date.parse(now) }
+  const ctx = { facts, requires: req, operation, repo, now: toMillis(now) }
   const names = p.mode === 'fleet' && p.host ? [p.host] : Object.keys(inv.machines || {}).sort()
   const reasons = {}
   const alive = []

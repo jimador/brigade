@@ -109,3 +109,15 @@ test('inventory shape: required fields, closed levels, no pinned default', () =>
   badName.machines.Mac1 = badName.machines.mac1
   assert.equal(inventoryProblems(badName).length, 1)
 })
+
+test('R5 a non-list default with a narrowing machine returns problems and does not throw', () => {
+  for (const [k, narrow] of [['allowRepos', ['acme/web']], ['allowAgents', ['claude']]]) {
+    const inv = fixture()
+    inv.defaults[k] = 42
+    inv.machines.mac1[k] = narrow
+    let p
+    assert.doesNotThrow(() => { p = inventoryProblems(inv) })
+    assert.equal(p.length, 1)
+    assert.match(p[0], new RegExp(`^fleet\\.defaults\\.${k} must be a list`))
+  }
+})

@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { matchPlacement, effectiveCapacity, REFUSALS } from '../../scripts/lib/fleet.mjs'
+import * as fleet from '../../scripts/lib/fleet.mjs'
+import { matchPlacement, effectiveCapacity, REFUSALS, OPERATIONS } from '../../scripts/lib/fleet.mjs'
+import { capabilityProblems } from '../../scripts/lib/agentq-request.mjs'
 
 const load = (f) => JSON.parse(readFileSync(new URL(`../fixtures/fleet/${f}`, import.meta.url), 'utf8'))
 const inventory = load('inventory.json')
@@ -109,4 +111,83 @@ test('disabled, repo, drift and operation refusals', () => {
   f.gpu1.gpus = []
   assert.equal(match({ facts: f, placement: 'fleet:gpu1', operation: 'job' }).reasons.gpu1, 'drift')
   assert.equal(match({ placement: 'fleet:mac1', operation: 'verify' }).reasons.mac1, 'operation')
+})
+
+test('R1 now as a number, a Date or an ISO string picks the same worker', () => {
+  const ms = Date.parse(now)
+  const picks = [ms, new Date(ms), now].map((n) => match({ placement: 'fleet', now: n }))
+  for (const r of picks) assert.equal(r.host, 'linux1')
+  assert.deepEqual(picks[0], picks[2])
+  assert.deepEqual(picks[1], picks[2])
+})
+
+test('R2 placement and submit agree on which workers can take an operation', () => {
+  // (a) a protocol 2 worker with no operations list only cooks, as submit reads it
+  const a = clone(facts)
+  delete a.mac1.operations
+  assert.deepEqual(capabilityProblems(a.mac1, 'cook'), [])
+  assert.equal(match({ facts: a, placement: 'fleet:mac1' }).host, 'mac1')
+  // (b) no defaults.protocol and a protocol 1 worker is still refused
+  const inv = clone(inventory)
+  delete inv.defaults.protocol
+  const b = clone(facts)
+  b.mac1.protocol = 1
+  assert.deepEqual(capabilityProblems(b.mac1, 'cook'), ['worker does not speak protocol 2'])
+  assert.equal(match({ inventory: inv, facts: b, placement: 'fleet:mac1' }).reasons.mac1, 'protocol')
+  // defaults.protocol is an extra pin on top of the shared rule
+  const pinned = clone(inventory)
+  pinned.defaults.protocol = 3
+  assert.equal(match({ inventory: pinned, placement: 'fleet:mac1' }).reasons.mac1, 'protocol')
+  // across worker shapes and operations, placement accepts exactly what submit accepts
+  const shapes = [{ protocol: 2 }, { protocol: 2, operations: ['cook'] }, { protocol: 2, operations: ['verify'] },
+    { protocol: 2, operations: OPERATIONS }, { protocol: 1, operations: OPERATIONS }, { protocol: '2' }, { operations: ['cook'] }]
+  for (const shape of shapes) {
+    for (const op of OPERATIONS) {
+      const f = clone(facts)
+      delete f.mac1.protocol
+      delete f.mac1.operations
+      Object.assign(f.mac1, shape)
+      const r = match({ inventory: inv, facts: f, placement: 'fleet:mac1', operation: op })
+      const submitOk = capabilityProblems(f.mac1, op).length === 0
+      assert.equal(r.decision === 'fleet', submitOk, `${JSON.stringify(shape)} ${op}`)
+    }
+  }
+})
+
+test('R2 workerCapabilityProblems in fleet.mjs is the rule submit uses', () => {
+  assert.equal(typeof fleet.workerCapabilityProblems, 'function')
+  for (const facts of [null, {}, { protocol: 1 }, { protocol: 2 }, { protocol: 2, operations: ['verify'] }]) {
+    for (const op of [...OPERATIONS, 'deploy', undefined]) {
+      assert.deepEqual(fleet.workerCapabilityProblems(facts, op), capabilityProblems(facts, op))
+    }
+  }
+})
+
+test('R3 a run longer than maxWallMinutes is refused wall', () => {
+  assert.ok(REFUSALS.includes('wall'))
+  assert.ok(REFUSALS.indexOf('wall') < REFUSALS.indexOf('capacity'))
+  assert.equal(match({ placement: 'fleet:mac1', requires: { wallMinutes: 61 } }).reasons.mac1, 'wall')
+  assert.equal(match({ placement: 'fleet:mac1', requires: { wallMinutes: 60 } }).host, 'mac1')
+  // wall is reported before capacity
+  assert.equal(match({ placement: 'fleet:mac1', requires: { wallMinutes: 61, cpu: 14 } }).reasons.mac1, 'wall')
+  // no cap in the inventory means no wall limit
+  const inv = clone(inventory)
+  delete inv.defaults.maxWallMinutes
+  assert.equal(match({ inventory: inv, placement: 'fleet:mac1', requires: { wallMinutes: 61 } }).host, 'mac1')
+})
+
+test('R4 a probed account the inventory does not list is refused account (OR8, OR20)', () => {
+  const f = clone(facts)
+  f.mac1.agents.claude.accounts.push('rogue')
+  const rogue = { agent: 'claude', account: 'rogue' }
+  assert.equal(match({ facts: f, placement: 'fleet:mac1', requires: rogue }).reasons?.mac1, 'account')
+  // account is reported before tools
+  assert.equal(match({ facts: f, placement: 'fleet:mac1', requires: { ...rogue, tools: ['none'] } }).reasons.mac1, 'account')
+  // listed and probed still matches; an agent with no account named is not held to the list
+  assert.equal(match({ facts: f, placement: 'fleet:mac1', requires: { agent: 'claude', account: 'second' } }).host, 'mac1')
+  assert.equal(match({ facts: f, placement: 'fleet:mac1', requires: { agent: 'claude' } }).host, 'mac1')
+  // a machine with no list for that agent leaves it to the probe
+  const inv = clone(inventory)
+  delete inv.machines.mac1.accounts.claude
+  assert.equal(match({ inventory: inv, facts: f, placement: 'fleet:mac1', requires: rogue }).host, 'mac1')
 })
