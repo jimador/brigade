@@ -12,7 +12,7 @@
 // parsePlan(text) -> {
 //   frontmatter: { [key]: string },   // top-level scalar keys, unquoted
 //   items: [{ slug, status, depends_on, files, heavy, contract, kind?,   // kind only when written
-//             resources?, outputs?, recipe?, recipe_sha256?,             // each only when written
+//             drops_tests?, resources?, outputs?, recipe?, recipe_sha256?,             // each only when written
 //             attempts: [{ model, trigger, result, cause, reason }] }],
 //   budgets?: [{ name, limit, unit }],   // only when the frontmatter writes `budgets`
 //   disposableCaches?: [string],         // only when it writes `disposable_caches`
@@ -356,6 +356,7 @@ function normaliseItem(raw, errors, n, at) {
   }
   // Only set when the item writes one, so a plan without kinds parses exactly as before.
   if (typeof raw.kind === 'string' && raw.kind.trim() !== '') item.kind = raw.kind.trim()
+  if (raw.drops_tests !== undefined) item.drops_tests = bool(raw.drops_tests)
   // The same goes for what an item uses and makes: each field only when the item writes it.
   if (raw.resources !== undefined) item.resources = resourceList(raw.resources)
   if (raw.outputs !== undefined) item.outputs = pathList(raw.outputs)

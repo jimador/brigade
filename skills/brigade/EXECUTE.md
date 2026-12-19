@@ -196,7 +196,7 @@ drops the gate-rerun evidence that made it worth anything. Then act on status:
 
 ### Record why an attempt ended
 
-Mirror each non-`done` attempt with a `cause:` (`inspector-fail | turn-limit | wrap-up |
+Mirror each non-`done` attempt with a `cause:` (`inspector-fail | scope-fail | turn-limit | wrap-up |
 blocked-missing-fact | blocked-other | no-result`) per the plan schema. Tell `turn-limit`
 from `wrap-up` with `.brigade/state/turn-budget.jsonl`. A line carries an `agent_type` and
 an `at` timestamp, not an item: match both to the item's dispatch window (its attempt's
@@ -299,10 +299,13 @@ can never contaminate the main checkout; then rebase in the item worktree, `--ff
 in the delivery worktree, then removes the worktree and branch. The Planner never runs these
 commands directly; PLAN.md still gets the landed SHA range for traceability.
 
-The scope check gates that landing through the inspector: it runs `"${CLAUDE_PLUGIN_ROOT}/scripts/brigade-scope"
-<PLAN.md> <item-slug>` against the item branch, and an `out of scope:` or `contract-owned:`
-line is Blocking, so no PASS and no landing until the diff is fixed and re-inspected. Run it
-yourself only before a landing you perform by hand (rework, rung-3, manual landing).
+The workflow gates every cooked attempt before inspection: it runs `brigade-scope` and
+`brigade-scope --tests` on the item branch and reads their exit lines itself. A changed path
+outside the packet, a contract-owned path, or a deleted, trimmed or skipped test fails the
+attempt with `cause: scope-fail` and one blocking finding per path, and the next rung reworks
+it. Mark an item `drops_tests: true` when its packet removes tests on purpose. The inspector
+runs `brigade-scope` too, so a gate that could not run still has a check behind it. Run both
+yourself before a landing you perform by hand (rework, rung-3, manual landing).
 
 A blocked or turn-limited attempt lands nothing, so its worktree and branch are kept, work
 left uncommitted included; the retry's steward finds them existing and reuses them as a

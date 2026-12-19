@@ -84,7 +84,7 @@ const JOB_STATUSES = ['running']
 const STATION_ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 const ATTEMPT_TRIGGERS = ['initial', 'fail-retry', 'escalation', 'answer-retry']
 const ATTEMPT_RESULTS = ['done', 'failed', 'blocked']
-const ATTEMPT_CAUSES = ['inspector-fail', 'turn-limit', 'wrap-up', 'blocked-missing-fact', 'blocked-other', 'no-result']
+const ATTEMPT_CAUSES = ['inspector-fail', 'scope-fail', 'turn-limit', 'wrap-up', 'blocked-missing-fact', 'blocked-other', 'no-result']
 const ATTEMPT_REASONS = ['slip', 'framework-semantics', 'other']
 const PLAN_LEVELS = ['contracts', 'implementation']
 const TIERS = ['three-star', 'two-star', 'one-star']
@@ -1225,6 +1225,10 @@ function checkContractRules(plan, problems, warnings) {
     const contract = has(item, 'contract') ? item.raw.contract : null
     if (contract !== null && contract !== 'true' && contract !== 'false') {
       problems.push(`item ${item.slug} contract must be true or false, got: ${contract}`)
+    }
+    const dropsTests = has(item, 'drops_tests') ? item.raw.drops_tests : null
+    if (dropsTests !== null && dropsTests !== 'true' && dropsTests !== 'false') {
+      problems.push(`item ${item.slug} drops_tests must be true or false, got: ${dropsTests}`)
     }
     for (const a of item.attempts) {
       const trigger = given(a, 'trigger')

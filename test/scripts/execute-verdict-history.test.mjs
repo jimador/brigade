@@ -93,7 +93,7 @@ test('H1: an item with no rework has no keep step and no earlier-verdicts text',
   const { item, labels, prompt } = await run({ 'cook:': [done], 'inspect:': [pass()] })
   assert.equal(item.status, 'done')
   assert.equal(item.verdictPath, VERDICT_PATH)
-  assert.deepEqual(labels.filter((l) => !l.startsWith('commit:')), ['steward-create:a', 'cook:a:0', 'inspect:a:0', 'probe:a:0', 'steward-land:a'])
+  assert.deepEqual(labels.filter((l) => !l.startsWith('commit:')), ['steward-create:a', 'cook:a:0', 'scope:a:0', 'inspect:a:0', 'probe:a:0', 'steward-land:a'])
   assert.ok(!prompt('cook:a:0').includes(EARLIER))
   assert.ok(!prompt('cook:a:0').includes('a-verdict-'))
   assert.ok(prompt('inspect:a:0').includes(`Write your verdict to: ${VERDICT_PATH}`))

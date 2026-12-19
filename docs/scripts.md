@@ -40,7 +40,7 @@ What they have in common:
 | [`brigade-evidence`](#brigade-evidence) | What does a verification command actually prove? |
 | [`brigade-job`](#brigade-job) | Is a background job still running, and how did it end? |
 | [`brigade-risk`](#brigade-risk) | Should this change escalate? |
-| [`brigade-scope`](#brigade-scope) | Did an item change only the files its packet lists? |
+| [`brigade-scope`](#brigade-scope) | Did an item change only the files its packet lists, and leave its tests whole? |
 | [`brigade-rehearse`](#brigade-rehearse) | Will this plan survive dispatch? |
 | [`brigade-plan-view`](#brigade-plan-view) | What does this plan look like as a page? |
 | [`brigade-pr`](#brigade-pr) | Is the PR description complete, the layer small, the red team set up? |
@@ -376,15 +376,17 @@ Checks the files an item changed against its packet's `files` list in `PLAN.md`.
 
 ```text
 brigade-scope [--json] [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>
+brigade-scope [--json] --tests [--base <ref>] [--head <ref>] <PLAN.md> <item-slug>
 brigade-scope [--json] --report <report.md> --item <item-slug> [<PLAN.md>]
 ```
 
 - `--base`: the ref to diff from. Defaults to the plan's `delivery_branch`.
 - `--head`: the ref to diff to. Defaults to `HEAD`.
 - `--json`: the item, refs, changed files, out-of-scope and contract-owned paths, and `ok`.
+- `--tests`: checks the same diff for weakened tests instead of scope. It flags a deleted test file (`test deleted: <path> (<n> tests)`), a test file with fewer test cases than before (`tests removed: <path> (<before> -> <after>)`), and a test file with more skip or focus markers than before (`test disabled: ...`). A file counts as a test file when it sits under `test/`, `tests/`, `__tests__/` or `spec/`, or is named like one (`*.test.ts`, `test_*.py`, `*_test.go`, `*Test.java` and so on); a renamed file is compared with its old self, and a file that had no test cases is never flagged. Counting is by line pattern for the common frameworks, not by parsing. An item marked `drops_tests: true` passes. The execute workflow runs both checks after every cook and before inspection.
 - `--report <report.md>` with `--item <slug>`: checks the artifacts a cook report says it stored instead of the git diff. Each artifact's `name` must fall inside the item's `outputs`, read the same way as `files` (an entry ending in `/` covers that folder). The plan defaults to the `PLAN.md` beside the report's `reports/` folder. Text output is `artifacts OK: ...` or one `artifact outside outputs: <name> (<id>)` line per stray artifact; `--json` prints the item, report, plan, outputs, artifacts, the ones outside, and `ok`.
 
-Exit codes: 0 scope holds, 1 violations found, 2 usage or I/O error (including no base and an unknown item, and with `--report` a missing report or plan, or a report whose `item` is not `--item`).
+Exit codes: 0 scope (or, with `--tests`, the tests) holds, 1 violations found, 2 usage or I/O error (including no base and an unknown item, and with `--report` a missing report or plan, or a report whose `item` is not `--item`).
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-scope" .brigade/dishes/acme-42/PLAN.md retry-backoff
