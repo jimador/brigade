@@ -80,8 +80,8 @@ only versioned headings, so it is never applied before then.
 
 - touches: none
 - what (poor patterns are not copied): the reuse lens reports a poor existing pattern as its own
-  finding, and a packet says why when it has to follow one. The maintainability lens also asks for
-  docs and messages that still describe the old behavior.
+  low finding with a follow-up ticket as the fix, and a packet says why when it has to follow one.
+  The maintainability lens also asks for docs and messages that still describe the old behavior.
 
 ### 0.67.0
 
