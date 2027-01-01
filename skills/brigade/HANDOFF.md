@@ -124,11 +124,12 @@ template).
    and patterns, through every lens in the brief; the default find commands never read the brief.
    It reports and never fixes. When `redteam` returns no `review`, dispatch `brigade-inspector` in
    Mode 3 with the brief's review pass instead, on the `securityModel` when `redteam` printed
-   `security`. Record it as `Review pass:`. A
+   `security`. Record it as `Review pass:` with the commit it read. A
    pre-existing poor pattern it names is a `## Follow-ups` row (§ 5), never a reason to widen this
    change. When it lists files under `Not read:`, run it again over those before you record it.
    When `redteam` prints `security`, its Claude passes run on the reviewer's `securityModel`, and
-   the brief carries that into every later run that names the same brief file.
+   the brief carries that into every later run that names the same brief file. File names miss
+   some security code: pass `--security` yourself when the change is about it and nothing printed.
    A UI change (`prTemplate.uiPaths`) also gets, before the verify pass, a hands-on pass and a
    product review, each in its own context. The hands-on pass uses the built change in a real
    browser or app and tries what reading cannot show: scroll the page and every pane around it,

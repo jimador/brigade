@@ -54,7 +54,7 @@ const saysPass = (value) => words(value) >= 2 && !PASS_TO_COME.test(value)
 
 // The find pass runs a tool's own reviewer, which hunts bugs and never sees the brief, so nobody was
 // asked about missing tests, stale docs, patterns or a repo's own lenses.
-// Its line names the commit that was read, a fact the words of a pass that never ran do not carry.
+// Its line names the commit that was read, which is checked against the branch and not guessed from words.
 const REVIEW_FIELD = 'Review pass'
 const SHA = /\b[0-9a-f]{7,40}\b/i
 const REVIEW_HINT = 'name who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found'
@@ -420,18 +420,19 @@ function checkReview(text, { config, context, ui, error, warn }) {
   }
   if (!config.review.redTeam.required && notApplicable(text)) return checkNa(text, { error })
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
-  if (!saysPass(field(text, REVIEW_FIELD)) || !SHA.test(field(text, REVIEW_FIELD))) {
-    const say = context.ready ? error : warn
-    say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
-  }
+  const reviewed = field(text, REVIEW_FIELD).match(new RegExp(SHA, 'gi')) ?? []
+  const among = (commits) => reviewed.some((r) => commits.some((c) => sameCommit(c, r)))
+  const noFixPass = /^none\b/i.test(field(text, FIX_FIELD))
+  const say = context.ready ? error : warn
+  if (!saysPass(field(text, REVIEW_FIELD)) || !reviewed.length) say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
+  else if (context.commits && !among(context.commits)) say(`"${REVIEW_FIELD}:" names no commit of this branch; name the one that was read, and when it was rewritten, read the new one`)
+  else if (context.head && noFixPass && !among([context.head])) say(`"${REVIEW_FIELD}:" names an older commit than the head, and "${FIX_FIELD}:" says no pass read what came after it`)
   for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
     if (saysPass(field(text, name)) && !/^none\b/i.test(field(text, name))) continue
-    const say = context.ready ? error : warn
     say(`this is a UI change, so it is ready only with "${name}:"; ${hint}`)
   }
   // Asked of every review, and never guessed from how the findings are worded.
   if (!saysPass(field(text, FIX_FIELD))) {
-    const say = context.ready ? error : warn
     say(`it is ready only with "${FIX_FIELD}:"; ${FIX_HINT}`)
   }
   const head = field(text, 'Head').match(SHA)?.[0]
@@ -883,6 +884,7 @@ function cmdCheck(root, config, flags, positional, print) {
   const extra = []
   try {
     context.files = changedFiles(root, base, context.head ?? 'HEAD')
+    context.commits = git(root, ['rev-list', `${base}..${context.head ?? 'HEAD'}`]).split('\n').filter(Boolean)
     const size = sizeReport(root, config.prTemplate.size, base, context.head ?? 'HEAD')
     if (size.over) extra.push([config.prTemplate.size.enforce, `size: ${size.counted} changed lines, over the limit of ${size.limit}; split the layer`])
   } catch (e) {

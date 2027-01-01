@@ -338,6 +338,18 @@ test('a PR is ready only after a review pass; a draft is told', () => {
     assert.equal(said(none).code, 1, none)
   }
   assert.equal(said(`None found by Claude Code at ${head.slice(0, 7)}`).code, 0)
+  const base = execFileSync('git', ['-C', dir, 'rev-parse', 'main'], { encoding: 'utf8' }).trim()
+  for (const other of [`Claude Code at ${base}, clean`, 'Claude Code, read 1234567 bytes', `Claude Code at ${'ab'.repeat(20)}`]) {
+    assert.match(said(other).out, /names no commit of this branch/, other)
+  }
+  // A commit on top: the older review stands only when a fix pass read the rest.
+  execFileSync('git', ['-C', dir, '-c', 'user.name=alex', '-c', 'user.email=alex@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'fix: it'])
+  const now = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const older = body(now).replace(/^- Review pass:.*$/m, `- Review pass: Claude Code at ${head}, one warning`)
+  assert.equal(check(dir, older, ['--ready']).code, 0)
+  const unread = check(dir, older.replace(/^- Fix pass:.*$/m, '- Fix pass: none, nothing was fixed'), ['--ready'])
+  assert.equal(unread.code, 1)
+  assert.match(unread.out, /names an older commit than the head/)
 })
 
 test('redteam returns a Claude review pass that reads the brief, whoever wrote the code', () => {
