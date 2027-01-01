@@ -455,14 +455,14 @@ brigade-pr template
 brigade-pr check <body-file> [--base <ref>] [--head <sha>] [--ready] [--ui | --no-ui] [--json]
 brigade-pr check --pr <number> [--base <ref>] [--ready] [--ui | --no-ui] [--json]
 brigade-pr size [--base <ref>] [--head <sha>] [--json]
-brigade-pr redteam [--author <tool>] [--base <ref>] [--head <sha>] [--brief <file>] [--findings <file>] [--json]
+brigade-pr redteam [--author <tool>] [--base <ref>] [--head <sha>] [--brief <file>] [--findings <file>] [--fixes] [--json]
 brigade-pr commits [--base <ref>] [--head <ref>]
 ```
 
 - `template`: prints the PR body skeleton from `prTemplate.sections`.
-- `check`: checks a description against the template, from a file or from an open PR (`--pr`, read with `gh`). It also reports when the layer is over the size limit. `--ready` also requires a clean red-team verdict, or a human override, in the review section: run it before marking a PR ready. `--ui` or `--no-ui` says whether the change is a UI change, for sections that are required only then.
+- `check`: checks a description against the template, from a file or from an open PR (`--pr`, read with `gh`). It also reports when the layer is over the size limit. `--ready` also requires a clean red-team verdict, or a human override, in the review section, and a `Fix pass:` line (`none, nothing was fixed` when that is so): run it before marking a PR ready. `--ui` or `--no-ui` says whether the change is a UI change, for sections that are required only then.
 - `size`: changed lines in this layer against its parent, with excluded files listed.
-- `redteam`: picks the find and verify tools, fills their commands, and with `--brief` writes the reviewers' brief. `--author` names the tool that wrote the code (default `claude`). `--findings` fills the findings path into the commands. The brief's lenses are the `review.redTeam` lenses followed by the active station's `review.lenses`, if it has any.
+- `redteam`: picks the find and verify tools, fills their commands, and with `--brief` writes the reviewers' brief. `--author` names the tool that wrote the code (default `claude`). `--findings` fills the findings path into the commands. `--fixes` is for a range that answers those findings: no find pass, and one Claude pass whose brief asks whether each finding is fixed and what the fixes break and cost. It needs `--findings` and `--brief`, and `--base` at the head that was reviewed before. The brief's lenses are the `review.redTeam` lenses followed by the active station's `review.lenses`, if it has any.
 - `commits`: refuses `WIP`, `fixup!` and `squash!` commit subjects in the range before the branch is pushed.
 
 `--base` defaults to the configured `mainBranch` (for `check --pr`, the PR's own base).

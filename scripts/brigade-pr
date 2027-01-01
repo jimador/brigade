@@ -13,9 +13,12 @@
 //   brigade-pr size [--base <ref>] [--head <sha>] [--json]
 //                                             changed lines in this layer against its parent
 //   brigade-pr redteam [--author <tool>] [--base <ref>] [--head <sha>] [--brief <file>]
-//                      [--findings <file>] [--json]
+//                      [--findings <file>] [--fixes] [--json]
 //                                             pick the find and verify tools, fill their
-//                                             commands, and write the reviewers' brief
+//                                             commands, and write the reviewers' brief;
+//                                             --fixes: the range answers --findings, so one
+//                                             pass asks if they are fixed and what the fixes
+//                                             break, with --base at the head reviewed before
 //   brigade-pr commits [--base <ref>] [--head <ref>]
 //                                             refuse WIP, fixup! and squash! commit subjects
 //                                             in base..head before the branch is pushed
@@ -31,6 +34,20 @@ import { fileURLToPath } from 'node:url'
 
 const SCRIPTS = path.dirname(fileURLToPath(import.meta.url))
 const REVIEW_FIELDS = ['Head', 'Range', 'Find pass', 'Verify pass', 'Findings', 'Verdict']
+// What a change people see or touch needs besides: reading the diff misses how it behaves in use.
+const UI_REVIEW_FIELDS = {
+  'Hands-on pass': 'name the browser or app it ran in and what was tried',
+  'Product review': 'name who ran it and the verdict',
+}
+
+// A commit that answers findings is new code nobody has reviewed: a pass that only asks whether
+// each finding is fixed passes what the fixes broke.
+const FIX_FIELD = 'Fix pass'
+const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, and what that found, or say "none, nothing was fixed"'
+// A pass line says who or where and what came of it. One word, or a pass still to come, says neither.
+// This catches a line left unfinished, not a false one: a word such as pending is fine inside a finished line.
+const PASS_TO_COME = /^(?:<|(?:not|todo|tbd|pending|skipped|n\/a)\b)|[,;:(-]\s*(?:pending|todo|tbd|not yet|not (?:yet )?(?:run|done|started|reviewed)(?: yet)?)\W*$/i
+const saysPass = (value) => words(value) >= 2 && !PASS_TO_COME.test(value)
 
 class UsageError extends Error {}
 
@@ -167,6 +184,7 @@ const REVIEW_HINTS = {
   Range: 'base...head',
   'Find pass': 'tool and command',
   'Verify pass': 'tool and command',
+  'Fix pass': 'who looked for what the fixes break and cost, and what that found, or "none, nothing was fixed"',
   Findings: 'confirmed and refuted counts, and what happened to each',
   Verdict: 'clean, or the findings still open',
 }
@@ -182,7 +200,7 @@ function template(config) {
     parts.push(`## ${s.title}`, `<!-- ${s.hint ?? ''}${when} -->`)
     if (s.kind === 'stack') parts.push(SCAFFOLD.stack)
     if (s.kind === 'validation') parts.push(`${SCAFFOLD.validationProse}\n\n${SCAFFOLD.validationScope}`, `\`\`\`text\n${SCAFFOLD.validationOutput}\n\`\`\``)
-    if (s.kind === 'review') parts.push(REVIEW_FIELDS.map((f) => `- ${f}: <${REVIEW_HINTS[f]}>`).join('\n'))
+    if (s.kind === 'review') parts.push(Object.entries(REVIEW_HINTS).map(([f, hint]) => `- ${f}: <${hint}>`).join('\n'))
   }
   return `${parts.join('\n\n')}\n`
 }
@@ -382,7 +400,7 @@ function checkScreenshots(text, { ui, error, warn }) {
   }
 }
 
-function checkReview(text, { config, context, error, warn }) {
+function checkReview(text, { config, context, ui, error, warn }) {
   const override = field(text, 'Override')
   if (override) {
     const [name, ...reason] = override.split(',')
@@ -391,6 +409,16 @@ function checkReview(text, { config, context, error, warn }) {
   }
   if (!config.review.redTeam.required && notApplicable(text)) return checkNa(text, { error })
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
+  for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
+    if (saysPass(field(text, name)) && !/^none\b/i.test(field(text, name))) continue
+    const say = context.ready ? error : warn
+    say(`this is a UI change, so it is ready only with "${name}:"; ${hint}`)
+  }
+  // Asked of every review, and never guessed from how the findings are worded.
+  if (!saysPass(field(text, FIX_FIELD))) {
+    const say = context.ready ? error : warn
+    say(`it is ready only with "${FIX_FIELD}:"; ${FIX_HINT}`)
+  }
   const head = field(text, 'Head').match(/\b[0-9a-f]{7,40}\b/i)?.[0]
   if (field(text, 'Head') && !head) error('"Head:" must be a commit sha')
   const range = field(text, 'Range')
@@ -532,6 +560,26 @@ function findLenses(config) {
   return lenses
 }
 
+// What the brief adds when the range answers earlier findings. A commit that closed every finding of
+// its round brought eight new defects, because the pass after it only asked whether each was fixed.
+const FIX_BRIEF = `## This range answers earlier findings
+
+The findings file holds what an earlier round found, and this range is the answer to it. For this
+range, these two questions replace refuting those findings, whatever the command that started you
+says. Give the second the larger share of your time:
+
+1. For each finding, say in one line whether it is fixed, partly fixed or not, with file and line.
+2. Ask what the fixes broke and what they cost. For each function, option, stored value and test
+   they changed: what did it guarantee before, who else relies on that, and which state did the
+   fix not think of (empty, removed, re-entered, zoomed, unfocused, another instance, an app that
+   writes the same attribute or value)? What now runs when nothing happens, and how often? What
+   leaves the process, the page or the trust boundary that did not before?
+
+Run or use the result where you can, and compare it with the commit before the fixes. Report what
+survives your own attempt to refute it, in the finding format.
+
+`
+
 // The brief both passes read: the range, the lenses, the finding format and the verify rules.
 // It opens with the brigade envelope (doc: red_team_brief) so brigade-validate can check it
 // alongside the dish's other reports.
@@ -582,7 +630,7 @@ For each candidate, in a fresh context:
 Deduplicate findings that share one cause. Label a defect that predates the range as
 pre-existing.
 
-## The finding format
+${plan.fixes ? FIX_BRIEF : ''}## The finding format
 
 ${findingFormat(redTeam)}
 
@@ -633,6 +681,12 @@ function cmdRedteam(root, config, flags, print) {
   const plan = reviewPlan(redTeam, author)
   const briefPath = flags.brief ? path.resolve(flags.brief) : null
   const findingsPath = flags.findings ? path.resolve(flags.findings) : null
+  const fixes = Boolean(flags.fixes)
+  if (fixes && !(briefPath && findingsPath)) throw new UsageError('--fixes needs --findings, the findings the range answers, and --brief, where its questions are written')
+  // One pass and no new find pass: the one that runs in Claude, as every verdict does.
+  if (fixes && plan.find !== null) plan.verify = [plan.verify, plan.find].find((t) => runsClaude(redTeam.reviewers, t, 'verify')) ?? plan.verify
+  // A repo's own verify command may leave the brief out, and would then only ask the old question.
+  if (fixes && plan.verify !== null && !redTeam.reviewers[plan.verify].verify.includes('{brief}')) throw new UsageError(`--fixes puts its questions in the brief, and review.redTeam.reviewers.${plan.verify}.verify has no {brief}; add it to that command`)
   const vars = {
     base, head,
     brief: briefPath ?? undefined,
@@ -647,7 +701,7 @@ function cmdRedteam(root, config, flags, print) {
   }
   // Every verdict comes from a fresh Claude session: Codex or another tool may add a pass, never replace it.
   // What runs decides, never the reviewer's id.
-  const claudePass = runsClaude(redTeam.reviewers, plan.find, 'find') || runsClaude(redTeam.reviewers, plan.verify, 'verify')
+  const claudePass = (!fixes && runsClaude(redTeam.reviewers, plan.find, 'find')) || runsClaude(redTeam.reviewers, plan.verify, 'verify')
   const doc = {
     ok: plan.find !== null && claudePass,
     author,
@@ -655,9 +709,10 @@ function cmdRedteam(root, config, flags, print) {
     base,
     mergeBase,
     range: `${base}...${head}`,
-    find: pass(plan.find, 'find'),
+    fixes,
+    find: fixes ? null : pass(plan.find, 'find'),
     verify: pass(plan.verify, 'verify'),
-    sameTool: plan.find !== null && plan.find === plan.verify,
+    sameTool: !fixes && plan.find !== null && plan.find === plan.verify,
     skipped: plan.skipped,
     brief: briefPath,
     lenses: lenses.map((l) => l.id),
@@ -666,17 +721,15 @@ function cmdRedteam(root, config, flags, print) {
     fs.mkdirSync(path.dirname(briefPath), { recursive: true })
     const dish = briefPath.match(/[\\/]\.brigade[\\/]dishes[\\/]([^\\/]+)[\\/]/)
     const rulings = dish ? operatorRulings(path.join(briefPath.slice(0, dish.index), '.brigade', 'dishes', dish[1], 'PLAN.md')) : []
-    fs.writeFileSync(briefPath, brief(redTeam, lenses, { base, head, dish: dish ? dish[1] : null, rulings }))
+    fs.writeFileSync(briefPath, brief(redTeam, lenses, { base, head, dish: dish ? dish[1] : null, rulings, fixes }))
   }
   if (flags.json) print(JSON.stringify(doc, null, 2))
   else {
     print(`head   ${head}`)
     print(`range  ${doc.range} (merge base ${mergeBase.slice(0, 12)})`)
     for (const s of plan.skipped) print(`skip   ${s.tool}: ${s.reason}`)
-    if (doc.find) {
-      print(`find   ${doc.find.name}: ${doc.find.command}`)
-      print(`verify ${doc.verify.name}: ${doc.verify.command}`)
-    }
+    if (doc.find) print(`find   ${doc.find.name}: ${doc.find.command}`)
+    if (doc.verify) print(`verify ${doc.verify.name}: ${doc.verify.command}`)
     if (doc.sameTool) print('warning: only one review tool is installed, so both passes run in it; each still gets its own context')
     if (briefPath) print(`brief  ${briefPath}`)
   }

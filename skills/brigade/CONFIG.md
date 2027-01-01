@@ -236,7 +236,8 @@ Both go in any JSON layer. Objects merge key by key. Lenses, severities, section
 - `validation`: `{ run, required, paths }` per command whose output the PR must carry; a
   command with `paths` is required only when a changed file matches. Empty means every
   `gate` command is required.
-- `uiPaths`: globs; a change to a match needs screenshots.
+- `uiPaths`: globs; a change to a match needs screenshots, and is ready only after a hands-on
+  pass and a product review.
 - `size`: `maxChangedLines` (400), `maxStackDepth` (5), `enforce` (`error` or `warning`),
   `exclude` (globs not counted).
 

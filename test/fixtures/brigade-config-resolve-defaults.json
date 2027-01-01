@@ -117,7 +117,7 @@
           {
             "id": "tests",
             "title": "Tests and evidence",
-            "lens": "Tests that pass for the wrong reason, missing refusal and edge cases, claims in the pull request with no evidence behind them."
+            "lens": "Tests that pass for the wrong reason or never ran in the mode they name (theme, browser, locale), missing refusal and edge cases, claims in the pull request with no evidence behind them."
           },
           {
             "id": "scope",
@@ -202,7 +202,7 @@
           "title": "Red-team review",
           "kind": "review",
           "required": true,
-          "hint": "The red-team review of the current head. A human who waives the review replaces the fields with one Override line. An agent never writes an Override line."
+          "hint": "The red-team review of the current head. \"- Fix pass:\" says who looked for what the fixes break and cost, and what that found, or \"none, nothing was fixed\". A UI change adds two lines: \"- Hands-on pass:\" (the browser or app, and what was tried) and \"- Product review:\" (who, and the verdict). A human who waives the review replaces the fields with one Override line. An agent never writes an Override line."
         },
         {
           "id": "risk",
