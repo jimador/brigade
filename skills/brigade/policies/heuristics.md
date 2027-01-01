@@ -113,12 +113,3 @@ pass routes it to that station's guidance instead of the shared skill (`RETRO.md
   clipboard, a cache keyed wrongly. Asking what the next fixes broke found seven more in three short
   rounds, before anyone else saw them, the last one inside the fix for the round before.
 - source: local-text-field
-
-### 2027-01-01 Keep the stronger model on security code in every pass
-
-- status: active
-- rule: Run every review pass over security-relevant code on the stronger model, the last clean
-  one included; a cheaper model may confirm other code.
-- evidence: Reported by another team, not measured here: a cheaper model called a change to
-  security code clean, and the stronger model then found two real bypasses in it.
-- source: a review skill shared by another team
