@@ -283,7 +283,7 @@ test('a UI change is ready only after a hands-on pass and a product review; a dr
   const { dir, head } = fixture({ team: { prTemplate: { uiPaths: ['src/**'] } } })
   const short = head.slice(0, 12)
   const screenshots = '![widget list](https://example.com/w.png)'
-  const lines = [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', '- Verify pass: Claude Code', '- Findings: none', '- Verdict: clean']
+  const lines = [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', '- Verify pass: Claude Code', '- Fix pass: none, nothing was fixed', '- Findings: none', '- Verdict: clean']
   const read = body(head, { screenshots, review: lines.join('\n') })
   const draft = check(dir, read)
   assert.equal(draft.code, 0, draft.out)
@@ -293,26 +293,29 @@ test('a UI change is ready only after a hands-on pass and a product review; a dr
   assert.match(ready.out, /"Hands-on pass:"; name the browser or app/)
   assert.match(ready.out, /"Product review:"; name who ran it/)
   const named = (pass) => body(head, { screenshots, review: [...lines, `- Hands-on pass: ${pass}`, '- Product review: Claude Code, clean'].join('\n') })
-  assert.equal(check(dir, named('done'), ['--ready']).code, 1, 'a bare "done" says nothing')
+  for (const empty of ['done', 'not run yet', 'none, nothing was fixed']) assert.equal(check(dir, named(empty), ['--ready']).code, 1, empty)
   const used = check(dir, named('Chrome 142, scrolled the page and the pane, moved focus'), ['--ready'])
   assert.equal(used.code, 0, used.out)
   const plain = fixture()
   assert.equal(check(plain.dir, body(plain.head), ['--ready']).code, 0, 'a change with no UI needs neither')
 })
 
-test('fixed findings are ready only after a pass over what the fixes break; a draft is told', () => {
+test('a review is ready only when it says what the fixes break, however its findings are worded', () => {
   const { dir, head } = fixture()
   const short = head.slice(0, 12)
   const review = (findings, ...more) => body(head, { review: [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', '- Verify pass: Claude Code', `- Findings: ${findings}`, '- Verdict: clean', ...more].join('\n') })
-  const draft = check(dir, review('3 confirmed, all fixed'))
-  assert.equal(draft.code, 0, draft.out)
-  assert.match(draft.out, /warning: .*ready only with "Fix pass:"/)
-  const ready = check(dir, review('3 confirmed, all fixed'), ['--ready'])
-  assert.equal(ready.code, 1)
-  assert.match(ready.out, /"Fix pass:"; name who looked for what the fixes break/)
-  assert.equal(check(dir, review('3 confirmed, all fixed', '- Fix pass: done'), ['--ready']).code, 1, 'a bare "done" says nothing')
-  assert.equal(check(dir, review('3 confirmed, all fixed', '- Fix pass: Claude Code, found one and it is fixed'), ['--ready']).code, 0)
-  assert.equal(check(dir, review('none'), ['--ready']).code, 0, 'nothing was fixed')
+  const ready = (...args) => check(dir, review(...args), ['--ready'])
+  for (const findings of ['3 confirmed, all fixed', '3 confirmed, all resolved in abc1234', '1 warning, not fixed, recorded as a decision']) {
+    assert.equal(check(dir, review(findings)).code, 0, 'a draft')
+    assert.match(check(dir, review(findings)).out, /warning: .*ready only with "Fix pass:"/)
+    assert.equal(ready(findings).code, 1)
+    assert.match(ready(findings).out, /"Fix pass:"; name who looked for what the fixes break/)
+    assert.equal(ready(findings, '- Fix pass: none, nothing was fixed').code, 0)
+    assert.equal(ready(findings, '- Fix pass: Codex, clean').code, 0, 'who and what came of it is enough')
+  }
+  for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>']) {
+    assert.equal(ready('3 confirmed, all fixed', `- Fix pass: ${empty}`).code, 1, empty)
+  }
 })
 
 test('redteam --fixes briefs one Claude pass over what the fixes break, and no find pass', () => {
@@ -328,8 +331,13 @@ test('redteam --fixes briefs one Claude pass over what the fixes break, and no f
   assert.match(fs.readFileSync(briefFile, 'utf8'), /## This range answers earlier findings[\s\S]*what the fixes broke and what they cost/)
   pr(dir, ['redteam', '--brief', briefFile, '--json'], env)
   assert.doesNotMatch(fs.readFileSync(briefFile, 'utf8'), /answers earlier findings/)
-  const bare = pr(dir, ['redteam', '--fixes'], env)
-  assert.equal(bare.code, 2, 'without the findings there is nothing to answer')
+  for (const half of [[], ['--brief', briefFile], ['--findings', findings]]) {
+    assert.equal(pr(dir, ['redteam', '--fixes', ...half], env).code, 2, `only ${half}`)
+  }
+  const own = fixture({ team: { review: { redTeam: { reviewers: { claude: { verify: 'claude -p "Refute {findings}"' } } } } } }).dir
+  const deaf = pr(own, ['redteam', '--fixes', '--brief', briefFile, '--findings', findings], { PATH: stubPath(own, ['codex', 'claude']) })
+  assert.equal(deaf.code, 2)
+  assert.match(deaf.out + (deaf.err ?? ''), /reviewers\.claude\.verify has no \{brief\}/)
   const codexOnly = fixture().dir
   assert.equal(pr(codexOnly, ['redteam', '--fixes', '--brief', briefFile, '--findings', findings], { PATH: stubPath(codexOnly, ['codex']) }).code, 1, 'never Codex alone')
 })

@@ -1221,7 +1221,10 @@ verdict: clean                    # clean|open|override|stopped
 Body sections, in order: `## Find pass` (where its output is saved, candidate count),
 `## Verify pass` (each candidate: reproduced, traced or refuted, with the evidence),
 `## Findings` (each survivor in the configured finding format and what happened to it: the
-fixing commit and its failing-first test, or the recorded decision). `verdict: clean` only
+fixing commit and its failing-first test, or the recorded decision). Then, when they ran,
+`## Fix pass` (the range, and what the fixes break and cost), `## Hands-on pass` (the browser or
+app and what was tried) and `## Product review` (who ran it and the verdict): the PR's lines of
+those names are copied from here. `verdict: clean` only
 when no `error` and no undecided `warning` survives; `stopped` when a pass could not run;
 `override` needs the human's `Override: <name>, <reason>` line in the body. Budget: ≤ 150
 lines. Authority: the two pass outputs on disk.

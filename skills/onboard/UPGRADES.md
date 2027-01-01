@@ -86,8 +86,9 @@ only versioned headings, so it is never applied before then.
   the mode it names.
 - what (fixes are reviewed for what they break): `brigade-pr redteam --fixes` briefs one pass over
   the commits that answer a round's findings, asking what the fixes break and cost as well as
-  whether each finding is fixed. `brigade-pr check --ready` fails a review whose findings were
-  fixed and has no "Fix pass:" line; a draft only gets a warning.
+  whether each finding is fixed. `brigade-pr check --ready` fails a review without a
+  "Fix pass:" line ("none, nothing was fixed" when that is so); a draft only gets a warning. An
+  open PR written before this needs that one line before it is marked ready.
 
 ### 0.64.0
 

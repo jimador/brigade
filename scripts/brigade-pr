@@ -43,7 +43,10 @@ const UI_REVIEW_FIELDS = {
 // A commit that answers findings is new code nobody has reviewed: a pass that only asks whether
 // each finding is fixed passes what the fixes broke.
 const FIX_FIELD = 'Fix pass'
-const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, and what that found'
+const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, and what that found, or say "none, nothing was fixed"'
+// A pass line says who or where and what came of it. One word, or a pass still to come, says neither.
+const PASS_TO_COME = /^(not|todo|tbd|pending|skipped|n\/a|<)/i
+const saysPass = (value) => words(value) >= 2 && !PASS_TO_COME.test(value)
 
 class UsageError extends Error {}
 
@@ -180,6 +183,7 @@ const REVIEW_HINTS = {
   Range: 'base...head',
   'Find pass': 'tool and command',
   'Verify pass': 'tool and command',
+  'Fix pass': 'who looked for what the fixes break and cost, and what that found, or "none, nothing was fixed"',
   Findings: 'confirmed and refuted counts, and what happened to each',
   Verdict: 'clean, or the findings still open',
 }
@@ -195,7 +199,7 @@ function template(config) {
     parts.push(`## ${s.title}`, `<!-- ${s.hint ?? ''}${when} -->`)
     if (s.kind === 'stack') parts.push(SCAFFOLD.stack)
     if (s.kind === 'validation') parts.push(`${SCAFFOLD.validationProse}\n\n${SCAFFOLD.validationScope}`, `\`\`\`text\n${SCAFFOLD.validationOutput}\n\`\`\``)
-    if (s.kind === 'review') parts.push(REVIEW_FIELDS.map((f) => `- ${f}: <${REVIEW_HINTS[f]}>`).join('\n'))
+    if (s.kind === 'review') parts.push(Object.entries(REVIEW_HINTS).map(([f, hint]) => `- ${f}: <${hint}>`).join('\n'))
   }
   return `${parts.join('\n\n')}\n`
 }
@@ -405,13 +409,14 @@ function checkReview(text, { config, context, ui, error, warn }) {
   if (!config.review.redTeam.required && notApplicable(text)) return checkNa(text, { error })
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
   for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
-    if (words(field(text, name)) >= 3) continue
+    if (saysPass(field(text, name)) && !/^none\b/i.test(field(text, name))) continue
     const say = context.ready ? error : warn
     say(`this is a UI change, so it is ready only with "${name}:"; ${hint}`)
   }
-  if (/\bfixed\b/i.test(field(text, 'Findings')) && words(field(text, FIX_FIELD)) < 3) {
+  // Asked of every review, and never guessed from how the findings are worded.
+  if (!saysPass(field(text, FIX_FIELD))) {
     const say = context.ready ? error : warn
-    say(`the findings were fixed, so it is ready only with "${FIX_FIELD}:"; ${FIX_HINT}`)
+    say(`it is ready only with "${FIX_FIELD}:"; ${FIX_HINT}`)
   }
   const head = field(text, 'Head').match(/\b[0-9a-f]{7,40}\b/i)?.[0]
   if (field(text, 'Head') && !head) error('"Head:" must be a commit sha')
@@ -679,6 +684,8 @@ function cmdRedteam(root, config, flags, print) {
   if (fixes && !(briefPath && findingsPath)) throw new UsageError('--fixes needs --findings, the findings the range answers, and --brief, where its questions are written')
   // One pass and no new find pass: the one that runs in Claude, as every verdict does.
   if (fixes && plan.find !== null) plan.verify = [plan.verify, plan.find].find((t) => runsClaude(redTeam.reviewers, t, 'verify')) ?? plan.verify
+  // A repo's own verify command may leave the brief out, and would then only ask the old question.
+  if (fixes && plan.verify !== null && !redTeam.reviewers[plan.verify].verify.includes('{brief}')) throw new UsageError(`--fixes puts its questions in the brief, and review.redTeam.reviewers.${plan.verify}.verify has no {brief}; add it to that command`)
   const vars = {
     base, head,
     brief: briefPath ?? undefined,
