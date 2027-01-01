@@ -81,15 +81,15 @@ only versioned headings, so it is never applied before then.
 - touches: none
 - what (every change gets a review pass): `brigade-pr redteam` returns a `review` command beside
   find and verify. It reads the change cold for missing tests, bugs, stale docs and patterns,
-  through every lens in the brief, and reports without editing. `brigade-pr check --ready` fails
-  a review without a "Review pass:" line; a draft only gets a warning. An open PR reviewed before
-  this needs that pass and its line before it is marked ready. The line names the commit that was
-  read. Red-team records are `schema: 2`, which requires `## Review pass`; older ones stay valid.
-- what (security ranges use the stronger model): reviewers take `model` and `securityModel`,
-  filled into `{model}`. A range `brigade-risk` marks as security, or `redteam --security`, runs
-  every Claude pass on `securityModel`. A config layer that pins `--model` in a Claude command
-  keeps working and gets a warning on such a range, whatever it pins; replace the pin with `{model}`. A layer that
-  wraps `claude` (for another account, say) must wrap `review` too.
+  through every lens in the brief, and reports without editing. `brigade-pr check --ready` fails a
+  review without a "Review pass:" line; a draft only gets a warning. An open PR reviewed before this
+  needs that pass and its line before it is marked ready. The line names the commit that was read.
+  Red-team records are `schema: 2`, which requires `## Review pass`; older ones stay valid.
+- what (security ranges use the stronger model): reviewers take `model` and `securityModel`, filled
+  into `{model}`. A range `brigade-risk` marks as security, or `redteam --security`, runs every
+  Claude pass on `securityModel`. A config layer that pins `--model` in a Claude command keeps
+  working and gets a warning on such a range, whatever it pins; replace the pin with `{model}`. A
+  layer that wraps `claude` (for another account, say) must wrap `review` too.
 - what (the risk table marks security): a category can carry `security: true`, and `brigade-risk`
   reports the paths it matches as `security` and `security_matches`. A risk policy of your own with
   no `security` key in any category counts every match until you add it. The `security-boundary`

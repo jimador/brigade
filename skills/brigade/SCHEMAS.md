@@ -1246,8 +1246,7 @@ created: 2026-07-04T03:10:00Z
 head: 0123abcdef                  # the sha the passes review
 range: main...0123abcdef
 lenses: [correctness, scope]
-security: true                    # only when a round of this brief was security-relevant
-security_reason: "--security"     # the first reason; later runs read it
+security_reason: "--security"     # only when a round was security-relevant: the first reason, read by later runs
 ---
 
 Body: the range, the find pass and its lenses, the review pass's questions, the verify pass's

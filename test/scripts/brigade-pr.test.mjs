@@ -331,10 +331,9 @@ test('a PR is ready only after a review pass; a draft is told', () => {
   const ready = check(dir, without, ['--ready'])
   assert.equal(ready.code, 1)
   assert.match(ready.out, /"Review pass:"; name who read the change cold/)
-  assert.equal(check(dir, body(head).replace(/^- Review pass:.*$/m, '- Review pass: done'), ['--ready']).code, 1, 'a bare "done" says nothing')
   assert.equal(check(dir, body(head), ['--ready']).code, 0)
   const said = (line) => check(dir, body(head).replace(/^- Review pass:.*$/m, `- Review pass: ${line}`), ['--ready'])
-  for (const none of ['none, nothing to read', 'None needed for this change', 'Claude Code, clean', `not run at ${head}`]) {
+  for (const none of ['done', 'none, nothing to read', 'None needed for this change', 'Claude Code, clean', `not run at ${head}`]) {
     assert.equal(said(none).code, 1, none)
   }
   assert.equal(said(`None found by Claude Code at ${head.slice(0, 7)}`).code, 0)
@@ -348,8 +347,7 @@ test('a PR is ready only after a review pass; a draft is told', () => {
   const older = body(now).replace(/^- Review pass:.*$/m, `- Review pass: Claude Code at ${head}, one warning`)
   assert.equal(check(dir, older, ['--ready']).code, 0)
   const unread = check(dir, older.replace(/^- Fix pass:.*$/m, '- Fix pass: none, nothing was fixed'), ['--ready'])
-  assert.equal(unread.code, 1)
-  assert.match(unread.out, /names an older commit than the head/)
+  assert.match(unread.out, /error: .*names an older commit than the head/)
 })
 
 test('redteam returns a Claude review pass that reads the brief, whoever wrote the code', () => {
@@ -404,7 +402,7 @@ test('a security range runs every Claude pass on the stronger model, and nothing
 test('doctor refuses a haiku-class reviewer model and a review pass that skips the brief', () => {
   const { dir } = fixture({ team: { review: { redTeam: { reviewers: { claude: { securityModel: 'claude-haiku-4-5', review: 'claude -p x' } } } } } })
   const r = config(dir, 'doctor')
-  assert.match(r.out + r.err, /reviewers\.claude\.securityModel is a haiku-class model/)
+  assert.match(r.out + r.err, /reviewers\.claude\.securityModel names a haiku-class model/)
   assert.match(r.out + r.err, /reviewers\.claude\.review must read \{brief\}/)
 })
 

@@ -102,8 +102,8 @@ template).
      --brief .brigade/dishes/<slug>/reports/red-team-brief.md --json
    ```
 
-   Add `--security` when the change screens input, limits a sandbox or bounds memory: no path
-   shows that.
+   Add `--security` when the change screens input, limits a sandbox, bounds memory, or is security
+   code under a camelCase name: the risk table does not see those.
 
    With the brief under the dish folder, the script copies the plan's `OR<k>` operator rulings
    into it, and a change that breaks one is an `error`.
@@ -118,18 +118,17 @@ template).
    file and run the verify command it returns into `reports/red-team-verify-<head7>.txt`.
    Each pass is its own process with its own context. Never stand in for a pass with your
    own reading of the diff, and never let a cook that wrote the code run one.
-   Every change also gets the review pass, beside the find pass: run the `review` command
-   `redteam` returns into `reports/red-team-review-<head7>.txt` and append its candidates to the
-   find file before the verify pass. It reads the change cold for missing tests, bugs, stale docs
-   and patterns, through every lens in the brief; the default find commands never read the brief.
-   It reports and never fixes. When `redteam` returns no `review`, dispatch `brigade-inspector` in
-   Mode 3 with the brief's review pass instead, on the `securityModel` when `redteam` printed
-   `security`. Record it as `Review pass:` with the commit it read. A
-   pre-existing poor pattern it names is a `## Follow-ups` row (§ 5), never a reason to widen this
-   change. When it lists files under `Not read:`, run it again over those before you record it.
+   Every change also gets the review pass, beside the find pass: run the `review` command `redteam`
+   returns into `reports/red-team-review-<head7>.txt` and append its candidates to the find file
+   before the verify pass. It reads the change cold for missing tests, bugs, stale docs and
+   patterns, through every lens in the brief; the default find commands never read the brief. It
+   reports and never fixes. When `redteam` returns no `review`, dispatch `brigade-inspector` in Mode
+   3 with the brief's review pass instead, on the `securityModel` when `redteam` printed `security`.
+   Record it as `Review pass:` with the commit it read. A pre-existing poor pattern it names is a
+   `## Follow-ups` row (§ 5), never a reason to widen this change. When it lists files under
+   `Not read:`, run it again over those before you record it.
    When `redteam` prints `security`, its Claude passes run on the reviewer's `securityModel`, and
-   the brief carries that into every later run that names the same brief file. File names miss
-   some security code: pass `--security` yourself when the change is about it and nothing printed.
+   the brief carries that into every later run that names the same brief file.
    A UI change (`prTemplate.uiPaths`) also gets, before the verify pass, a hands-on pass and a
    product review, each in its own context. The hands-on pass uses the built change in a real
    browser or app and tries what reading cannot show: scroll the page and every pane around it,
@@ -148,8 +147,8 @@ template).
    and keep the feature, or put the cut to the operator. A fix cooked with no plan item left no
    dispatch or landed event, a dismissal by argument came back reversed a round later, and a
    feature cut finding by finding reached production.
-4. One round is one find pass, one review pass and one verify pass, and one round is the
-   default. After the fixes in step 3, run one more pass scoped to the fix commits (no new find pass): `redteam --fixes
+4. One round is one find, review and verify pass, and one round is the default. After the fixes
+   in step 3, run one more pass scoped to the fix commits (no new find pass): `redteam --fixes
    --base <the head reviewed before> --findings <that round's verify output> --brief
    .brigade/dishes/<slug>/reports/red-team-brief.md`, whose brief asks whether each finding is
    fixed and then what the fixes break and cost. Run the `verify` command it prints, and record

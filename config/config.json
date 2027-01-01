@@ -122,7 +122,7 @@
         {
           "id": "scope",
           "title": "Scope",
-          "lens": "Changes outside the stated purpose, dead code, leftovers, one layer doing two things. Docs, help text and messages that still describe the old behavior."
+          "lens": "Changes outside the stated purpose, dead code, leftovers, one layer doing two things."
         }
       ],
       "reviewerOrder": [

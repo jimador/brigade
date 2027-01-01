@@ -1712,13 +1712,8 @@ function validate() {
   const redTeamReviewers = config.review && config.review.redTeam && config.review.redTeam.reviewers
   if (isPlainObject(redTeamReviewers)) {
     for (const [tool, r] of Object.entries(redTeamReviewers)) {
-      for (const key of ['model', 'securityModel']) {
-        if (isPlainObject(r) && typeof r[key] === 'string' && HAIKU.test(r[key])) {
-          problems.push({ layer: 'merged', file: null, problem: `review.redTeam.reviewers.${tool}.${key} is a haiku-class model; reviewers must be sonnet or stronger` })
-        }
-      }
-      for (const key of ['find', 'review', 'verify']) {
-        if (isPlainObject(r) && typeof r[key] === 'string' && modelArgs(r[key]).some((m) => HAIKU.test(m))) {
+      for (const key of ['model', 'securityModel', 'find', 'review', 'verify']) {
+        if (isPlainObject(r) && typeof r[key] === 'string' && (/model$/i.test(key) ? [r[key]] : modelArgs(r[key])).some((m) => HAIKU.test(m))) {
           problems.push({ layer: 'merged', file: null, problem: `review.redTeam.reviewers.${tool}.${key} names a haiku-class model; reviewers must be sonnet or stronger` })
         }
       }

@@ -422,11 +422,10 @@ function checkReview(text, { config, context, ui, error, warn }) {
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
   const reviewed = field(text, REVIEW_FIELD).match(new RegExp(SHA, 'gi')) ?? []
   const among = (commits) => reviewed.some((r) => commits.some((c) => sameCommit(c, r)))
-  const noFixPass = /^none\b/i.test(field(text, FIX_FIELD))
   const say = context.ready ? error : warn
   if (!saysPass(field(text, REVIEW_FIELD)) || !reviewed.length) say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
   else if (context.commits && !among(context.commits)) say(`"${REVIEW_FIELD}:" names no commit of this branch; name the one that was read, and when it was rewritten, read the new one`)
-  else if (context.head && noFixPass && !among([context.head])) say(`"${REVIEW_FIELD}:" names an older commit than the head, and "${FIX_FIELD}:" says no pass read what came after it`)
+  else if (context.head && /^none\b/i.test(field(text, FIX_FIELD)) && !among([context.head])) say(`"${REVIEW_FIELD}:" names an older commit than the head, and "${FIX_FIELD}:" says no pass read what came after it`)
   for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
     if (saysPass(field(text, name)) && !/^none\b/i.test(field(text, name))) continue
     say(`this is a UI change, so it is ready only with "${name}:"; ${hint}`)
@@ -582,16 +581,16 @@ const REVIEW_BRIEF = `## The review pass
 
 Read the change cold, in the changed code only, not code the range does not touch. Read the repo's
 own agent instructions first (CLAUDE.md, AGENTS.md, and any in the folders the range touches): a
-broken rule there is a candidate. Read the range's commit messages for intent only. What a
-ruling below or a decision record older than the range settled is not a finding. Go through every lens above, then
-these four:
+broken rule there is a candidate. Read the range's commit messages for intent only. What a ruling
+below or a decision record older than the range settled is not a finding. Go through every lens
+above, then these four:
 
 1. Missing tests. Name the new branch, case or failure path that no test drives, and the test that
    would. Search the tests for that behavior first, and say what you searched for.
 2. Bugs. Name the input or state that gives a wrong result, and prove it where you can without
    changing a file.
-3. Missing or stale docs. A public type or non-obvious function that does not say why it is there,
-   a doc that describes the old behavior, a user-facing message that is now wrong.
+3. Missing or stale docs. A public type or non-obvious function that does not say why it is there, a
+   doc that describes the old behavior, a user-facing message that is now wrong.
 4. Patterns. Search for a helper, convention or pattern the repo already has for what the change
    does by hand, and say what you searched for. If that pattern is itself poor (a known
    anti-pattern, a cause of past bugs, a workaround for a problem that is gone), do not ask the
@@ -601,9 +600,9 @@ these four:
 Leave style and taste out: report only what you would hold a PR for, and pre-existing patterns. An
 \`error\` or a \`warning\` names who is harmed and how; without that it is a \`note\` or nothing.
 Write each candidate in the finding format below; the verify pass decides. When the range is too
-large to read in full, take the riskiest areas first, each with its tests. End with a \`Not read:\` list of every changed
-file or folder you did not read, or \`Not read: nothing\`. Say \`CLEAN\` only when you found nothing
-and that list is empty.
+large to read in full, take the riskiest areas first, each with its tests. End with a \`Not read:\`
+list of every changed file or folder you did not read, or \`Not read: nothing\`. Say \`CLEAN\` only
+when you found nothing and that list is empty.
 
 `
 
@@ -643,7 +642,7 @@ function brief(redTeam, lenses, plan) {
     `head: ${plan.head}`,
     `range: ${plan.base}...${plan.head}`,
     `lenses: [${lenses.map((l) => l.id).join(', ')}]`,
-    ...(plan.security ? ['security: true', `security_reason: ${JSON.stringify(plan.security)}`] : []),
+    ...(plan.security ? [`security_reason: ${JSON.stringify(plan.security)}`] : []),
     '---',
     '',
   ].join('\n')
@@ -716,9 +715,7 @@ function operatorRulings(planPath) {
 
 // Whether the range is security-relevant, by the one risk table. A cheaper model has called such a
 // change clean when a stronger one then found real bypasses, so a table that cannot be read counts
-// as security rather than as safe.
-// The brief remembers it, so a verify run or a fix pass over a harmless path stays on the model
-// the round began with.
+// as security. The brief remembers it, so every later pass stays on the model the round began with.
 function securityRange(root, range, asked, briefPath) {
   const reasons = asked ? ['--security'] : []
   const earlier = 'an earlier round of this brief: '

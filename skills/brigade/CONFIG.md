@@ -226,8 +226,7 @@ Both go in any JSON layer. Objects merge key by key. Lenses, severities, section
   never prompt text). `{model}` in a command is `model` (`sonnet` for Claude), or `securityModel`
   (`opus`) when `brigade-risk` marks the range security-relevant or `redteam --security` says so;
   Brigade fills the model only there, never reading it out of a command, so `redteam` warns on a
-  security range about a Claude command without `{model}`. `review` is the
-  review pass: it must read `{brief}`, and the first installed reviewer whose `review` runs Claude
+  security range about a Claude command without `{model}`. `review` is the review pass: it must read `{brief}`, and the first installed reviewer whose `review` runs Claude
   does it. `securityModel` always wins on a security range, so raise it too when you raise `model`.
   The default find commands for Codex and Claude Code use their own reviewers and do not read the
   brief, so custom lenses reach the review pass, and reach the find pass only through a command
