@@ -99,7 +99,7 @@ pass routes it to that station's guidance instead of the shared skill (`RETRO.md
   maintainer then found four bugs by using it (a list left behind on scroll and layout shifts, marks
   left behind, an unpositioned wrapper, no reaction inside a shadow root). A dark-mode test in
   another project had run in light mode and passed.
-- source: local-desk-references
+- source: local-text-field
 
 ### 2026-12-31 Review a fix commit for what it breaks
 
@@ -109,7 +109,7 @@ pass routes it to that station's guidance instead of the shared skill (`RETRO.md
   did not think of, beside whether each finding is fixed.
 - evidence: One commit closed 4 errors and 13 warnings of its round, and the pass after it, which
   checked each finding, was clean. A maintainer then found nine defects, eight of them side effects
-  of that commit: a loop on every frame, an attribute of the app's taken over, private keys on the
+  of that commit: a loop on every frame, an attribute of the app's taken over, internal ids on the
   clipboard, a cache keyed wrongly. Asking what the next fixes broke found seven more in three short
   rounds, before anyone else saw them, the last one inside the fix for the round before.
-- source: local-desk-references
+- source: local-text-field

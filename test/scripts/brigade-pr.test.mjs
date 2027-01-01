@@ -311,9 +311,11 @@ test('a review is ready only when it says what the fixes break, however its find
     assert.equal(ready(findings).code, 1)
     assert.match(ready(findings).out, /"Fix pass:"; name who looked for what the fixes break/)
     assert.equal(ready(findings, '- Fix pass: none, nothing was fixed').code, 0)
-    assert.equal(ready(findings, '- Fix pass: Codex, clean').code, 0, 'who and what came of it is enough')
+    for (const said of ['Codex, clean', 'Nothing broke, Claude Code ran the suite', 'Claude, not one of them broke anything']) {
+      assert.equal(ready(findings, `- Fix pass: ${said}`).code, 0, said)
+    }
   }
-  for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>']) {
+  for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>', 'Claude, not run yet', 'Claude Code, pending', 'n/a for now']) {
     assert.equal(ready('3 confirmed, all fixed', `- Fix pass: ${empty}`).code, 1, empty)
   }
 })
@@ -338,7 +340,8 @@ test('redteam --fixes briefs one Claude pass over what the fixes break, and no f
   const deaf = pr(own, ['redteam', '--fixes', '--brief', briefFile, '--findings', findings], { PATH: stubPath(own, ['codex', 'claude']) })
   assert.equal(deaf.code, 2)
   assert.match(deaf.out + (deaf.err ?? ''), /reviewers\.claude\.verify has no \{brief\}/)
-  const codexOnly = fixture().dir
+  // Named so that no machine has it, as a real claude may sit beside node.
+  const codexOnly = fixture({ team: { review: { redTeam: { reviewers: { claude: { bin: 'no-such-claude' } } } } } }).dir
   assert.equal(pr(codexOnly, ['redteam', '--fixes', '--brief', briefFile, '--findings', findings], { PATH: stubPath(codexOnly, ['codex']) }).code, 1, 'never Codex alone')
 })
 

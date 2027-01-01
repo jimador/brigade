@@ -76,7 +76,7 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
-### Unreleased
+### 0.65.0
 
 - touches: none
 - what (UI changes are reviewed in use): a UI change gets a hands-on pass in a real browser or app

@@ -45,7 +45,7 @@ const UI_REVIEW_FIELDS = {
 const FIX_FIELD = 'Fix pass'
 const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, and what that found, or say "none, nothing was fixed"'
 // A pass line says who or where and what came of it. One word, or a pass still to come, says neither.
-const PASS_TO_COME = /^(not|todo|tbd|pending|skipped|n\/a|<)/i
+const PASS_TO_COME = /(?:^|[,;(]\s*)(?:not (?:yet|run|done|tried|started)|todo|tbd|pending|skipped|n\/a)(?![a-z])|^</i
 const saysPass = (value) => words(value) >= 2 && !PASS_TO_COME.test(value)
 
 class UsageError extends Error {}
