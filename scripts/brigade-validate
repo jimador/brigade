@@ -3030,6 +3030,8 @@ function validateFile(file, ticketPath = null) {
       if (verdict && !verdicts.includes(verdict)) problems.push(`invalid red_team verdict: ${verdict} (allowed: ${verdicts.join('|')})`)
       const head = fmValue(fm, 'head')
       if (head && !/^[0-9a-f]{7,40}$/i.test(head)) problems.push(`red_team head must be a commit sha (got ${head})`)
+      const follows = fmValue(fm, 'follows')
+      if (follows && !/^[0-9a-f]{7,40}$/i.test(follows)) problems.push(`red_team follows must be the commit sha reviewed before (got ${follows})`)
       const end = (fmValue(fm, 'range') || '').match(/^\S+?\.{2,3}([0-9a-f]{7,40})$/i)
       if (fmValue(fm, 'range') && !end) problems.push('red_team range must be <base>...<head sha>')
       if (end && head && !(end[1].startsWith(head) || head.startsWith(end[1]))) {

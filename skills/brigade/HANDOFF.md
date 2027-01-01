@@ -146,13 +146,23 @@ template).
    and keep the feature, or put the cut to the operator. A fix cooked with no plan item left no
    dispatch or landed event, a dismissal by argument came back reversed a round later, and a
    feature cut finding by finding reached production.
-4. One round is one find, review and verify pass, and one round is the default. After the fixes
-   in step 3, run one more pass scoped to the fix commits (no new find pass): `redteam --fixes
-   --base <the head reviewed before> --findings <that round's verify output> --brief
-   .brigade/dishes/<slug>/reports/red-team-brief.md`, whose brief asks whether each finding is
-   fixed and then what the fixes break and cost. Run the `verify` command it prints, and record
-   it as `Fix pass:` with the clean verdict on that new head. When it finds something that has to
-   be fixed, that fix is a new head and gets its own, smaller pass the same way. A pass that
+4. One round is one find, review and verify pass, and one round is the default. Write each head's
+   record (step 5) before you run a pass over its fixes, `verdict: open` while something needs a
+   fix, and `follows` copied from the brief when it is a fix pass. After the fixes in step 3, run
+   one more pass scoped to the fix commits (no new find pass): `redteam --fixes --base <the head
+   reviewed before> --findings <that round's verify output> --brief
+   .brigade/dishes/<slug>/reports/red-team-brief.md`, whose brief asks whether each finding is fixed
+   and then what the fixes break and cost. Run the `verify` command it prints, and record it as
+   `Fix pass:` with the clean verdict on that new head. When it finds something that has to be fixed,
+   that fix is a new head and gets its own, smaller pass the same way. When three reviewed heads in
+   a row stay `open` (the round and two fix passes, say), stop patching, however different the
+   findings look. Go back to the ticket and the operator's words, and end the last record with
+   `## Design`: `### Intent` (what the change is for), `### Pattern` (what the findings on all those
+   heads share) and `### Design` (the simplest design that serves the intent and makes that kind of
+   bug impossible, and what it deletes). Rework the change to it. `redteam --fixes` reads the
+   records back from its `--base` and refuses until the section is there; its pass then judges the
+   whole change against the design. When that head stays `open` too, ask the operator: another
+   design, a smaller change, or none. A pass that
    asked only whether findings were fixed passed a commit that brought eight new ones.
    A second find round runs only when the verify pass
    confirmed at least one `error`, and then only on the new head. Warnings first found in a

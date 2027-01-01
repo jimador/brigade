@@ -420,7 +420,7 @@ test('redteam --fixes briefs one Claude pass over what the fixes break, and no f
     assert.equal(plan.verify.tool, 'claude', `the code is ${author}'s`)
     assert.ok(plan.verify.command.includes(findings))
   }
-  assert.match(fs.readFileSync(briefFile, 'utf8'), /## This range answers earlier findings[\s\S]*what the fixes broke and what they cost/)
+  assert.match(fs.readFileSync(briefFile, 'utf8'), /## These fixes answer earlier findings[\s\S]*what the fixes broke and what they cost/)
   pr(dir, ['redteam', '--brief', briefFile, '--json'], env)
   assert.doesNotMatch(fs.readFileSync(briefFile, 'utf8'), /answers earlier findings/)
   for (const half of [[], ['--brief', briefFile], ['--findings', findings]]) {
@@ -656,6 +656,61 @@ test('redteam run from a delivery worktree reviews that worktree\'s head, not th
     env: { ...process.env, BRIGADE_STATION: '', CLAUDE_PROJECT_DIR: dir, BRIGADE_HOME: path.join(dir, 'home'), PATH: stubPath(dir, ['claude']) },
   })
   assert.equal(JSON.parse(pinned.stdout).head, treeHead, pinned.stderr)
+})
+
+test('three reviewed heads left open stop the next fix until the last record has a design', () => {
+  const { dir } = fixture()
+  const env = { PATH: stubPath(dir, ['codex', 'claude']) }
+  const reports = path.join(dir, '.brigade', 'dishes', 'd', 'reports')
+  const briefFile = path.join(reports, 'red-team-brief.md')
+  const commit = (...more) => {
+    execFileSync('git', ['-C', dir, '-c', 'user.name=alex', '-c', 'user.email=alex@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'fix: it', ...more])
+    return sha('HEAD', dir)
+  }
+  // The command HANDOFF.md gives: --base is the head reviewed before.
+  const fixes = (base) => pr(dir, ['redteam', '--fixes', '--base', base, '--findings', path.join(reports, 'found.txt'), '--brief', briefFile], env)
+  const record = (head, follows, verdict, design = '') => fs.writeFileSync(path.join(reports, `red-team-${head.slice(0, 7)}.md`),
+    `---\ndoc: red_team\nhead: ${head.slice(0, 10)}\nrange: ${follows || 'feat/parent'}...${head.slice(0, 10)}\n${follows ? `follows: ${follows}\n` : ''}verdict: ${verdict}\n---\n\n## Find pass\nverdict: clean\n${design}`)
+  const design = (pattern) => `\n## Design\n\n### Intent\nsave power\n\n### Pattern\n${pattern}\n\n### Design\nno watcher\n`
+  const parent = sha('HEAD', dir)
+  execFileSync('git', ['-C', dir, 'branch', 'feat/parent'])
+  const heads = [commit(), commit(), commit(), commit()]
+  commit()
+  const [, , , last] = heads
+  assert.equal(fixes(last).code, 0, 'no record yet')
+  assert.match(fs.readFileSync(briefFile, 'utf8'), new RegExp(`^follows: ${last}$`, 'm'))
+  for (const [verdicts, code, why] of [
+    [['open', 'open', 'open', 'open'], 2, 'four open'], [['clean', 'open', 'open', 'open'], 2, 'a clean head before the three'],
+    [['open', 'clean', 'open', 'open'], 0, 'a clean head among them'], [['open', 'open', 'open', 'clean'], 0, 'the last is clean'],
+    [['open', 'open', 'stopped', 'open'], 2, 'a stopped review is passed over'], [['clean', 'open', 'stopped', 'open'], 0, 'and not counted'],
+  ]) {
+    heads.forEach((h, i) => record(h, heads[i - 1], verdicts[i]))
+    assert.equal(fixes(last).code, code, why)
+  }
+  heads.forEach((h, i) => record(h, i === 2 ? '' : heads[i - 1], 'open'))
+  assert.equal(fixes(last).code, 0, 'a full round starts again')
+  record(heads[2], heads[1], 'open')
+  const before = fs.readFileSync(briefFile, 'utf8')
+  const refused = fixes(last)
+  assert.ok(refused.err.includes(`Stop patching: give red-team-${last.slice(0, 7)}.md a "## Design" section with "### Intent"`), refused.err)
+  assert.equal(fs.readFileSync(briefFile, 'utf8'), before, 'a refused run writes nothing')
+  record(last, heads[2], 'open', design(''))
+  assert.match(fixes(last).err, /section with "### Pattern" \([^)]*\), and rework/)
+  record(last, heads[2], 'open', design('stale state'))
+  const judged = fixes(last)
+  assert.equal(judged.code, 0)
+  assert.ok(judged.out.includes(`git diff feat/parent...${sha('HEAD', dir)}`), `the whole change, from the first round's base: ${judged.out}`)
+  assert.match(fs.readFileSync(briefFile, 'utf8'), new RegExp(`^range: feat/parent\\.\\.\\.${sha('HEAD', dir)}\nfollows: ${last}$[\\s\\S]*Range: \`feat/parent\\.[\\s\\S]*commits since \`${last}\` answer`, 'm'))
+  execFileSync('git', ['-C', dir, 'branch', '-D', 'feat/parent'], { stdio: 'pipe' })
+  assert.ok(fixes(last).out.includes('git diff main...'), 'the main branch when that base is gone')
+  execFileSync('git', ['-C', dir, 'branch', 'feat/parent', parent])
+  assert.match(fs.readFileSync(briefFile, 'utf8'), /## The design this change must follow[\s\S]*### Intent\nsave power[\s\S]*no watcher\n\n## The finding format/)
+  const built = sha('HEAD', dir)
+  record(built, last, 'open')
+  commit('--amend', '-m', 'rewritten')
+  assert.equal(fixes(built).code, 2, 'the head built to the design needs its own answer, also when it was rewritten since')
+  record(heads[1], last, 'open')
+  assert.equal(fixes(heads[1]).code, 2, 'records that follow each other in a circle still end')
 })
 
 test('the default Claude verify grants the brief and findings folders with --add-dir', () => {

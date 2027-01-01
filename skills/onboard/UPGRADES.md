@@ -76,6 +76,15 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### 0.67.0
+
+- touches: none
+- what (patching has a stop): the record of a fix pass names the head reviewed before it as
+  `follows`. When that head and the two before it all have `verdict: open`, `brigade-pr redteam
+  --fixes` refuses until that head's record has a `## Design` section: the change's intent, the
+  pattern behind the findings and the simplest design that rules it out. The pass then judges the
+  whole change against it. Records without `follows` are never counted together.
+
 ### 0.66.0
 
 - touches: none
