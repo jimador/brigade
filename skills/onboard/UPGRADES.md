@@ -84,6 +84,10 @@ only versioned headings, so it is never applied before then.
   `brigade-pr check --ready` fails a UI change whose review section lacks "Hands-on pass:" or
   "Product review:"; a draft only gets a warning. The tests lens also asks whether a test ran in
   the mode it names.
+- what (fixes are reviewed for what they break): `brigade-pr redteam --fixes` briefs one pass over
+  the commits that answer a round's findings, asking what the fixes break and cost as well as
+  whether each finding is fixed. `brigade-pr check --ready` fails a review whose findings were
+  fixed and has no "Fix pass:" line; a draft only gets a warning.
 
 ### 0.64.0
 

@@ -134,8 +134,13 @@ template).
    dispatch or landed event, a dismissal by argument came back reversed a round later, and a
    feature cut finding by finding reached production.
 4. One round is one find pass and one verify pass, and one round is the default. After the fixes
-   in step 3, run one more verify pass scoped to the fix commits (no new find pass), and record
-   the clean verdict on that new head. A second find round runs only when the verify pass
+   in step 3, run one more pass scoped to the fix commits (no new find pass): `redteam --fixes
+   --base <the head reviewed before> --findings <that round's verify output>`, whose brief asks
+   whether each finding is fixed and then what the fixes break and cost. Record it as `Fix pass:`
+   and the clean verdict on that new head. A fix made after that pass is small, named in the PR,
+   and proved by the pass's own probe. A pass that asked only whether findings were fixed passed
+   a commit that brought eight new ones.
+   A second find round runs only when the verify pass
    confirmed at least one `error`, and then only on the new head. Warnings first found in a
    second round are recorded as decisions in the PR and never start a third. A new head from a
    fix makes the earlier review stale, so record it.
@@ -197,7 +202,8 @@ Fill every section from evidence on disk. How it was validated carries each gate
 from § 1 as `$ <command>` with its real output from the head, and a `Scope:` line that
 matches the `brigade-evidence cover` result: `full`, or `targeted` and what it leaves out.
 Red-team review copies Head, Range, both passes, the findings and the verdict from the
-latest `red-team-<head7>.md`; a UI change adds `Hands-on pass:` and `Product review:`.
+latest `red-team-<head7>.md`; fixed findings add `Fix pass:`, and a UI change
+adds `Hands-on pass:` and `Product review:`.
 `check` must print `check: ok` before the body is published.
 
 If the base branch has advanced (or its own PR merged) since you branched, rebase the

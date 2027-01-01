@@ -84,7 +84,8 @@ function body(head, { validation, screenshots, review, layer = '1 of 1' } = {}) 
     '## Screenshots', screenshots ?? 'n/a, nothing on screen changes here',
     '## Red-team review', review ?? [
       `- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex, codex review --base main',
-      '- Verify pass: Claude Code, claude -p', '- Findings: 1 confirmed and fixed, 2 refuted', '- Verdict: clean',
+      '- Verify pass: Claude Code, claude -p', '- Findings: 1 confirmed and fixed, 2 refuted',
+      '- Fix pass: Claude Code, looked for what the fix breaks, found nothing', '- Verdict: clean',
     ].join('\n'),
     '## Risk and rollback', 'Revert the commit; no stored data changes.',
   ].join('\n\n')
@@ -297,6 +298,40 @@ test('a UI change is ready only after a hands-on pass and a product review; a dr
   assert.equal(used.code, 0, used.out)
   const plain = fixture()
   assert.equal(check(plain.dir, body(plain.head), ['--ready']).code, 0, 'a change with no UI needs neither')
+})
+
+test('fixed findings are ready only after a pass over what the fixes break; a draft is told', () => {
+  const { dir, head } = fixture()
+  const short = head.slice(0, 12)
+  const review = (findings, ...more) => body(head, { review: [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', '- Verify pass: Claude Code', `- Findings: ${findings}`, '- Verdict: clean', ...more].join('\n') })
+  const draft = check(dir, review('3 confirmed, all fixed'))
+  assert.equal(draft.code, 0, draft.out)
+  assert.match(draft.out, /warning: .*ready only with "Fix pass:"/)
+  const ready = check(dir, review('3 confirmed, all fixed'), ['--ready'])
+  assert.equal(ready.code, 1)
+  assert.match(ready.out, /"Fix pass:"; name who looked for what the fixes break/)
+  assert.equal(check(dir, review('3 confirmed, all fixed', '- Fix pass: done'), ['--ready']).code, 1, 'a bare "done" says nothing')
+  assert.equal(check(dir, review('3 confirmed, all fixed', '- Fix pass: Claude Code, found one and it is fixed'), ['--ready']).code, 0)
+  assert.equal(check(dir, review('none'), ['--ready']).code, 0, 'nothing was fixed')
+})
+
+test('redteam --fixes briefs one Claude pass over what the fixes break, and no find pass', () => {
+  const { dir } = fixture()
+  const [briefFile, findings] = ['brief.md', 'found.txt'].map((name) => path.join(dir, '.brigade', name))
+  const env = { PATH: stubPath(dir, ['codex', 'claude']) }
+  for (const author of ['claude', 'codex']) {
+    const plan = JSON.parse(pr(dir, ['redteam', '--author', author, '--fixes', '--brief', briefFile, '--findings', findings, '--json'], env).out)
+    assert.equal(plan.find, null)
+    assert.equal(plan.verify.tool, 'claude', `the code is ${author}'s`)
+    assert.ok(plan.verify.command.includes(findings))
+  }
+  assert.match(fs.readFileSync(briefFile, 'utf8'), /## This range answers earlier findings[\s\S]*what the fixes broke and what they cost/)
+  pr(dir, ['redteam', '--brief', briefFile, '--json'], env)
+  assert.doesNotMatch(fs.readFileSync(briefFile, 'utf8'), /answers earlier findings/)
+  const bare = pr(dir, ['redteam', '--fixes'], env)
+  assert.equal(bare.code, 2, 'without the findings there is nothing to answer')
+  const codexOnly = fixture().dir
+  assert.equal(pr(codexOnly, ['redteam', '--fixes', '--brief', briefFile, '--findings', findings], { PATH: stubPath(codexOnly, ['codex']) }).code, 1, 'never Codex alone')
 })
 
 test('size over the limit fails at error and only warns at warning', () => {

@@ -100,3 +100,16 @@ pass routes it to that station's guidance instead of the shared skill (`RETRO.md
   left behind, an unpositioned wrapper, no reaction inside a shadow root). A dark-mode test in
   another project had run in light mode and passed.
 - source: local-desk-references
+
+### 2026-12-31 Review a fix commit for what it breaks
+
+- status: active
+- rule: Treat a commit that answers review findings as new code: before recording the verdict, run
+  one pass that asks what each fix breaks, what it costs when nothing happens and which state it
+  did not think of, beside whether each finding is fixed.
+- evidence: One commit closed 4 errors and 13 warnings of its round, and the pass after it, which
+  checked each finding, was clean. A maintainer then found nine defects, eight of them side effects
+  of that commit: a loop on every frame, an attribute of the app's taken over, private keys on the
+  clipboard, a cache keyed wrongly. Asking what the next fixes broke found seven more in three short
+  rounds, before anyone else saw them, the last one inside the fix for the round before.
+- source: local-desk-references
