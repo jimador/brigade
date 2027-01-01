@@ -244,11 +244,6 @@ If the plan declares `writing: <preset>`, write each part of the packet to the r
 anything a scout brief flagged. e.g. "imports at top; exhaustive switch with never default;
 no new dependencies.">
 
-Before naming an existing pattern to follow, judge it. When it is poor (a known anti-pattern, a
-cause of past bugs, a workaround for a problem that is gone), do not spread it: name the better
-way here when it fits inside the packet's files without leaving two styles in one place, else
-follow the old one. Either way add a `## Follow-ups` row for replacing it everywhere.
-
 When several packets create files of one kind, paste the same style contract (heading format,
 voice, section shape) into each one's Conventions and name the first-landing file as the
 reference: eight sibling docs across four packets shipped three heading styles.
