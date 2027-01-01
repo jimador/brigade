@@ -57,6 +57,9 @@ function loadPolicy() {
     if (typeof cat.id !== 'string' || !Array.isArray(cat.patterns)) {
       throw new Error(`policy file ${filePath} has a ${label} category missing id or patterns`)
     }
+    if (cat.security !== undefined && typeof cat.security !== 'boolean') {
+      throw new Error(`policy file ${filePath} category ${cat.id}: security must be true or false`)
+    }
     const regexes = cat.patterns.map((source) => {
       try {
         return new RegExp(source, flags)
@@ -64,7 +67,7 @@ function loadPolicy() {
         throw new Error(`policy file ${filePath} category ${cat.id} has a bad regex "${source}": ${err.message}`)
       }
     })
-    return { id: cat.id, regexes }
+    return { id: cat.id, security: cat.security === true, marked: cat.security !== undefined, regexes }
   })
   const categories = compile(policy.categories, 'risk', 'i')
   // design_review is optional; a policy without it evaluates to no design-review matches.
@@ -75,15 +78,15 @@ function loadPolicy() {
   return { fileThreshold: policy.file_threshold, categories, designCategories }
 }
 
-function rangeFiles(range) {
+function rangeFiles(range, ...options) {
   const cwd = process.env.CLAUDE_PROJECT_DIR ? path.resolve(process.env.CLAUDE_PROJECT_DIR) : process.cwd()
   let output
   try {
-    output = execFileSync('git', ['diff', '--name-only', range], { cwd, encoding: 'utf8' })
+    output = execFileSync('git', ['diff', '--name-only', '-z', ...options, range], { cwd, encoding: 'utf8' })
   } catch (err) {
     throw new Error(`git diff --name-only ${range} failed: ${err.message}`)
   }
-  return output.split('\n').filter((line) => line.length > 0)
+  return output.split('\0').filter((line) => line.length > 0)
 }
 
 // The first category whose first matching pattern hits this path wins — a path only
@@ -101,9 +104,30 @@ function firstMatch(filePath, categories) {
 // contract is not the contract, and a fixture is not persisted data. Policy prose documents this.
 const DESIGN_EXCLUDED = /(^|\/)(docs|tests?|__tests__|fixtures)\/|\.md$/i
 
+// The tokens in a stylesheet are design tokens.
+const STYLESHEET = /\.(css|scss|sass|less|styl)$/i
+
+// Every path a category marked `security: true` matches, in either list. Each such category is
+// tried, not only the first match, so a path reported as a contract still counts as security. A
+// policy in which none has the key was written before the key existed, so every match counts.
+function securityMatches(files, policy) {
+  const none = ![...policy.categories, ...policy.designCategories].some((cat) => cat.marked)
+  const marked = (list) => list.filter((cat) => none || cat.security)
+  const out = []
+  for (const filePath of files) {
+    if (STYLESHEET.test(filePath)) continue
+    const category = firstMatch(filePath, marked(policy.categories))
+      ?? (DESIGN_EXCLUDED.test(filePath) ? null : firstMatch(filePath, marked(policy.designCategories)))
+    if (category) out.push({ path: filePath, category })
+  }
+  return out
+}
+
 // Design-review matches are computed alongside, never folded into, escalate: a
 // design-review match asks the operator for design review and changes nothing else.
-function evaluate(files, policy) {
+// `securityFiles` also holds the old name of each moved file, so moving code out of a guarded
+// folder is still seen; it never raises the file count.
+function evaluate(files, policy, securityFiles = files) {
   const matches = []
   const designMatches = []
   for (const filePath of files) {
@@ -112,6 +136,7 @@ function evaluate(files, policy) {
     const designCategory = DESIGN_EXCLUDED.test(filePath) ? null : firstMatch(filePath, policy.designCategories)
     if (designCategory) designMatches.push({ path: filePath, category: designCategory })
   }
+  const security = securityMatches(securityFiles, policy)
   const fileCount = files.length
   const thresholdExceeded = fileCount > policy.fileThreshold
   const escalate = thresholdExceeded || matches.length > 0
@@ -123,6 +148,8 @@ function evaluate(files, policy) {
     matches,
     design_review: designMatches.length > 0,
     design_matches: designMatches,
+    security: security.length > 0,
+    security_matches: security,
   }
 }
 
@@ -132,6 +159,7 @@ function main() {
   const rest = args.filter((a) => a !== '--json')
 
   let files
+  let securityFiles
   if (rest[0] === '--files') {
     files = rest.slice(1)
     if (files.length === 0) return usage()
@@ -140,6 +168,7 @@ function main() {
     if (!range || rest.length > 2) return usage()
     try {
       files = rangeFiles(range)
+      securityFiles = rangeFiles(range, '--no-renames')
     } catch (err) {
       console.error(err.message)
       return 1
@@ -156,7 +185,7 @@ function main() {
     return 1
   }
 
-  const result = evaluate(files, policy)
+  const result = evaluate(files, policy, securityFiles)
 
   if (json) {
     console.log(JSON.stringify(result))
@@ -168,6 +197,7 @@ function main() {
       const ids = [...new Set(result.design_matches.map((m) => m.category))]
       console.log(`design-review: ${ids.join(', ')}`)
     }
+    if (result.security) console.log(`security: ${[...new Set(result.security_matches.map((m) => m.category))].join(', ')}`)
     console.log(`files: ${result.file_count}/${result.file_threshold}`)
     console.log(`escalate: ${result.escalate ? 'yes' : 'no'}`)
   }

@@ -364,9 +364,9 @@ brigade-risk [--json] --range <A..B>
 
 - `--files`: the changed paths.
 - `--range`: takes the changed paths from `git diff --name-only` over the range.
-- `--json`: the full result, including `escalate`, the matches and any design-review matches.
+- `--json`: the full result, including `escalate`, the matches, any design-review matches, and `security` with `security_matches`: paths in a category the policy marks `security: true`, a moved file's old name included and stylesheets left out.
 
-Text output lists each `category  path` match, a `design-review:` line when one applies, the file count against the threshold, and `escalate: yes` or `no`.
+Text output lists each `category  path` match, a `design-review:` and a `security:` line when they apply, the file count against the threshold, and `escalate: yes` or `no`.
 
 Exit codes: 0 evaluated (whatever the answer), 1 the policy file or the git range could not be read, 2 usage error.
 

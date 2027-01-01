@@ -23,7 +23,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -306,3 +306,47 @@ for (const p of F2_NOT_DESIGN) {
     assert.deepEqual(out.design_matches, [])
   })
 }
+
+test('security is set by any category marked security, even when another category is reported first', () => {
+  const out = evaluateJson(['src/contract/permissions.ts', 'docs/permissions/api.txt', 'src/widget.ts'])
+  assert.deepEqual(out.design_matches, [{ path: 'src/contract/permissions.ts', category: 'public-contract' }])
+  assert.equal(out.security, true)
+  assert.deepEqual(out.security_matches, [{ path: 'src/contract/permissions.ts', category: 'security-boundary' }])
+  assert.equal(evaluateJson(['.env']).security, true)
+  // A policy written before the key existed marks nothing, and must not read as nothing to guard.
+  const old = readShippedJson()
+  for (const cat of [...old.categories, ...old.design_review]) delete cat.security
+  const oldFile = writePolicy(tmpDir(), old)
+  assert.equal(evaluateJson(['src/auth/check.js'], oldFile).security, true)
+  assert.equal(evaluateJson(['src/widget.ts'], oldFile).security, false)
+  for (const cat of [...old.categories, ...old.design_review]) cat.security = false
+  assert.equal(evaluateJson(['src/auth/check.js'], writePolicy(tmpDir(), old)).security, false, 'said to be none')
+  old.categories[0].security = 'true'
+  assert.match(risk(['--files', 'a.js'], writePolicy(tmpDir(), old)).stderr, /category auth: security must be true or false/)
+  assert.equal(evaluateJson(['src/css/tokens.css']).security, false, 'design tokens')
+  assert.equal(evaluateJson(['src/tokens.ts']).security, true)
+  assert.equal(evaluateJson(['.github/workflows/ci.yml', 'db/migrations/1.sql']).security, false)
+})
+
+test('moving a file out of a security path still counts as security, and not as an extra file', () => {
+  const dir = tmpDir()
+  const g = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=alex', '-c', 'user.email=alex@example.com',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { stdio: 'pipe' })
+  g('init', '-q', '-b', 'main')
+  fs.mkdirSync(path.join(dir, 'src', 'auth'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'src', 'auth', 'check.js'), 'export const ok = false\n')
+  g('add', '.')
+  g('commit', '-q', '-m', 'base')
+  g('mv', 'src/auth/check.js', 'src/check.js')
+  g('commit', '-q', '-m', 'move')
+  const r = spawnSync(RISK, ['--json', '--range', 'HEAD~1..HEAD'], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } })
+  const out = JSON.parse(r.stdout)
+  assert.deepEqual([out.security, out.file_count, out.escalate], [true, 1, false])
+  // Git quotes a name like this one unless told not to, and a quoted name ends in a quote.
+  fs.mkdirSync(path.join(dir, 'é'))
+  fs.writeFileSync(path.join(dir, 'é', '.env'), 'A=1\n')
+  g('add', '.')
+  g('commit', '-q', '-m', 'env')
+  const named = spawnSync(RISK, ['--json', '--range', 'HEAD~1..HEAD'], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } })
+  assert.deepEqual(JSON.parse(named.stdout).security_matches, [{ path: 'é/.env', category: 'dotenv' }])
+})
