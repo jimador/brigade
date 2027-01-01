@@ -1212,6 +1212,7 @@ model: <model id that wrote this file>
 created: 2026-07-04T03:10:00Z
 head: 0123abcdef                  # the sha the review covers
 range: main...0123abcdef          # must end at head
+follows: fedcba9876               # a --fixes round only: the head reviewed before, from the brief
 find: { tool: codex, command: "codex review --base main < /dev/null" }
 verify: { tool: claude, command: "claude -p \"Verify pass. ...\"" }
 findings: { confirmed: 1, refuted: 2 }
@@ -1225,7 +1226,8 @@ count), `## Review pass` (the same; a `--fixes` round names the record that has 
 fixing commit and its failing-first test, or the recorded decision). Then, when they ran,
 `## Fix pass` (the range, and what the fixes break and cost), `## Hands-on pass` (the browser or
 app and what was tried) and `## Product review` (who ran it and the verdict): the PR's lines of
-those names are copied from here. `verdict: clean` only
+those names are copied from here. `## Design`, with `### Intent`, `### Pattern` and `### Design`,
+ends the record of a third head in a row left `open` (`HANDOFF.md` § 3 step 4). `verdict: clean` only
 when no `error` and no undecided `warning` survives; `stopped` when a pass could not run;
 `override` needs the human's `Override: <name>, <reason>` line in the body. Budget: ≤ 150
 lines. Authority: the pass outputs on disk.
@@ -1245,6 +1247,7 @@ model: brigade-pr                 # written by the script, not a model
 created: 2026-07-04T03:10:00Z
 head: 0123abcdef                  # the sha the passes review
 range: main...0123abcdef
+follows: fedcba9876               # with --fixes only: the --base head
 lenses: [correctness, scope]
 security_reason: "--security"     # only when a round was security-relevant: the first reason, read by later runs
 ---
