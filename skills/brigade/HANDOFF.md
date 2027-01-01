@@ -121,12 +121,11 @@ template).
    Every change also gets the review pass, beside the find pass: run the `review` command `redteam`
    returns into `reports/red-team-review-<head7>.txt` and append its candidates to the find file
    before the verify pass. It reads the change cold for missing tests, bugs, stale docs and
-   patterns, through every lens in the brief; the default find commands never read the brief. It
-   reports and never fixes. When `redteam` returns no `review`, dispatch `brigade-inspector` in Mode
-   3 with the brief's review pass instead, on the `securityModel` when `redteam` printed `security`.
-   Record it as `Review pass:` with the commit it read. A pre-existing poor pattern it names is a
-   `## Follow-ups` row (§ 5), never a reason to widen this change. When it lists files under
-   `Not read:`, run it again over those before you record it.
+   patterns, through every lens in the brief. It reports and never fixes. When `redteam` returns no
+   `review`, dispatch `brigade-inspector` in Mode 3 with the brief's review pass instead, on the
+   `securityModel` when `redteam` printed `security`. Record it as `Review pass:` with the commit it
+   read. A pre-existing poor pattern it names is a `## Follow-ups` row (§ 5), not a wider
+   change. When it lists files under `Not read:`, run it again over those before you record it.
    When `redteam` prints `security`, its Claude passes run on the reviewer's `securityModel`, and
    the brief carries that into every later run that names the same brief file.
    A UI change (`prTemplate.uiPaths`) also gets, before the verify pass, a hands-on pass and a
@@ -218,7 +217,7 @@ from § 1 as `$ <command>` with its real output from the head, and a `Scope:` li
 matches the `brigade-evidence cover` result: `full`, or `targeted` and what it leaves out.
 Red-team review copies Head, Range, the passes, the findings and the verdict from the
 latest `red-team-<head7>.md`; `Review pass:` says who read it cold, at which commit, and what that found,
-`Fix pass:` says what step 4 found, or "none, nothing was fixed", and a UI change adds
+`Fix pass:` says at which commit step 4 ran and what it found, or "none, nothing was fixed", and a UI change adds
 `Hands-on pass:` and `Product review:`.
 `check` must print `check: ok` before the body is published.
 

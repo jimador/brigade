@@ -211,8 +211,7 @@ Both go in any JSON layer. Objects merge key by key. Lenses, severities, section
   with the same id replaces the red-team one.
 - `severities`: `error` blocks, `warning` is fixed or recorded as a decision, `note` is advice.
 - `findingFormat` (`compiler` or `plain`) and `ruleNamespace` shape each finding line.
-- `reviewerOrder` and `reviewers.<tool>`: `{ name, bin, model, securityModel, find, review,
-  verify, enabled }`. `bin` is
+- `reviewerOrder` and `reviewers.<tool>`: `{ name, bin, model, securityModel, find, review, verify, enabled }`. `bin` is
   looked up on PATH; a tool that is not installed is skipped. Commands take `{base}`,
   `{head}`, `{brief}`, `{findings}`, and `{briefDir}` / `{findingsDir}` (the folders holding
   those two files, outside the delivery worktree, which the default Claude verify grants with

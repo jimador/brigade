@@ -329,9 +329,7 @@ test('a PR is ready only after a review pass; a draft is told', () => {
   assert.equal(draft.code, 0, draft.out)
   assert.match(draft.out, /warning: .*ready only with "Review pass:"/)
   const ready = check(dir, without, ['--ready'])
-  assert.equal(ready.code, 1)
-  assert.match(ready.out, /"Review pass:"; name who read the change cold/)
-  assert.equal(check(dir, body(head), ['--ready']).code, 0)
+  assert.match(ready.out, /error: .*"Review pass:"; name who read the change cold/)
   const said = (line) => check(dir, body(head).replace(/^- Review pass:.*$/m, `- Review pass: ${line}`), ['--ready'])
   for (const none of ['done', 'none, nothing to read', 'None needed for this change', 'Claude Code, clean', `not run at ${head}`]) {
     assert.equal(said(none).code, 1, none)
@@ -341,13 +339,15 @@ test('a PR is ready only after a review pass; a draft is told', () => {
   for (const other of [`Claude Code at ${base}, clean`, 'Claude Code, read 1234567 bytes', `Claude Code at ${'ab'.repeat(20)}`]) {
     assert.match(said(other).out, /names no commit of this branch/, other)
   }
-  // A commit on top: the older review stands only when a fix pass read the rest.
+  // A commit on top: the older review stands only when the fix pass names the new head.
   execFileSync('git', ['-C', dir, '-c', 'user.name=alex', '-c', 'user.email=alex@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'fix: it'])
   const now = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const older = body(now).replace(/^- Review pass:.*$/m, `- Review pass: Claude Code at ${head}, one warning`)
-  assert.equal(check(dir, older, ['--ready']).code, 0)
-  const unread = check(dir, older.replace(/^- Fix pass:.*$/m, '- Fix pass: none, nothing was fixed'), ['--ready'])
-  assert.match(unread.out, /error: .*names an older commit than the head/)
+  const fix = (line) => check(dir, older.replace(/^- Fix pass:.*$/m, `- Fix pass: ${line}`), ['--ready'])
+  assert.equal(fix(`None found by Claude Code at ${now.slice(0, 12)}`).code, 0)
+  for (const unread of ['none, nothing was fixed', 'No fixes were needed', '**none**, nothing to fix', `Claude Code at ${head}, clean`]) {
+    assert.match(fix(unread).out, /error: .*no pass read the head/, unread)
+  }
 })
 
 test('redteam returns a Claude review pass that reads the brief, whoever wrote the code', () => {

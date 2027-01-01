@@ -205,7 +205,7 @@
           "title": "Red-team review",
           "kind": "review",
           "required": true,
-          "hint": "The red-team review of the current head. \"- Review pass:\" says who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found. \"- Fix pass:\" says who looked for what the fixes break and cost, and what that found, or \"none, nothing was fixed\". A UI change adds two lines: \"- Hands-on pass:\" (the browser or app, and what was tried) and \"- Product review:\" (who, and the verdict). A human who waives the review replaces the fields with one Override line. An agent never writes an Override line."
+          "hint": "The red-team review of the current head. \"- Review pass:\" says who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found. \"- Fix pass:\" says who looked for what the fixes break and cost, at which commit, and what that found, or \"none, nothing was fixed\". A UI change adds two lines: \"- Hands-on pass:\" (the browser or app, and what was tried) and \"- Product review:\" (who, and the verdict). A human who waives the review replaces the fields with one Override line. An agent never writes an Override line."
         },
         {
           "id": "risk",

@@ -46,7 +46,7 @@ const UI_REVIEW_FIELDS = {
 // A commit that answers findings is new code nobody has reviewed: a pass that only asks whether
 // each finding is fixed passes what the fixes broke.
 const FIX_FIELD = 'Fix pass'
-const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, and what that found, or say "none, nothing was fixed"'
+const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, at which commit, and what that found, or say "none, nothing was fixed"'
 // A pass line says who or where and what came of it. One word, or a pass still to come, says neither.
 // This catches a line left unfinished, not a false one: a word such as pending is fine inside a finished line.
 const PASS_TO_COME = /^(?:<|(?:not|todo|tbd|pending|skipped|n\/a)\b)|[,;:(-]\s*(?:pending|todo|tbd|not yet|not (?:yet )?(?:run|done|started|reviewed)(?: yet)?)\W*$/i
@@ -195,7 +195,7 @@ const REVIEW_HINTS = {
   'Find pass': 'tool and command',
   'Review pass': 'who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found',
   'Verify pass': 'tool and command',
-  'Fix pass': 'who looked for what the fixes break and cost, and what that found, or "none, nothing was fixed"',
+  'Fix pass': 'who looked for what the fixes break and cost, at which commit, and what that found, or "none, nothing was fixed"',
   Findings: 'confirmed and refuted counts, and what happened to each',
   Verdict: 'clean, or the findings still open',
 }
@@ -420,12 +420,11 @@ function checkReview(text, { config, context, ui, error, warn }) {
   }
   if (!config.review.redTeam.required && notApplicable(text)) return checkNa(text, { error })
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
-  const reviewed = field(text, REVIEW_FIELD).match(new RegExp(SHA, 'gi')) ?? []
-  const among = (commits) => reviewed.some((r) => commits.some((c) => sameCommit(c, r)))
+  const names = (name, commits) => (field(text, name).match(new RegExp(SHA, 'gi')) ?? []).some((r) => commits.some((c) => sameCommit(c, r)))
   const say = context.ready ? error : warn
-  if (!saysPass(field(text, REVIEW_FIELD)) || !reviewed.length) say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
-  else if (context.commits && !among(context.commits)) say(`"${REVIEW_FIELD}:" names no commit of this branch; name the one that was read, and when it was rewritten, read the new one`)
-  else if (context.head && /^none\b/i.test(field(text, FIX_FIELD)) && !among([context.head])) say(`"${REVIEW_FIELD}:" names an older commit than the head, and "${FIX_FIELD}:" says no pass read what came after it`)
+  if (!saysPass(field(text, REVIEW_FIELD)) || !SHA.test(field(text, REVIEW_FIELD))) say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
+  else if (context.commits && !names(REVIEW_FIELD, context.commits)) say(`"${REVIEW_FIELD}:" names no commit of this branch; name the one that was read, and when it was rewritten, read the new one`)
+  else if (context.head && ![REVIEW_FIELD, FIX_FIELD].some((name) => names(name, [context.head]))) say(`no pass read the head: "${REVIEW_FIELD}:" names an older commit, so "${FIX_FIELD}:" must name the head it read`)
   for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
     if (saysPass(field(text, name)) && !/^none\b/i.test(field(text, name))) continue
     say(`this is a UI change, so it is ready only with "${name}:"; ${hint}`)
