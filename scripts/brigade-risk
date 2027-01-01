@@ -82,7 +82,7 @@ function rangeFiles(range, ...options) {
   const cwd = process.env.CLAUDE_PROJECT_DIR ? path.resolve(process.env.CLAUDE_PROJECT_DIR) : process.cwd()
   let output
   try {
-    output = execFileSync('git', ['diff', '--name-only', '-z', ...options, range], { cwd, encoding: 'utf8' })
+    output = execFileSync('git', ['diff', '--name-only', '-z', ...options, range], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
   } catch (err) {
     throw new Error(`git diff --name-only ${range} failed: ${err.message}`)
   }
@@ -105,7 +105,7 @@ function firstMatch(filePath, categories) {
 const DESIGN_EXCLUDED = /(^|\/)(docs|tests?|__tests__|fixtures)\/|\.md$/i
 
 // The tokens in a stylesheet are design tokens.
-const STYLESHEET = /\.(css|scss|sass|less|styl)$/i
+const STYLESHEET = /\.(css|scss|sass|less|styl|pcss|postcss)$/i
 
 // Every path a category marked `security: true` matches, in either list. Each such category is
 // tried, not only the first match, so a path reported as a contract still counts as security. A

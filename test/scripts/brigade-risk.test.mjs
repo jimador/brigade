@@ -339,7 +339,7 @@ test('moving a file out of a security path still counts as security, and not as 
   g('commit', '-q', '-m', 'base')
   g('mv', 'src/auth/check.js', 'src/check.js')
   g('commit', '-q', '-m', 'move')
-  const r = spawnSync(RISK, ['--json', '--range', 'HEAD~1..HEAD'], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } })
+  const r = spawnSync(RISK, ['--json', '--range', 'HEAD~1..HEAD'], { encoding: 'utf8', env: { ...process.env, BRIGADE_RISK_POLICY: '', CLAUDE_PROJECT_DIR: dir } })
   const out = JSON.parse(r.stdout)
   assert.deepEqual([out.security, out.file_count, out.escalate], [true, 1, false])
   // Git quotes a name like this one unless told not to, and a quoted name ends in a quote.
@@ -347,6 +347,27 @@ test('moving a file out of a security path still counts as security, and not as 
   fs.writeFileSync(path.join(dir, 'é', '.env'), 'A=1\n')
   g('add', '.')
   g('commit', '-q', '-m', 'env')
-  const named = spawnSync(RISK, ['--json', '--range', 'HEAD~1..HEAD'], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } })
+  const named = spawnSync(RISK, ['--json', '--range', 'HEAD~1..HEAD'], { encoding: 'utf8', env: { ...process.env, BRIGADE_RISK_POLICY: '', CLAUDE_PROJECT_DIR: dir } })
   assert.deepEqual(JSON.parse(named.stdout).security_matches, [{ path: 'é/.env', category: 'dotenv' }])
+})
+
+test('security covers access-control and key files however they are capitalized', () => {
+  for (const p of ['src/RBAC/roles.ts', 'src/ACL.ts', 'src/IAM/policy.ts', 'src/encryption.ts', 'src/jwt.ts', 'certs/server.key']) {
+    const out = evaluateJson([p])
+    assert.deepEqual([out.security, out.escalate], [true, false], p)
+  }
+  for (const p of ['src/diamond.ts', 'src/oracle.ts', 'src/keyboard.ts', 'src/theme.pcss']) assert.equal(evaluateJson([p]).security, false, p)
+})
+
+test('a range whose file list is over a megabyte is still read', () => {
+  const dir = tmpDir()
+  const g = (args, input) => execFileSync('git', ['-C', dir, '-c', 'user.name=alex', '-c', 'user.email=alex@example.com', '-c', 'commit.gpgsign=false', ...args], { input, encoding: 'utf8' }).trim()
+  g(['init', '-q', '-b', 'main'])
+  const blob = g(['hash-object', '-w', '--stdin'], 'x')
+  const base = g(['commit-tree', g(['mktree'], ''), '-m', 'base'])
+  g(['update-index', '--index-info'], Array.from({ length: 6000 }, (_, i) => `100644 ${blob}\tsrc/${'a'.repeat(200)}${i}.js\n`).join(''))
+  const head = g(['commit-tree', g(['write-tree']), '-p', base, '-m', 'many'])
+  const r = spawnSync(RISK, ['--json', '--range', `${base}..${head}`], { encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, BRIGADE_RISK_POLICY: '', CLAUDE_PROJECT_DIR: dir } })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(JSON.parse(r.stdout).file_count, 6000)
 })

@@ -65,7 +65,7 @@ key like any other. Stylesheets never count: their tokens are design tokens.
 
 Categories: `public-contract` (interface, port, contract, API schema files),
 `persisted-data` (migrations, persisted schemas, SQL that is not seed data, and Prisma or
-Avro files), and `security-boundary` (auth, authz, OAuth, permissions, RBAC, ACL, crypto,
+Avro files), and `security-boundary` (auth, authz, OAuth, JWT, permissions, RBAC, ACL, IAM, crypto, key files,
 access or security policy).
 
 ```json
@@ -137,8 +137,9 @@ access or security policy).
       "security": true,
       "description": "authentication, authorization, permissions, crypto, and access policy",
       "patterns": [
-        "(^|[/._-])([Oo]auth2?|[Aa]uth(entication|orization|orize|enticate|[nz])?|[Pp]ermissions?|[Rr]bac|[Aa]cl|[Cc]rypto(graphy)?|[Cc]ipher)(?=[/._-]|$)",
+        "(^|[/._-])([Oo]auth2?|[Aa]uth(entication|orization|orize|enticate|[nz])?|[Pp]ermissions?|[Rr]bac|RBAC|[Aa]cl|ACL|[Ii]am|IAM|[Jj]wt|JWT|[Cc]rypto(graphy)?|[Ee]ncrypt(ion)?|[Dd]ecrypt(ion)?|[Cc]ipher)(?=[/._-]|$)",
         "[Aa]uth(Service|Svc|Guard|Provider)\\.[A-Za-z]+$",
+        "\\.key$",
         "(^|[/._-])([Aa]ccess|[Ii]am|[Ss]ecurity)[-_]?[Pp]olic(y|ies)(?=[/._-]|$)"
       ]
     }
