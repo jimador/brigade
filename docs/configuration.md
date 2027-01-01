@@ -483,12 +483,13 @@ sections and validation commands merge by `id`.
 }
 ```
 
+Each reviewer's `{model}` is its `model`, or its `securityModel` for a security-relevant range.
 At least one red-team pass must run in a Claude session, and `doctor` rejects a reviewer
 command that names a haiku-class `--model`. `scripts/brigade-pr` reads both blocks at handoff,
 at zero model tokens:
 
 ```bash
-brigade-pr redteam --base main --brief <file> --json   # head, range, find and verify commands
+brigade-pr redteam --base main --brief <file> --json   # head, range, find, review and verify commands
 brigade-pr template                                    # the PR body skeleton
 brigade-pr check <body-file> --base main               # before the body is published
 brigade-pr check --pr 123 --ready                      # before the PR leaves draft

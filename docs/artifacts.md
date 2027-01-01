@@ -513,7 +513,7 @@ The record of the handoff red team for one reviewed head. A new head gets a new 
 ```yaml
 ---
 doc: red_team
-schema: 1
+schema: 2
 dish: acme-42
 role: planner
 model: <model id>
@@ -527,7 +527,7 @@ verdict: clean
 ---
 ```
 
-`range` must end at `head`. `verdict` is `clean`, `open`, `override` (needs a human `Override:` line in the body) or `stopped`. Body sections in order: `## Find pass`, `## Verify pass`, `## Findings`. Budget: 150 lines.
+`range` must end at `head`. `verdict` is `clean`, `open`, `override` (needs a human `Override:` line in the body) or `stopped`. Body sections in order: `## Find pass`, `## Review pass`, `## Verify pass`, `## Findings`. Budget: 150 lines.
 
 ## ledger
 

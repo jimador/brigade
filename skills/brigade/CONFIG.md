@@ -211,7 +211,7 @@ Both go in any JSON layer. Objects merge key by key. Lenses, severities, section
   with the same id replaces the red-team one.
 - `severities`: `error` blocks, `warning` is fixed or recorded as a decision, `note` is advice.
 - `findingFormat` (`compiler` or `plain`) and `ruleNamespace` shape each finding line.
-- `reviewerOrder` and `reviewers.<tool>`: `{ name, bin, find, verify, enabled }`. `bin` is
+- `reviewerOrder` and `reviewers.<tool>`: `{ name, bin, model, securityModel, find, review, verify, enabled }`. `bin` is
   looked up on PATH; a tool that is not installed is skipped. Commands take `{base}`,
   `{head}`, `{brief}`, `{findings}`, and `{briefDir}` / `{findingsDir}` (the folders holding
   those two files, outside the delivery worktree, which the default Claude verify grants with
@@ -222,9 +222,14 @@ Both go in any JSON layer. Objects merge key by key. Lenses, severities, section
   behind `npx` / `bunx` naming `claude` or `@anthropic-ai/claude-code`. `brigade-pr redteam`
   exits 1 when Codex or another tool would review alone, and `doctor` rejects a reviewer
   command that runs `claude` with a haiku-class `--model` (only the model argument is read,
-  never prompt text). The default Claude commands pin `--model sonnet`. The default find
-  commands for Codex and Claude Code use their own reviewers and do not read the brief, so
-  custom lenses reach the find pass only through a command that reads `{brief}`, such as
+  never prompt text). `{model}` in a command is `model` (`sonnet` for Claude), or `securityModel`
+  (`opus`) when `brigade-risk` marks the range security-relevant or `redteam --security` says so;
+  Brigade fills the model only there, never reading it out of a command, so `redteam` warns on a
+  security range about a Claude command without `{model}`. `review` is the review pass: it must read `{brief}`, and the first installed reviewer whose `review` runs Claude
+  does it. `securityModel` always wins on a security range, so raise it too when you raise `model`.
+  The default find commands for Codex and Claude Code use their own reviewers and do not read the
+  brief, so custom lenses reach the review pass, and reach the find pass only through a command
+  that reads `{brief}`, such as
   `codex exec "Find pass. Read {brief}, then review git diff {base}...{head} through every lens in it." < /dev/null`.
 
 `prTemplate`:

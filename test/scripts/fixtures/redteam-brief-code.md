@@ -12,8 +12,9 @@ lenses: [correctness, failure, security, concurrency, compatibility, tests, scop
 
 Range: `main...<head>`. Review only this range. Do not edit any file.
 
-Two passes run in separate contexts. The find pass hunts for defects through every lens. The
-verify pass tries to refute each candidate. Only what survives is reported.
+The passes run in separate contexts. The find pass hunts for defects through every lens, and the
+review pass reads the change cold for what bug hunting leaves out. The verify pass tries to refute
+each candidate. Only what survives is reported.
 
 ## The find pass
 
@@ -30,6 +31,29 @@ make the change fail:
 
 Write each candidate in the finding format below. Keep candidates you are unsure of; the
 verify pass decides.
+
+## The review pass
+
+Read the change cold, the changed code only. Read the repo's own agent instructions first
+(CLAUDE.md, AGENTS.md, and any in the folders the range touches): a broken rule there is a
+candidate. Read the range's commit messages for intent only. What a ruling below or a decision
+record older than the range settled is not a finding. Go through every lens above, then these four:
+
+1. Missing tests. Name the new branch, case or failure path that no test drives, and the test that
+   would. Search the tests for that behavior first, and say what you searched for.
+2. Bugs. Name the input or state that gives a wrong result, and prove it, changing no file.
+3. Missing or stale docs. A public type or non-obvious function that does not say why it is there, a
+   doc that describes the old behavior, a user-facing message that is now wrong.
+4. Patterns. Search for a helper, convention or pattern the repo already has for what the change
+   does by hand, and say what you searched for. If that pattern is itself poor (a cause of past
+   bugs, a workaround for a problem that is gone), do not ask the change to copy it: name it, where
+   it lives and the better one as a `note` marked pre-existing.
+
+Leave style and taste out: report only what you would hold a PR for, and poor patterns. An `error`
+or a `warning` names who is harmed and how; without that it is a `note` or nothing. Write each
+candidate in the finding format below; the verify pass decides. In a large range take the riskiest
+areas first, each with its tests. End with a `Not read:` list of every changed file or folder you
+did not read, or `Not read: nothing`. Say `CLEAN` only when you found nothing in all of it.
 
 ## The verify pass
 

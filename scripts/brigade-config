@@ -1712,8 +1712,8 @@ function validate() {
   const redTeamReviewers = config.review && config.review.redTeam && config.review.redTeam.reviewers
   if (isPlainObject(redTeamReviewers)) {
     for (const [tool, r] of Object.entries(redTeamReviewers)) {
-      for (const key of ['find', 'verify']) {
-        if (isPlainObject(r) && typeof r[key] === 'string' && modelArgs(r[key]).some((m) => HAIKU.test(m))) {
+      for (const key of ['model', 'securityModel', 'find', 'review', 'verify']) {
+        if (isPlainObject(r) && typeof r[key] === 'string' && (/model$/i.test(key) ? [r[key]] : modelArgs(r[key])).some((m) => HAIKU.test(m))) {
           problems.push({ layer: 'merged', file: null, problem: `review.redTeam.reviewers.${tool}.${key} names a haiku-class model; reviewers must be sonnet or stronger` })
         }
       }
@@ -1937,6 +1937,11 @@ function redTeamProblems(redTeam) {
     }
     need(r.name === undefined || isSentence(r.name), `review.redTeam.reviewers.${tool}.name must be a name`)
     need(r.enabled === undefined || isBoolean(r.enabled), `review.redTeam.reviewers.${tool}.enabled must be true or false`)
+    for (const key of ['model', 'securityModel', 'review']) {
+      need(r[key] === undefined || isSentence(r[key]), `review.redTeam.reviewers.${tool}.${key} must be a ${key === 'review' ? 'command' : 'model name'}`)
+    }
+    if (isSentence(r.review)) need(r.review.includes('{brief}'), `review.redTeam.reviewers.${tool}.review must read {brief}, which holds its questions`)
+    need(isSentence(r.model) || ![r.find, r.review, r.verify].some((c) => isSentence(c) && c.includes('{model}')), `review.redTeam.reviewers.${tool}.model must name the model its commands take as {model}`)
     if (isSentence(r.verify)) need(r.verify.includes('{findings}'), `review.redTeam.reviewers.${tool}.verify must take the find pass's output as {findings}`)
   }
   need(on.length > 0, 'review.redTeam.reviewers needs at least one enabled tool')

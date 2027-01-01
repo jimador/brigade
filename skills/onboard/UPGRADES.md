@@ -76,9 +76,20 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
-### Unreleased
+### 0.66.0
 
 - touches: none
+- what (every change gets a review pass): `brigade-pr redteam` returns a `review` command beside
+  find and verify. It reads the change cold for missing tests, bugs, stale docs and patterns,
+  through every lens in the brief, and reports without editing. `brigade-pr check --ready` fails a
+  review without a "Review pass:" line, one reviewed before this too. Each pass says `at <commit>`
+  or `<from>..<commit>`; each is a commit of the branch and one is the head. Red-team records are
+  `schema: 2`, which requires `## Review pass`; older ones stay valid.
+- what (security ranges use the stronger model): reviewers take `model` and `securityModel`, filled
+  into `{model}`. A range `brigade-risk` marks as security, or `redteam --security`, runs every
+  Claude pass on `securityModel`. A config layer that pins `--model` in a Claude command keeps
+  working and gets a warning on such a range, whatever it pins; replace the pin with `{model}`. A
+  layer that wraps `claude` (for another account, say) must wrap `review` too.
 - what (the risk table marks security): a category can carry `security: true`, and `brigade-risk`
   reports the paths it matches as `security` and `security_matches`. A risk policy of your own with
   no `security` key in any category counts every match until you add it. The `security-boundary`

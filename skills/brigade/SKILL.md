@@ -359,7 +359,7 @@ returns to Phase 2 for the implementation-level checkpoint, not to Phase 6.
 
 Read `HANDOFF.md`. Prove the verification gate at full scope, then dispatch `brigade-inspector`
 in Mode 4 for the acceptance pass (never run it yourself). Red-team the delivery range: a find
-pass and a verify pass, each in its own process and in a tool other than the author's, fixing
+pass, a review pass and a verify pass, each in its own process (`HANDOFF.md` § 3), fixing
 what survives with a failing-first test and reviewing each new head again. Render the PR body
 from the configured template and run `brigade-pr check` before it is published, after every
 edit, and with `--ready` before the PR leaves draft. Open the PR (or hand off the

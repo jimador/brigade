@@ -94,13 +94,16 @@ current head, after the acceptance pass and before any PR text. It adds to the p
 and never replaces it. Its settings are `review.redTeam` (`CONFIG.md` § Red team and PR
 template).
 
-1. Record the head and range, pick the tools, and write the brief both passes read. Run it
+1. Record the head and range, pick the tools, and write the brief the passes read. Run it
    from the delivery worktree: it reviews the HEAD of the checkout it runs in.
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/brigade-pr" redteam --base <main_branch> --author claude \
      --brief .brigade/dishes/<slug>/reports/red-team-brief.md --json
    ```
+
+   Add `--security` when the change screens input, limits a sandbox, bounds memory, or is security
+   code under a camelCase name: the risk table does not see those.
 
    With the brief under the dish folder, the script copies the plan's `OR<k>` operator rulings
    into it, and a change that breaks one is an `error`.
@@ -115,6 +118,16 @@ template).
    file and run the verify command it returns into `reports/red-team-verify-<head7>.txt`.
    Each pass is its own process with its own context. Never stand in for a pass with your
    own reading of the diff, and never let a cook that wrote the code run one.
+   Every change also gets the review pass, beside the find pass: run the `review` command `redteam`
+   returns into `reports/red-team-review-<head7>.txt` and append its candidates to the find file
+   before the verify pass. It reads the change cold for missing tests, bugs, stale docs and
+   patterns, through every lens in the brief. It reports and never fixes. When `redteam` returns no
+   `review`, dispatch `brigade-inspector` in Mode 3 with the brief's review pass instead, on the
+   `securityModel` when `redteam` printed `security`. Record it as `Review pass:` with
+   `at <commit>`. A pre-existing poor pattern it names is a `## Follow-ups` row (§ 5), not a wider
+   change. When it lists files under `Not read:`, run it again over those before you record it.
+   When `redteam` prints `security`, its Claude passes run on the reviewer's `securityModel`, and
+   the brief carries that into every later run that names the same brief file.
    A UI change (`prTemplate.uiPaths`) also gets, before the verify pass, a hands-on pass and a
    product review, each in its own context. The hands-on pass uses the built change in a real
    browser or app and tries what reading cannot show: scroll the page and every pane around it,
@@ -133,7 +146,7 @@ template).
    and keep the feature, or put the cut to the operator. A fix cooked with no plan item left no
    dispatch or landed event, a dismissal by argument came back reversed a round later, and a
    feature cut finding by finding reached production.
-4. One round is one find pass and one verify pass, and one round is the default. After the fixes
+4. One round is one find, review and verify pass, and one round is the default. After the fixes
    in step 3, run one more pass scoped to the fix commits (no new find pass): `redteam --fixes
    --base <the head reviewed before> --findings <that round's verify output> --brief
    .brigade/dishes/<slug>/reports/red-team-brief.md`, whose brief asks whether each finding is
@@ -202,9 +215,10 @@ Write the PR body from the configured template and check it before anyone sees i
 Fill every section from evidence on disk. How it was validated carries each gate command
 from § 1 as `$ <command>` with its real output from the head, and a `Scope:` line that
 matches the `brigade-evidence cover` result: `full`, or `targeted` and what it leaves out.
-Red-team review copies Head, Range, both passes, the findings and the verdict from the
-latest `red-team-<head7>.md`; `Fix pass:` says what step 4 found, or "none, nothing
-was fixed", and a UI change adds `Hands-on pass:` and `Product review:`.
+Red-team review copies Head, Range, the passes, the findings and the verdict from the
+latest `red-team-<head7>.md`; `Review pass:` says who read it cold, `at <commit>`, and what that found,
+`Fix pass:` says `at <commit>` and what step 4 found, one line a pass, or "none, nothing was fixed", and a UI change adds
+`Hands-on pass:` and `Product review:`.
 `check` must print `check: ok` before the body is published.
 
 If the base branch has advanced (or its own PR merged) since you branched, rebase the

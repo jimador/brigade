@@ -111,7 +111,7 @@ const TYPES = {
   ledger: { keys: ['dish', 'item', 'attempt', 'updated'], budget: 80 },
   review_report: { keys: ['input', 'context_tier', 'tier', 'findings'], budget: 250 },
   red_team: { keys: ['head', 'range', 'find', 'verify', 'findings', 'verdict'], budget: 150 },
-  // Written by brigade-pr redteam for both review passes to read; it records no result.
+  // Written by brigade-pr redteam for the review passes to read; it records no result.
   red_team_brief: { keys: ['head', 'range'], budget: null },
   roadmap: { keys: ['dish', 'mode', 'focus', 'max_depth', 'next_ids'], budget: null },
   // A node needs only these four; parent (off an epic) and repo (on a leaf) are checked by
@@ -2720,7 +2720,8 @@ function validateFile(file, ticketPath = null) {
     plan_check: ['## Blind sketch', '## Comparison', '## Recommendations'],
     ledger: ['## Canon', '## World state'],
     review_report: ['## Scope', '## Findings', '## Context disclosure', '## Evidence'],
-    red_team: ['## Find pass', '## Verify pass', '## Findings'],
+    // A record written before the review pass existed says schema 1 and stays valid.
+    red_team: ['## Find pass', ...(Number(fmValue(fm, 'schema')) >= 2 ? ['## Review pass'] : []), '## Verify pass', '## Findings'],
     proxy_report: ['## Summary', '## Evidence'],
     trial: ['## Design under trial', '## Stand-ins', '## Layout and cost', '## Results', '## Strain',
       '## Changed as a result', '## Still open', '## Verdict'],
