@@ -311,11 +311,12 @@ test('a review is ready only when it says what the fixes break, however its find
     assert.equal(ready(findings).code, 1)
     assert.match(ready(findings).out, /"Fix pass:"; name who looked for what the fixes break/)
     assert.equal(ready(findings, '- Fix pass: none, nothing was fixed').code, 0)
-    for (const said of ['Codex, clean', 'Nothing broke, Claude Code ran the suite', 'Claude, not one of them broke anything']) {
+    for (const said of ['Codex, clean', 'Nothing broke, Claude Code ran the suite', 'Claude, not one of them broke anything',
+      'Chrome, scrolled, pending state and dark theme checked', 'Codex, clean (skipped the docs)', 'Claude, 3 found, 2 fixed, skipped 1 note', 'Notion desktop app, clean']) {
       assert.equal(ready(findings, `- Fix pass: ${said}`).code, 0, said)
     }
   }
-  for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>', 'Claude, not run yet', 'Claude Code, pending', 'n/a for now']) {
+  for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>', 'Claude, not run yet', 'Claude, pending', 'Claude Code: not run yet', 'Claude - pending', 'Not reviewed yet', 'not checked', 'not applicable here', 'n/a for now']) {
     assert.equal(ready('3 confirmed, all fixed', `- Fix pass: ${empty}`).code, 1, empty)
   }
 })
