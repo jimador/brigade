@@ -84,7 +84,7 @@ function body(head, { validation, screenshots, review, layer = '1 of 1' } = {}) 
     '## Screenshots', screenshots ?? 'n/a, nothing on screen changes here',
     '## Red-team review', review ?? [
       `- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex, codex review --base main',
-      `- Review pass: Claude Code, read ${head.slice(0, 7)} cold, found nothing`,
+      `- Review pass: Claude Code at ${short}, read cold, found nothing`,
       '- Verify pass: Claude Code, claude -p', '- Findings: 1 confirmed and fixed, 2 refuted',
       '- Fix pass: Claude Code, looked for what the fix breaks, found nothing', '- Verdict: clean',
     ].join('\n'),
@@ -322,6 +322,7 @@ test('a review is ready only when it says what the fixes break, however its find
   }
 })
 
+const sha = (ref, dir) => execFileSync('git', ['-C', dir, 'rev-parse', ref], { encoding: 'utf8' }).trim()
 test('a PR is ready only after a review pass; a draft is told', () => {
   const { dir, head } = fixture()
   const without = body(head).replace(/^- Review pass:.*\n/m, '')
@@ -330,23 +331,26 @@ test('a PR is ready only after a review pass; a draft is told', () => {
   assert.match(draft.out, /warning: .*ready only with "Review pass:"/)
   const ready = check(dir, without, ['--ready'])
   assert.match(ready.out, /error: .*"Review pass:"; name who read the change cold/)
-  const said = (line) => check(dir, body(head).replace(/^- Review pass:.*$/m, `- Review pass: ${line}`), ['--ready'])
-  for (const none of ['done', 'none, nothing to read', 'None needed for this change', 'Claude Code, clean', `not run at ${head}`]) {
-    assert.equal(said(none).code, 1, none)
-  }
-  assert.equal(said(`None found by Claude Code at ${head.slice(0, 7)}`).code, 0)
-  const base = execFileSync('git', ['-C', dir, 'rev-parse', 'main'], { encoding: 'utf8' }).trim()
-  for (const other of [`Claude Code at ${base}, clean`, 'Claude Code, read 1234567 bytes', `Claude Code at ${'ab'.repeat(20)}`]) {
-    assert.match(said(other).out, /names no commit of this branch/, other)
-  }
-  // A commit on top: the older review stands only when the fix pass names the new head.
+  // A commit on top, so there is a base, a head the review read and a newer head.
+  const base = sha('main', dir)
   execFileSync('git', ['-C', dir, '-c', 'user.name=alex', '-c', 'user.email=alex@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'fix: it'])
-  const now = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-  const older = body(now).replace(/^- Review pass:.*$/m, `- Review pass: Claude Code at ${head}, one warning`)
-  const fix = (line) => check(dir, older.replace(/^- Fix pass:.*$/m, `- Fix pass: ${line}`), ['--ready'])
-  assert.equal(fix(`None found by Claude Code at ${now.slice(0, 12)}`).code, 0)
-  for (const unread of ['none, nothing was fixed', 'No fixes were needed', '**none**, nothing to fix', `Claude Code at ${head}, clean`]) {
-    assert.match(fix(unread).out, /error: .*no pass read the head/, unread)
+  const now = sha('HEAD', dir)
+  const [hint, gone, unread] = [/a PR is ready only with "Review pass:"/, /not a commit of this branch/, /no pass read the head/]
+  const old = `Claude Code at ${head}, one warning`
+  const none = 'none, nothing was fixed'
+  for (const [review, fix, want] of [
+    [`None found by Claude Code at ${now.slice(0, 7)}`, none], [`Claude Code,\n  clean, at\n  \`${now}\``, none], [old, `None found at ${now}`],
+    [old, `Claude Code, main..${now}, clean`], [old, `Claude Code at ${head}, one\n- Fix pass: Claude Code at ${now}, clean`],
+    [old, `two rounds\n  - Claude Code at ${head}, one\n  - Claude Code at ${now}, clean`],
+    ['done', none, hint], ['None needed for this change', none, hint], [`not run at ${now}`, none, hint], ['Claude Code, read 1234567 bytes', none, hint],
+    [`Claude Code at ${base}, clean`, none, gone], [`Claude Code at ${'ab'.repeat(20)}`, none, gone], [`Claude Code at ${now}`, `Claude Code at ${base}, clean`, gone],
+    [old, none, unread], [old, '**none**, nothing to fix', unread], [old, `none, ${now} only rewords a comment`, unread], [`${old}, fixed in ${now}`, none, unread],
+    [old, `${none}\n- Notes: pushed at ${now}`, unread], [old, `${none}\n\nPushed at ${now}`, unread],
+  ]) {
+    const text = body(now).replace(/^- Review pass:.*$/m, () => `- Review pass: ${review}`).replace(/^- Fix pass:.*$/m, () => `- Fix pass: ${fix}`)
+    const r = check(dir, text, ['--ready'])
+    if (want) assert.match(r.out, new RegExp(`error: .*${want.source}`), `${review} | ${fix}`)
+    else assert.equal(r.code, 0, `${review} | ${fix}: ${r.out}`)
   }
 })
 

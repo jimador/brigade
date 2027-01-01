@@ -46,7 +46,7 @@ const UI_REVIEW_FIELDS = {
 // A commit that answers findings is new code nobody has reviewed: a pass that only asks whether
 // each finding is fixed passes what the fixes broke.
 const FIX_FIELD = 'Fix pass'
-const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, at which commit, and what that found, or say "none, nothing was fixed"'
+const FIX_HINT = 'name who looked for what the fixes break and cost, not only whether each finding is fixed, "at <commit>", and what that found, or say "none, nothing was fixed"'
 // A pass line says who or where and what came of it. One word, or a pass still to come, says neither.
 // This catches a line left unfinished, not a false one: a word such as pending is fine inside a finished line.
 const PASS_TO_COME = /^(?:<|(?:not|todo|tbd|pending|skipped|n\/a)\b)|[,;:(-]\s*(?:pending|todo|tbd|not yet|not (?:yet )?(?:run|done|started|reviewed)(?: yet)?)\W*$/i
@@ -54,10 +54,8 @@ const saysPass = (value) => words(value) >= 2 && !PASS_TO_COME.test(value)
 
 // The find pass runs a tool's own reviewer, which hunts bugs and never sees the brief, so nobody was
 // asked about missing tests, stale docs, patterns or a repo's own lenses.
-// Its line names the commit that was read, which is checked against the branch and not guessed from words.
 const REVIEW_FIELD = 'Review pass'
-const SHA = /\b[0-9a-f]{7,40}\b/i
-const REVIEW_HINT = 'name who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found'
+const REVIEW_HINT = 'name who read the change cold for missing tests, bugs, stale docs and patterns, "at <commit>", and what that found'
 
 class UsageError extends Error {}
 
@@ -193,9 +191,9 @@ const REVIEW_HINTS = {
   Head: 'the head sha the review covers',
   Range: 'base...head',
   'Find pass': 'tool and command',
-  'Review pass': 'who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found',
+  'Review pass': 'who read the change cold for missing tests, bugs, stale docs and patterns, "at <commit>", and what that found',
   'Verify pass': 'tool and command',
-  'Fix pass': 'who looked for what the fixes break and cost, at which commit, and what that found, or "none, nothing was fixed"',
+  'Fix pass': 'who looked for what the fixes break and cost, "at <commit>", and what that found, or "none, nothing was fixed"',
   Findings: 'confirmed and refuted counts, and what happened to each',
   Verdict: 'clean, or the findings still open',
 }
@@ -280,6 +278,12 @@ function notApplicable(text) {
 }
 
 const field = (text, name) => prose(text).match(new RegExp(`^\\s*[-*]?\\s*${name}:[ \\t]*(.*)$`, 'im'))?.[1]?.trim() ?? ''
+// The commits every entry of this name says it read: "at <commit>" or "<from>..<commit>", and no other
+// mention of one. An entry runs over wrapped lines and sub-bullets to the next item, heading or paragraph.
+const commitsRead = (text, name) => prose(text)
+  .split(new RegExp(`^(?=[-*] |#|[ \\t]*[-*]?[ \\t]*(?:${Object.keys({ ...REVIEW_HINTS, ...UI_REVIEW_FIELDS }).join('|')}):)|\\n\\s*\\n(?=\\S)`, 'im'))
+  .filter((entry) => field(entry.split('\n')[0], name))
+  .flatMap((entry) => [...entry.matchAll(/(?:\bat\s+|\.\.)`?([0-9a-f]{7,40})\b/gi)].map((m) => m[1]))
 const sameCommit = (a, b) => a.toLowerCase().startsWith(b.toLowerCase()) || b.toLowerCase().startsWith(a.toLowerCase())
 
 // A command counts as run when a fenced line is the command, alone or after a shell prompt,
@@ -420,11 +424,13 @@ function checkReview(text, { config, context, ui, error, warn }) {
   }
   if (!config.review.redTeam.required && notApplicable(text)) return checkNa(text, { error })
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
-  const names = (name, commits) => (field(text, name).match(new RegExp(SHA, 'gi')) ?? []).some((r) => commits.some((c) => sameCommit(c, r)))
   const say = context.ready ? error : warn
-  if (!saysPass(field(text, REVIEW_FIELD)) || !SHA.test(field(text, REVIEW_FIELD))) say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
-  else if (context.commits && !names(REVIEW_FIELD, context.commits)) say(`"${REVIEW_FIELD}:" names no commit of this branch; name the one that was read, and when it was rewritten, read the new one`)
-  else if (context.head && ![REVIEW_FIELD, FIX_FIELD].some((name) => names(name, [context.head]))) say(`no pass read the head: "${REVIEW_FIELD}:" names an older commit, so "${FIX_FIELD}:" must name the head it read`)
+  const read = commitsRead(text, REVIEW_FIELD)
+  const reads = [...read, ...commitsRead(text, FIX_FIELD)]
+  const gone = context.commits && reads.find((r) => !context.commits.some((c) => sameCommit(c, r)))
+  if (!saysPass(field(text, REVIEW_FIELD)) || !read.length) say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
+  else if (gone) say(`a pass read ${gone}, which is not a commit of this branch; if the branch was rewritten, read the new one`)
+  else if (context.head && !reads.some((r) => sameCommit(context.head, r))) say(`no pass read the head; "${REVIEW_FIELD}:" or "${FIX_FIELD}:" says "at ${context.head.slice(0, 12)}" once one did`)
   for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
     if (saysPass(field(text, name)) && !/^none\b/i.test(field(text, name))) continue
     say(`this is a UI change, so it is ready only with "${name}:"; ${hint}`)
@@ -433,7 +439,7 @@ function checkReview(text, { config, context, ui, error, warn }) {
   if (!saysPass(field(text, FIX_FIELD))) {
     say(`it is ready only with "${FIX_FIELD}:"; ${FIX_HINT}`)
   }
-  const head = field(text, 'Head').match(SHA)?.[0]
+  const head = field(text, 'Head').match(/\b[0-9a-f]{7,40}\b/i)?.[0]
   if (field(text, 'Head') && !head) error('"Head:" must be a commit sha')
   const range = field(text, 'Range')
   if (range) {
@@ -578,30 +584,26 @@ function findLenses(config) {
 // failing test, its own gate and a fix pass over what it breaks.
 const REVIEW_BRIEF = `## The review pass
 
-Read the change cold, in the changed code only, not code the range does not touch. Read the repo's
-own agent instructions first (CLAUDE.md, AGENTS.md, and any in the folders the range touches): a
-broken rule there is a candidate. Read the range's commit messages for intent only. What a ruling
-below or a decision record older than the range settled is not a finding. Go through every lens
-above, then these four:
+Read the change cold, the changed code only. Read the repo's own agent instructions first
+(CLAUDE.md, AGENTS.md, and any in the folders the range touches): a broken rule there is a
+candidate. Read the range's commit messages for intent only. What a ruling below or a decision
+record older than the range settled is not a finding. Go through every lens above, then these four:
 
 1. Missing tests. Name the new branch, case or failure path that no test drives, and the test that
    would. Search the tests for that behavior first, and say what you searched for.
-2. Bugs. Name the input or state that gives a wrong result, and prove it where you can without
-   changing a file.
+2. Bugs. Name the input or state that gives a wrong result, and prove it, changing no file.
 3. Missing or stale docs. A public type or non-obvious function that does not say why it is there, a
    doc that describes the old behavior, a user-facing message that is now wrong.
 4. Patterns. Search for a helper, convention or pattern the repo already has for what the change
-   does by hand, and say what you searched for. If that pattern is itself poor (a known
-   anti-pattern, a cause of past bugs, a workaround for a problem that is gone), do not ask the
-   change to copy it: name it, where it lives and the better one as a \`note\` marked pre-existing,
-   so it becomes its own ticket.
+   does by hand, and say what you searched for. If that pattern is itself poor (a cause of past
+   bugs, a workaround for a problem that is gone), do not ask the change to copy it: name it, where
+   it lives and the better one as a \`note\` marked pre-existing.
 
-Leave style and taste out: report only what you would hold a PR for, and pre-existing patterns. An
-\`error\` or a \`warning\` names who is harmed and how; without that it is a \`note\` or nothing.
-Write each candidate in the finding format below; the verify pass decides. When the range is too
-large to read in full, take the riskiest areas first, each with its tests. End with a \`Not read:\`
-list of every changed file or folder you did not read, or \`Not read: nothing\`. Say \`CLEAN\` only
-when you found nothing and that list is empty.
+Leave style and taste out: report only what you would hold a PR for, and poor patterns. An \`error\`
+or a \`warning\` names who is harmed and how; without that it is a \`note\` or nothing. Write each
+candidate in the finding format below; the verify pass decides. In a large range take the riskiest
+areas first, each with its tests. End with a \`Not read:\` list of every changed file or folder you
+did not read, or \`Not read: nothing\`. Say \`CLEAN\` only when you found nothing in all of it.
 
 `
 

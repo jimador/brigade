@@ -82,9 +82,9 @@ only versioned headings, so it is never applied before then.
 - what (every change gets a review pass): `brigade-pr redteam` returns a `review` command beside
   find and verify. It reads the change cold for missing tests, bugs, stale docs and patterns,
   through every lens in the brief, and reports without editing. `brigade-pr check --ready` fails a
-  review without a "Review pass:" line; a draft only gets a warning. An open PR reviewed before this
-  needs that pass and its line before it is marked ready. The line names the commit that was read.
-  Red-team records are `schema: 2`, which requires `## Review pass`; older ones stay valid.
+  review without a "Review pass:" line, one reviewed before this too. Each pass says `at <commit>`
+  or `<from>..<commit>`; each is a commit of the branch and one is the head. Red-team records are
+  `schema: 2`, which requires `## Review pass`; older ones stay valid.
 - what (security ranges use the stronger model): reviewers take `model` and `securityModel`, filled
   into `{model}`. A range `brigade-risk` marks as security, or `redteam --security`, runs every
   Claude pass on `securityModel`. A config layer that pins `--model` in a Claude command keeps

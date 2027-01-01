@@ -1941,9 +1941,7 @@ function redTeamProblems(redTeam) {
       need(r[key] === undefined || isSentence(r[key]), `review.redTeam.reviewers.${tool}.${key} must be a ${key === 'review' ? 'command' : 'model name'}`)
     }
     if (isSentence(r.review)) need(r.review.includes('{brief}'), `review.redTeam.reviewers.${tool}.review must read {brief}, which holds its questions`)
-    if ([r.find, r.review, r.verify].some((c) => isSentence(c) && c.includes('{model}'))) {
-      need(isSentence(r.model), `review.redTeam.reviewers.${tool}.model must name the model its commands take as {model}`)
-    }
+    need(isSentence(r.model) || ![r.find, r.review, r.verify].some((c) => isSentence(c) && c.includes('{model}')), `review.redTeam.reviewers.${tool}.model must name the model its commands take as {model}`)
     if (isSentence(r.verify)) need(r.verify.includes('{findings}'), `review.redTeam.reviewers.${tool}.verify must take the find pass's output as {findings}`)
   }
   need(on.length > 0, 'review.redTeam.reviewers needs at least one enabled tool')
