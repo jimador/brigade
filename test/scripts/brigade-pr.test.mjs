@@ -316,7 +316,7 @@ test('a review is ready only when it says what the fixes break, however its find
       assert.equal(ready(findings, `- Fix pass: ${said}`).code, 0, said)
     }
   }
-  for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>', 'Claude, not run yet', 'Claude, pending', 'Claude Code: not run yet', 'Claude - pending', 'Not reviewed yet', 'not checked', 'not applicable here', 'n/a for now']) {
+  for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>', 'Claude, not run yet', 'Claude, pending', 'Claude Code: not run yet', 'Claude - pending', 'Not reviewed yet', 'not checked', 'not applicable here', 'Not any review yet', 'n/a for now']) {
     assert.equal(ready('3 confirmed, all fixed', `- Fix pass: ${empty}`).code, 1, empty)
   }
 })
