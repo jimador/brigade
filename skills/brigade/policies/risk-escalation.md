@@ -59,7 +59,9 @@ Matching of extensions and directory tokens is lowercase-only, as written.
 **Security.** A category in either list may carry `security: true`. `brigade-risk` then reports
 `security` and `security_matches`, so a review of that change can use a stronger model. It changes
 neither `escalate` nor `design_review`. Paths cannot show everything: input screening, sandbox
-limits and memory bounds rarely sit in a file named for them. A policy in which no category has a
+limits and memory bounds rarely sit in a file named for them, and the camelCase misses above
+(`PermissionService.java`, `jwtVerify.ts`) are misses here too. No match never means the change is
+not about security; whoever starts the review says so when it is. A policy in which no category has a
 `security` key was written before the key existed, so every match counts; `security: false` is a
 key like any other. Stylesheets never count: their tokens are design tokens.
 
