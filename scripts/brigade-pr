@@ -13,12 +13,15 @@
 //   brigade-pr size [--base <ref>] [--head <sha>] [--json]
 //                                             changed lines in this layer against its parent
 //   brigade-pr redteam [--author <tool>] [--base <ref>] [--head <sha>] [--brief <file>]
-//                      [--findings <file>] [--fixes] [--json]
-//                                             pick the find and verify tools, fill their
+//                      [--findings <file>] [--fixes] [--security] [--json]
+//                                             pick the find, review and verify tools, fill their
 //                                             commands, and write the reviewers' brief;
 //                                             --fixes: the range answers --findings, so one
 //                                             pass asks if they are fixed and what the fixes
-//                                             break, with --base at the head reviewed before
+//                                             break, with --base at the head reviewed before;
+//                                             --security: run every Claude pass on the
+//                                             reviewer's securityModel, which a range that
+//                                             touches a security path gets without it
 //   brigade-pr commits [--base <ref>] [--head <ref>]
 //                                             refuse WIP, fixup! and squash! commit subjects
 //                                             in base..head before the branch is pushed
@@ -48,6 +51,13 @@ const FIX_HINT = 'name who looked for what the fixes break and cost, not only wh
 // This catches a line left unfinished, not a false one: a word such as pending is fine inside a finished line.
 const PASS_TO_COME = /^(?:<|(?:not|todo|tbd|pending|skipped|n\/a)\b)|[,;:(-]\s*(?:pending|todo|tbd|not yet|not (?:yet )?(?:run|done|started|reviewed)(?: yet)?)\W*$/i
 const saysPass = (value) => words(value) >= 2 && !PASS_TO_COME.test(value)
+
+// The find pass runs a tool's own reviewer, which hunts bugs and never sees the brief, so nobody was
+// asked about missing tests, stale docs, patterns or a repo's own lenses.
+// Its line names the commit that was read, a fact the words of a pass that never ran do not carry.
+const REVIEW_FIELD = 'Review pass'
+const SHA = /\b[0-9a-f]{7,40}\b/i
+const REVIEW_HINT = 'name who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found'
 
 class UsageError extends Error {}
 
@@ -183,6 +193,7 @@ const REVIEW_HINTS = {
   Head: 'the head sha the review covers',
   Range: 'base...head',
   'Find pass': 'tool and command',
+  'Review pass': 'who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found',
   'Verify pass': 'tool and command',
   'Fix pass': 'who looked for what the fixes break and cost, and what that found, or "none, nothing was fixed"',
   Findings: 'confirmed and refuted counts, and what happened to each',
@@ -409,6 +420,10 @@ function checkReview(text, { config, context, ui, error, warn }) {
   }
   if (!config.review.redTeam.required && notApplicable(text)) return checkNa(text, { error })
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
+  if (!saysPass(field(text, REVIEW_FIELD)) || !SHA.test(field(text, REVIEW_FIELD))) {
+    const say = context.ready ? error : warn
+    say(`a PR is ready only with "${REVIEW_FIELD}:"; ${REVIEW_HINT}`)
+  }
   for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
     if (saysPass(field(text, name)) && !/^none\b/i.test(field(text, name))) continue
     const say = context.ready ? error : warn
@@ -419,7 +434,7 @@ function checkReview(text, { config, context, ui, error, warn }) {
     const say = context.ready ? error : warn
     say(`it is ready only with "${FIX_FIELD}:"; ${FIX_HINT}`)
   }
-  const head = field(text, 'Head').match(/\b[0-9a-f]{7,40}\b/i)?.[0]
+  const head = field(text, 'Head').match(SHA)?.[0]
   if (field(text, 'Head') && !head) error('"Head:" must be a commit sha')
   const range = field(text, 'Range')
   if (range) {
@@ -519,7 +534,7 @@ function runsClaude(reviewers, tool, kind) {
 // {briefDir} and {findingsDir} are the folders holding the brief and the find pass's output.
 // They sit under .brigade/dishes/, outside the delivery worktree a pass runs in, so a Claude
 // pass needs them granted with --add-dir before it can read either file.
-const fillCommand = (command, vars) => command.replace(/\{(base|head|brief|findings|briefDir|findingsDir)\}/g, (m, key) => vars[key] ?? m)
+const fillCommand = (command, vars) => command.replace(/\{(base|head|brief|findings|briefDir|findingsDir|model)\}/g, (m, key) => vars[key] ?? m)
 
 function findingFormat(redTeam) {
   const ns = redTeam.ruleNamespace
@@ -560,6 +575,37 @@ function findLenses(config) {
   return lenses
 }
 
+// What the review pass looks for. It reports and never edits: a fix is a rework item with its own
+// failing test, its own gate and a fix pass over what it breaks.
+const REVIEW_BRIEF = `## The review pass
+
+Read the change cold, in the changed code only, not code the range does not touch. Read the repo's
+own agent instructions first (CLAUDE.md, AGENTS.md, and any in the folders the range touches): a
+broken rule there is a candidate. Read the range's commit messages for intent only. What a
+ruling below or a decision record older than the range settled is not a finding. Go through every lens above, then
+these four:
+
+1. Missing tests. Name the new branch, case or failure path that no test drives, and the test that
+   would. Search the tests for that behavior first, and say what you searched for.
+2. Bugs. Name the input or state that gives a wrong result, and prove it where you can without
+   changing a file.
+3. Missing or stale docs. A public type or non-obvious function that does not say why it is there,
+   a doc that describes the old behavior, a user-facing message that is now wrong.
+4. Patterns. Search for a helper, convention or pattern the repo already has for what the change
+   does by hand, and say what you searched for. If that pattern is itself poor (a known
+   anti-pattern, a cause of past bugs, a workaround for a problem that is gone), do not ask the
+   change to copy it: name it, where it lives and the better one as a \`note\` marked pre-existing,
+   so it becomes its own ticket.
+
+Leave style and taste out: report only what you would hold a PR for, and pre-existing patterns. An
+\`error\` or a \`warning\` names who is harmed and how; without that it is a \`note\` or nothing.
+Write each candidate in the finding format below; the verify pass decides. When the range is too
+large to read in full, take the riskiest areas first, each with its tests. End with a \`Not read:\` list of every changed
+file or folder you did not read, or \`Not read: nothing\`. Say \`CLEAN\` only when you found nothing
+and that list is empty.
+
+`
+
 // What the brief adds when the range answers earlier findings. A commit that closed every finding of
 // its round brought eight new defects, because the pass after it only asked whether each was fixed.
 const FIX_BRIEF = `## This range answers earlier findings
@@ -580,7 +626,7 @@ survives your own attempt to refute it, in the finding format.
 
 `
 
-// The brief both passes read: the range, the lenses, the finding format and the verify rules.
+// The brief the passes read: the range, the lenses, the finding format and the verify rules.
 // It opens with the brigade envelope (doc: red_team_brief) so brigade-validate can check it
 // alongside the dish's other reports.
 function brief(redTeam, lenses, plan) {
@@ -596,6 +642,7 @@ function brief(redTeam, lenses, plan) {
     `head: ${plan.head}`,
     `range: ${plan.base}...${plan.head}`,
     `lenses: [${lenses.map((l) => l.id).join(', ')}]`,
+    ...(plan.security ? ['security: true', `security_reason: ${JSON.stringify(plan.security)}`] : []),
     '---',
     '',
   ].join('\n')
@@ -603,8 +650,9 @@ function brief(redTeam, lenses, plan) {
 
 Range: \`${plan.base}...${plan.head}\`. Review only this range. Do not edit any file.
 
-Two passes run in separate contexts. The find pass hunts for defects through every lens. The
-verify pass tries to refute each candidate. Only what survives is reported.
+${plan.fixes ? 'This round is one pass, over a range that answers earlier findings. What it must ask is below.' : `The passes run in separate contexts. The find pass hunts for defects through every lens, and the
+review pass reads the change cold for what bug hunting leaves out. The verify pass tries to refute
+each candidate. Only what survives is reported.`}
 
 ## The find pass
 
@@ -616,7 +664,7 @@ ${lenses.map((l) => `- ${l.title}. ${l.lens}`).join('\n')}
 Write each candidate in the finding format below. Keep candidates you are unsure of; the
 verify pass decides.
 
-## The verify pass
+${plan.fixes ? '' : REVIEW_BRIEF}## The verify pass
 
 For each candidate, in a fresh context:
 
@@ -665,6 +713,30 @@ function operatorRulings(planPath) {
   return out
 }
 
+// Whether the range is security-relevant, by the one risk table. A cheaper model has called such a
+// change clean when a stronger one then found real bypasses, so a table that cannot be read counts
+// as security rather than as safe.
+// The brief remembers it, so a verify run or a fix pass over a harmless path stays on the model
+// the round began with.
+function securityRange(root, range, asked, briefPath) {
+  const reasons = asked ? ['--security'] : []
+  const earlier = 'an earlier round of this brief: '
+  try {
+    const front = /^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(briefPath, 'utf8'))
+    const why = front && /^security_reason: (.+)$/m.exec(front[1])
+    if (why) reasons.push(earlier + JSON.parse(why[1]))
+  } catch {}
+  try {
+    const out = execFileSync(process.execPath, [path.join(SCRIPTS, 'brigade-risk'), '--json', '--range', range], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+    })
+    for (const m of JSON.parse(out).security_matches) reasons.push(`${m.category} ${m.path}`)
+  } catch (e) {
+    reasons.push(`brigade-risk failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`)
+  }
+  return { on: reasons.length > 0, reasons, first: reasons[0]?.replace(earlier, '') }
+}
+
 function cmdRedteam(root, config, flags, print) {
   const redTeam = config.review.redTeam
   const lenses = findLenses(config)
@@ -694,11 +766,20 @@ function cmdRedteam(root, config, flags, print) {
     briefDir: briefPath ? path.dirname(briefPath) : undefined,
     findingsDir: findingsPath ? path.dirname(findingsPath) : undefined,
   }
-  const pass = (tool, kind) => tool && {
-    tool,
-    name: redTeam.reviewers[tool].name ?? tool,
-    command: fillCommand(redTeam.reviewers[tool][kind], vars),
+  const security = securityRange(root, `${mergeBase}..${head}`, flags.security, briefPath)
+  const warnings = []
+  const pass = (tool, kind) => {
+    if (!tool) return tool
+    const r = redTeam.reviewers[tool]
+    const model = (security.on && r.securityModel) || r.model
+    if (security.on && runsClaude(redTeam.reviewers, tool, kind) && !(r.securityModel && r[kind].includes('{model}'))) {
+      warnings.push(`this range is security-relevant, but Brigade does not choose the model of ${tool}.${kind}: put {model} in its command and set securityModel, or be sure it already runs a stronger one`)
+    }
+    return { tool, name: r.name ?? tool, command: fillCommand(r[kind], { ...vars, model }) }
   }
+  // Always a Claude session, and not part of a fixes run: that run is already one cold read.
+  const reviewTool = fixes ? null : plan.tools.find((t) => runsClaude(redTeam.reviewers, t, 'review')) ?? null
+  if (!fixes && plan.find !== null && !reviewTool) warnings.push('no installed reviewer has a "review" command that runs Claude: give the brief\'s review pass to a fresh inspector, and record it as "Review pass:"')
   // Every verdict comes from a fresh Claude session: Codex or another tool may add a pass, never replace it.
   // What runs decides, never the reviewer's id.
   const claudePass = (!fixes && runsClaude(redTeam.reviewers, plan.find, 'find')) || runsClaude(redTeam.reviewers, plan.verify, 'verify')
@@ -710,10 +791,14 @@ function cmdRedteam(root, config, flags, print) {
     mergeBase,
     range: `${base}...${head}`,
     fixes,
+    security: security.on,
+    securityReasons: security.reasons,
     find: fixes ? null : pass(plan.find, 'find'),
+    review: pass(reviewTool, 'review'),
     verify: pass(plan.verify, 'verify'),
     sameTool: !fixes && plan.find !== null && plan.find === plan.verify,
     skipped: plan.skipped,
+    warnings,
     brief: briefPath,
     lenses: lenses.map((l) => l.id),
   }
@@ -721,7 +806,7 @@ function cmdRedteam(root, config, flags, print) {
     fs.mkdirSync(path.dirname(briefPath), { recursive: true })
     const dish = briefPath.match(/[\\/]\.brigade[\\/]dishes[\\/]([^\\/]+)[\\/]/)
     const rulings = dish ? operatorRulings(path.join(briefPath.slice(0, dish.index), '.brigade', 'dishes', dish[1], 'PLAN.md')) : []
-    fs.writeFileSync(briefPath, brief(redTeam, lenses, { base, head, dish: dish ? dish[1] : null, rulings, fixes }))
+    fs.writeFileSync(briefPath, brief(redTeam, lenses, { base, head, dish: dish ? dish[1] : null, rulings, fixes, security: security.first }))
   }
   if (flags.json) print(JSON.stringify(doc, null, 2))
   else {
@@ -729,8 +814,11 @@ function cmdRedteam(root, config, flags, print) {
     print(`range  ${doc.range} (merge base ${mergeBase.slice(0, 12)})`)
     for (const s of plan.skipped) print(`skip   ${s.tool}: ${s.reason}`)
     if (doc.find) print(`find   ${doc.find.name}: ${doc.find.command}`)
+    if (doc.review) print(`review ${doc.review.name}: ${doc.review.command}`)
     if (doc.verify) print(`verify ${doc.verify.name}: ${doc.verify.command}`)
-    if (doc.sameTool) print('warning: only one review tool is installed, so both passes run in it; each still gets its own context')
+    if (security.on) print(`security: ${security.reasons.join('; ')}`)
+    for (const w of warnings) print(`warning: ${w}`)
+    if (doc.sameTool) print('warning: only one review tool is installed, so every pass runs in it; each still gets its own context')
     if (briefPath) print(`brief  ${briefPath}`)
   }
   if (plan.find === null) {

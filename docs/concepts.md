@@ -49,7 +49,7 @@ ticket -> scouts (briefs) -> planner (PLAN.md: DAG of work items)
 
 **Gate.** The verification commands your repo trusts, set as `verification_gate` during setup. Cooks paste their real output, and at handoff the planner proves the gate at full scope, because a filtered test run is never treated as the whole suite passing. See [Configuration](configuration.md).
 
-**Red team.** At handoff, a second review over the whole delivery range rather than one item: a find pass in a tool other than the one that wrote the code, then a verify pass in a tool other than the find pass's, with at least one of them in a fresh Claude session. A PR leaves draft only with a clean red-team result on its current head, or a human's override. See [Reviews](reviews.md).
+**Red team.** At handoff, a second review over the whole delivery range rather than one item: a find pass in a tool other than the one that wrote the code, a review pass for missing tests, bugs, stale docs and patterns, then a verify pass in a tool other than the find pass's, with at least one of them in a fresh Claude session. A PR leaves draft only with a clean red-team result on its current head, or a human's override. See [Reviews](reviews.md).
 
 ## Running the fleet
 

@@ -4714,7 +4714,7 @@ test_validate_red_team() {
   cat >"$good" <<'EOF'
 ---
 doc: red_team
-schema: 1
+schema: 2
 dish: d
 role: planner
 model: test
@@ -4729,6 +4729,9 @@ verdict: clean
 
 ## Find pass
 three candidates
+
+## Review pass
+clean
 
 ## Verify pass
 one reproduced, two refuted
@@ -4747,6 +4750,14 @@ EOF
   for want in "not at the reviewed head 0123abcdef" "invalid red_team verdict: maybe" "red_team verify must name its tool"; do
     printf '%s\n' "$out" | grep -Fq "$want" || fail "brigade-validate missed '$want' in a red_team record: $out"
   done
+
+  sed -e '/^## Review pass/d' "$good" >"$bad"
+  out="$(CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-validate" "$bad" 2>&1)" &&
+    fail "brigade-validate passed a red_team record with no review pass"
+  printf '%s\n' "$out" | grep -Fq '## Review pass' || fail "brigade-validate did not name the missing review pass: $out"
+  sed -i.bak -e 's/^schema: 2/schema: 1/' "$bad"
+  CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-validate" "$bad" >/dev/null ||
+    fail "brigade-validate refused a red_team record written before the review pass existed"
 
   sed -e 's/^verdict: .*/verdict: override/' "$good" >"$bad"
   out="$(CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-validate" "$bad" 2>&1)" &&

@@ -875,7 +875,16 @@
                   "find": {
                     "type": "string"
                   },
+                  "model": {
+                    "type": "string"
+                  },
                   "name": {
+                    "type": "string"
+                  },
+                  "review": {
+                    "type": "string"
+                  },
+                  "securityModel": {
                     "type": "string"
                   },
                   "verify": {

@@ -314,7 +314,7 @@ export interface Review {
     severities: Array<{ id: string; meaning?: string; [key: string]: unknown }>
     lenses: Array<{ id: string; title?: string; lens?: string; enabled?: boolean; [key: string]: unknown }>
     reviewerOrder: string[]
-    reviewers: Record<string, { name?: string; bin?: string; find?: string; verify?: string; [key: string]: unknown }>
+    reviewers: Record<string, { name?: string; bin?: string; model?: string; securityModel?: string; find?: string; review?: string; verify?: string; [key: string]: unknown }>
     [key: string]: unknown
   }
   /** Station review lenses, the station's quality bar and what reviewers may read of outputs. */

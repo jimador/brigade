@@ -1199,13 +1199,13 @@ clip.mp4@00:03.2 or frame 48.
 
 ### `red_team`: handoff red-team record (`reports/red-team-<head7>.md`)
 
-Producer: Planner, from the find and verify pass outputs (`HANDOFF.md` § 3). Consumers: the
+Producer: Planner, from the find, review and verify pass outputs (`HANDOFF.md` § 3). Consumers: the
 PR body's Red-team review section, the Analyst. One file per reviewed head; a new head gets a
 new file and none is overwritten.
 
 ---
 doc: red_team
-schema: 1
+schema: 2                         # 1 is a record from before the review pass
 dish: <dish-slug>
 role: planner
 model: <model id that wrote this file>
@@ -1218,7 +1218,8 @@ findings: { confirmed: 1, refuted: 2 }
 verdict: clean                    # clean|open|override|stopped
 ---
 
-Body sections, in order: `## Find pass` (where its output is saved, candidate count),
+Body sections, in order: `## Find pass` (where its output is saved, candidate
+count), `## Review pass` (the same; a `--fixes` round names the record that has it),
 `## Verify pass` (each candidate: reproduced, traced or refuted, with the evidence),
 `## Findings` (each survivor in the configured finding format and what happened to it: the
 fixing commit and its failing-first test, or the recorded decision). Then, when they ran,
@@ -1227,12 +1228,12 @@ app and what was tried) and `## Product review` (who ran it and the verdict): th
 those names are copied from here. `verdict: clean` only
 when no `error` and no undecided `warning` survives; `stopped` when a pass could not run;
 `override` needs the human's `Override: <name>, <reason>` line in the body. Budget: ≤ 150
-lines. Authority: the two pass outputs on disk.
+lines. Authority: the pass outputs on disk.
 
 ### `red_team_brief`: the reviewers' brief (`reports/red-team-brief.md`)
 
-Producer: `brigade-pr redteam --brief` (`HANDOFF.md` § 3), never a model. Consumers: the find
-and verify passes. It is rewritten on every `redteam` run, so it always names the head under
+Producer: `brigade-pr redteam --brief` (`HANDOFF.md` § 3), never a model. Consumers: the find,
+review and verify passes. It is rewritten on every `redteam` run, so it always names the head under
 review; the round's result goes in `red_team`, not here.
 
 ---
@@ -1245,9 +1246,12 @@ created: 2026-07-04T03:10:00Z
 head: 0123abcdef                  # the sha the passes review
 range: main...0123abcdef
 lenses: [correctness, scope]
+security: true                    # only when a round of this brief was security-relevant
+security_reason: "--security"     # the first reason; later runs read it
 ---
 
-Body: the range, the find pass and its lenses, the verify pass's rules, the finding format, and
+Body: the range, the find pass and its lenses, the review pass's questions, the verify pass's
+rules, the finding format, and
 `## Operator rulings` (the `OR<k>` lines of the dish's PLAN.md) when the plan has any. No
 required sections and no budget. Authority: the resolved `review.redTeam` config.
 

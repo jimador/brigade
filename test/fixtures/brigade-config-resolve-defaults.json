@@ -122,7 +122,7 @@
           {
             "id": "scope",
             "title": "Scope",
-            "lens": "Changes outside the stated purpose, dead code, leftovers, one layer doing two things."
+            "lens": "Changes outside the stated purpose, dead code, leftovers, one layer doing two things. Docs, help text and messages that still describe the old behavior."
           }
         ],
         "reviewerOrder": [
@@ -140,8 +140,11 @@
           "claude": {
             "name": "Claude Code",
             "bin": "claude",
-            "find": "claude -p --model sonnet \"/code-review {base}...{head}\"",
-            "verify": "claude -p --model sonnet \"Verify pass. Read {brief}. For each finding in {findings}, try to refute it against git diff {base}...{head}. Keep only the findings you reproduce or trace, in the format the brief gives.\" --add-dir \"{briefDir}\" \"{findingsDir}\""
+            "model": "sonnet",
+            "securityModel": "opus",
+            "review": "claude -p --model {model} \"Review pass. Read {brief}, then do its review pass over git diff {base}...{head}. You did not write this change and nobody has told you it works. Report candidates in the format the brief gives.\" --add-dir \"{briefDir}\"",
+            "find": "claude -p --model {model} \"/code-review {base}...{head}\"",
+            "verify": "claude -p --model {model} \"Verify pass. Read {brief}. For each finding in {findings}, try to refute it against git diff {base}...{head}. Keep only the findings you reproduce or trace, in the format the brief gives.\" --add-dir \"{briefDir}\" \"{findingsDir}\""
           },
           "cursor": {
             "name": "Cursor",
@@ -202,7 +205,7 @@
           "title": "Red-team review",
           "kind": "review",
           "required": true,
-          "hint": "The red-team review of the current head. \"- Fix pass:\" says who looked for what the fixes break and cost, and what that found, or \"none, nothing was fixed\". A UI change adds two lines: \"- Hands-on pass:\" (the browser or app, and what was tried) and \"- Product review:\" (who, and the verdict). A human who waives the review replaces the fields with one Override line. An agent never writes an Override line."
+          "hint": "The red-team review of the current head. \"- Review pass:\" says who read the change cold for missing tests, bugs, stale docs and patterns, at which commit, and what that found. \"- Fix pass:\" says who looked for what the fixes break and cost, and what that found, or \"none, nothing was fixed\". A UI change adds two lines: \"- Hands-on pass:\" (the browser or app, and what was tried) and \"- Product review:\" (who, and the verdict). A human who waives the review replaces the fields with one Override line. An agent never writes an Override line."
         },
         {
           "id": "risk",
@@ -320,6 +323,9 @@
     "review.redTeam.reviewers.codex.verify": "defaults",
     "review.redTeam.reviewers.claude.name": "defaults",
     "review.redTeam.reviewers.claude.bin": "defaults",
+    "review.redTeam.reviewers.claude.model": "defaults",
+    "review.redTeam.reviewers.claude.securityModel": "defaults",
+    "review.redTeam.reviewers.claude.review": "defaults",
     "review.redTeam.reviewers.claude.find": "defaults",
     "review.redTeam.reviewers.claude.verify": "defaults",
     "review.redTeam.reviewers.cursor.name": "defaults",

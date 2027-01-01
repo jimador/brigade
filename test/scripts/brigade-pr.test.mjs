@@ -84,6 +84,7 @@ function body(head, { validation, screenshots, review, layer = '1 of 1' } = {}) 
     '## Screenshots', screenshots ?? 'n/a, nothing on screen changes here',
     '## Red-team review', review ?? [
       `- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex, codex review --base main',
+      `- Review pass: Claude Code, read ${head.slice(0, 7)} cold, found nothing`,
       '- Verify pass: Claude Code, claude -p', '- Findings: 1 confirmed and fixed, 2 refuted',
       '- Fix pass: Claude Code, looked for what the fix breaks, found nothing', '- Verdict: clean',
     ].join('\n'),
@@ -283,7 +284,7 @@ test('a UI change is ready only after a hands-on pass and a product review; a dr
   const { dir, head } = fixture({ team: { prTemplate: { uiPaths: ['src/**'] } } })
   const short = head.slice(0, 12)
   const screenshots = '![widget list](https://example.com/w.png)'
-  const lines = [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', '- Verify pass: Claude Code', '- Fix pass: none, nothing was fixed', '- Findings: none', '- Verdict: clean']
+  const lines = [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', `- Review pass: Claude Code at ${short}, clean`, '- Verify pass: Claude Code', '- Fix pass: none, nothing was fixed', '- Findings: none', '- Verdict: clean']
   const read = body(head, { screenshots, review: lines.join('\n') })
   const draft = check(dir, read)
   assert.equal(draft.code, 0, draft.out)
@@ -303,7 +304,7 @@ test('a UI change is ready only after a hands-on pass and a product review; a dr
 test('a review is ready only when it says what the fixes break, however its findings are worded', () => {
   const { dir, head } = fixture()
   const short = head.slice(0, 12)
-  const review = (findings, ...more) => body(head, { review: [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', '- Verify pass: Claude Code', `- Findings: ${findings}`, '- Verdict: clean', ...more].join('\n') })
+  const review = (findings, ...more) => body(head, { review: [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', `- Review pass: Claude Code at ${short}, clean`, '- Verify pass: Claude Code', `- Findings: ${findings}`, '- Verdict: clean', ...more].join('\n') })
   const ready = (...args) => check(dir, review(...args), ['--ready'])
   for (const findings of ['3 confirmed, all fixed', '3 confirmed, all resolved in abc1234', '1 warning, not fixed, recorded as a decision']) {
     assert.equal(check(dir, review(findings)).code, 0, 'a draft')
@@ -319,6 +320,80 @@ test('a review is ready only when it says what the fixes break, however its find
   for (const empty of ['done', 'not run yet', 'TODO before merge', '<who looked>', 'Claude, not run yet', 'Claude, pending', 'Claude Code: not run yet', 'Claude - pending', 'Not reviewed yet', 'not checked', 'not applicable here', 'Not any review yet', 'n/a for now']) {
     assert.equal(ready('3 confirmed, all fixed', `- Fix pass: ${empty}`).code, 1, empty)
   }
+})
+
+test('a PR is ready only after a review pass; a draft is told', () => {
+  const { dir, head } = fixture()
+  const without = body(head).replace(/^- Review pass:.*\n/m, '')
+  const draft = check(dir, without)
+  assert.equal(draft.code, 0, draft.out)
+  assert.match(draft.out, /warning: .*ready only with "Review pass:"/)
+  const ready = check(dir, without, ['--ready'])
+  assert.equal(ready.code, 1)
+  assert.match(ready.out, /"Review pass:"; name who read the change cold/)
+  assert.equal(check(dir, body(head).replace(/^- Review pass:.*$/m, '- Review pass: done'), ['--ready']).code, 1, 'a bare "done" says nothing')
+  assert.equal(check(dir, body(head), ['--ready']).code, 0)
+  const said = (line) => check(dir, body(head).replace(/^- Review pass:.*$/m, `- Review pass: ${line}`), ['--ready'])
+  for (const none of ['none, nothing to read', 'None needed for this change', 'Claude Code, clean', `not run at ${head}`]) {
+    assert.equal(said(none).code, 1, none)
+  }
+  assert.equal(said(`None found by Claude Code at ${head.slice(0, 7)}`).code, 0)
+})
+
+test('redteam returns a Claude review pass that reads the brief, whoever wrote the code', () => {
+  const { dir } = fixture({ team: { review: { redTeam: { lenses: [{ id: 'containment', title: 'Containment', lens: 'A guest reaching the host.' }] } } } })
+  const briefFile = path.join(dir, '.brigade', 'brief.md')
+  const env = { PATH: stubPath(dir, ['codex', 'claude']) }
+  for (const author of ['claude', 'codex']) {
+    const plan = JSON.parse(pr(dir, ['redteam', '--author', author, '--brief', briefFile, '--json'], env).out)
+    assert.equal(plan.review.tool, 'claude', `the code is ${author}'s`)
+    assert.ok(plan.review.command.includes(`Read ${briefFile}`), plan.review.command)
+    assert.deepEqual(plan.warnings, [])
+  }
+  const text = fs.readFileSync(briefFile, 'utf8')
+  assert.match(text, /- Containment\.[\s\S]*## The review pass[\s\S]*Missing tests[\s\S]*Patterns[\s\S]*## The verify pass/)
+  const fixes = JSON.parse(pr(dir, ['redteam', '--fixes', '--brief', briefFile, '--findings', briefFile, '--json'], env).out)
+  assert.equal(fixes.review, null, 'a fixes run is already one cold read')
+  assert.match(fs.readFileSync(briefFile, 'utf8'), /This round is one pass/)
+  assert.doesNotMatch(fs.readFileSync(briefFile, 'utf8'), /review pass/i)
+  const none = fixture({ team: { review: { redTeam: { reviewers: { claude: { review: 'codex exec "Read {brief}"' } } } } } })
+  const plan = JSON.parse(pr(none.dir, ['redteam', '--json'], { PATH: stubPath(none.dir, ['codex', 'claude']) }).out)
+  assert.equal(plan.review, null)
+  assert.match(plan.warnings.join(), /no installed reviewer has a "review" command that runs Claude/)
+})
+
+test('a security range runs every Claude pass on the stronger model, and nothing else does', () => {
+  // Only the stub claude: a real codex beside node would take the find pass.
+  const only = (dir) => [stubPath(dir, ['claude']).split(path.delimiter)[0], bareToolPath()].join(path.delimiter)
+  const plan = (f, args = [], extra = {}) => JSON.parse(pr(f.dir, ['redteam', '--json', ...args], { PATH: only(f.dir), ...extra }).out)
+  const models = (p) => [p.find, p.review, p.verify].map((c) => c.command.match(/--model (\S+)/)[1])
+  const plain = fixture({ files: { 'src/widgets.js': 'export const w = 1\n' } })
+  assert.deepEqual([plan(plain).security, models(plan(plain))], [false, ['sonnet', 'sonnet', 'sonnet']])
+  const asked = plan(plain, ['--security'])
+  assert.deepEqual([asked.securityReasons, models(asked)], [['--security'], ['opus', 'opus', 'opus']])
+  const guarded = plan(fixture({ files: { 'src/permissions/check.js': 'export const ok = false\n' } }))
+  assert.deepEqual([guarded.securityReasons, models(guarded)], [['security-boundary src/permissions/check.js'], ['opus', 'opus', 'opus']])
+  const broken = plan(plain, [], { BRIGADE_RISK_POLICY: path.join(plain.dir, 'gone.md') })
+  assert.equal(broken.security, true, 'an unreadable table is never taken as safe')
+  assert.match(broken.securityReasons.join(), /brigade-risk failed: could not read policy file/)
+  const pinned = plan(fixture({ team: { review: { redTeam: { reviewers: { claude: { find: 'claude -p --model sonnet "x {base}"' } } } } } }), ['--security'])
+  assert.deepEqual(models(pinned), ['sonnet', 'opus', 'opus'])
+  assert.match(pinned.warnings.join(), /does not choose the model of claude\.find: put \{model\}/)
+  const briefFile = path.join(plain.dir, '.brigade', 'brief.md')
+  assert.equal(plan(plain, ['--brief', briefFile]).security, false)
+  plan(plain, ['--security', '--brief', briefFile])
+  const later = plan(plain, ['--fixes', '--brief', briefFile, '--findings', briefFile])
+  assert.deepEqual([later.securityReasons, later.verify.command.includes('--model opus')], [['an earlier round of this brief: --security'], true])
+  assert.deepEqual(plan(plain, ['--brief', briefFile]).securityReasons, ['an earlier round of this brief: --security'], 'and it stays, with its reason')
+  const valid = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'brigade-validate'), briefFile], { cwd: plain.dir, encoding: 'utf8' })
+  assert.equal(valid.status, 0, valid.stdout)
+})
+
+test('doctor refuses a haiku-class reviewer model and a review pass that skips the brief', () => {
+  const { dir } = fixture({ team: { review: { redTeam: { reviewers: { claude: { securityModel: 'claude-haiku-4-5', review: 'claude -p x' } } } } } })
+  const r = config(dir, 'doctor')
+  assert.match(r.out + r.err, /reviewers\.claude\.securityModel is a haiku-class model/)
+  assert.match(r.out + r.err, /reviewers\.claude\.review must read \{brief\}/)
 })
 
 test('redteam --fixes briefs one Claude pass over what the fixes break, and no find pass', () => {
