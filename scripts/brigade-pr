@@ -611,10 +611,10 @@ did not read, or \`Not read: nothing\`. Say \`CLEAN\` only when you found nothin
 
 // What the brief adds when the range answers earlier findings. A commit that closed every finding of
 // its round brought eight new defects, because the pass after it only asked whether each was fixed.
-const FIX_BRIEF = `## This range answers earlier findings
+const FIX_BRIEF = (follows) => `## These fixes answer earlier findings
 
-The findings file holds what an earlier round found, and this range is the answer to it. For this
-range, these two questions replace refuting those findings, whatever the command that started you
+The findings file holds what an earlier round found, and the commits since \`${follows}\` answer it.
+For those commits, these two questions replace refuting those findings, whatever the command that started you
 says. Give the second the larger share of your time:
 
 1. For each finding, say in one line whether it is fixed, partly fixed or not, with file and line.
@@ -654,7 +654,7 @@ function brief(redTeam, lenses, plan) {
 
 Range: \`${plan.base}...${plan.head}\`. Review only this range. Do not edit any file.
 
-${plan.fixes ? 'This round is one pass, over a range that answers earlier findings. What it must ask is below.' : `The passes run in separate contexts. The find pass hunts for defects through every lens, and the
+${plan.design ? 'This round is one pass over the whole change, which was reworked to a design. What it must ask is below.' : plan.fixes ? 'This round is one pass, over a range that answers earlier findings. What it must ask is below.' : `The passes run in separate contexts. The find pass hunts for defects through every lens, and the
 review pass reads the change cold for what bug hunting leaves out. The verify pass tries to refute
 each candidate. Only what survives is reported.`}
 
@@ -682,7 +682,7 @@ For each candidate, in a fresh context:
 Deduplicate findings that share one cause. Label a defect that predates the range as
 pre-existing.
 
-${plan.fixes ? FIX_BRIEF : ''}${plan.design ? `${DESIGN_BRIEF}${plan.design}\n\n` : ''}## The finding format
+${plan.fixes ? FIX_BRIEF(plan.follows) : ''}${plan.design ? `${DESIGN_BRIEF}${plan.design}\n\n` : ''}## The finding format
 
 ${findingFormat(redTeam)}
 
@@ -751,7 +751,7 @@ const DESIGN_PARTS = {
 const DESIGN_BRIEF = `## The design this change must follow
 
 Patching stopped, and the change went back to its intent. Judge the whole change at this head
-against the design below, not only this range. An \`error\` is: code that serves something the
+against the design below, not only the latest fixes. An \`error\` is: code that serves something the
 intent does not ask for, a patch the design should have removed, or a way the named pattern can
 still happen. When the design itself allows it, say so: the answer is then another design or a
 smaller change, not another fix.
@@ -761,7 +761,8 @@ smaller change, not another fix.
 // What the dish's red-team records, beside the brief, say about the heads these fixes follow. The
 // record of a fix pass names the head reviewed before it as `follows`, so the records are the chain and
 // no order is taken from dates, names or git: a rewritten head stays where it was. A full round follows
-// nothing, which ends the chain. A stopped review is passed over.
+// nothing, which ends the chain; its range says where the whole change starts. A stopped review is
+// passed over.
 function designState(briefPath, base) {
   const dir = path.dirname(briefPath)
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^red-team-[0-9a-f]{7,40}\.md$/i.test(f)) : []
@@ -769,26 +770,28 @@ function designState(briefPath, base) {
     const text = fs.readFileSync(path.join(dir, file), 'utf8')
     const front = /^---\r?\n([\s\S]*?)\n---/.exec(text)?.[1] ?? ''
     const value = (key) => new RegExp(`^${key}:[ \\t]*["']?([^\\s"']+)`, 'm').exec(front)?.[1] ?? ''
-    return { file, text, head: value('head'), follows: value('follows'), verdict: value('verdict') }
+    return { file, text, head: value('head'), follows: value('follows'), from: value('range').split('...')[0], verdict: value('verdict') }
   })
   const row = []
-  for (let at = base; at && row.length < OPEN_HEADS_BEFORE_DESIGN;) {
+  let first
+  for (let at = base; at;) {
     const record = left.find((r) => r.head && sameCommit(r.head, at))
     if (!record) break
     left = left.filter((r) => r !== record)
-    if (record.verdict !== 'stopped') row.push(record)
+    first = record
+    if (record.verdict !== 'stopped' && row.length < OPEN_HEADS_BEFORE_DESIGN) row.push(record)
     at = record.follows
   }
   const design = /^## Design[ \t]*\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(row[0]?.text ?? '')?.[1].trim() ?? ''
   const missing = Object.keys(DESIGN_PARTS).filter((h) => !new RegExp(`^${h}[ \\t]*\\r?\\n\\s*(?!#)\\S`, 'm').test(design))
-  return { file: row[0]?.file, missing, design: missing.length ? null : design, due: row.length === OPEN_HEADS_BEFORE_DESIGN && row.every((r) => r.verdict === 'open') }
+  return { file: row[0]?.file, from: first?.from, missing, design: missing.length ? null : design, due: row.length === OPEN_HEADS_BEFORE_DESIGN && row.every((r) => r.verdict === 'open') }
 }
 
 function cmdRedteam(root, config, flags, print) {
   const redTeam = config.review.redTeam
   const lenses = findLenses(config)
   const author = flags.author ?? 'claude'
-  const base = flags.base ?? config.mainBranch
+  let base = flags.base ?? config.mainBranch
   let head
   let mergeBase
   try {
@@ -806,6 +809,13 @@ function cmdRedteam(root, config, flags, print) {
   const state = fixes ? designState(briefPath, follows) : {}
   if (state.due && !state.design) {
     throw new UsageError(`the last ${OPEN_HEADS_BEFORE_DESIGN} reviewed heads all stayed open. Stop patching: give ${state.file} a "## Design" section with ${state.missing.map((h) => `"${h}" (${DESIGN_PARTS[h]})`).join(', ')}, and rework the change to it. When that record already judged a design, ask the operator first`)
+  }
+  // A design is judged on the whole change, so the range goes back to where the first round began.
+  if (state.design) {
+    const start = [state.from, config.mainBranch].find((ref) => { try { return ref && git(root, ['merge-base', ref, head]) } catch { return false } })
+    if (!start) throw new UsageError(`cannot tell where the whole change starts: neither "${state.from}" nor "${config.mainBranch}" is known here; fetch it`)
+    base = start
+    mergeBase = git(root, ['merge-base', base, head]).trim()
   }
   // One pass and no new find pass: the one that runs in Claude, as every verdict does.
   if (fixes && plan.find !== null) plan.verify = [plan.verify, plan.find].find((t) => runsClaude(redTeam.reviewers, t, 'verify')) ?? plan.verify

@@ -420,7 +420,7 @@ test('redteam --fixes briefs one Claude pass over what the fixes break, and no f
     assert.equal(plan.verify.tool, 'claude', `the code is ${author}'s`)
     assert.ok(plan.verify.command.includes(findings))
   }
-  assert.match(fs.readFileSync(briefFile, 'utf8'), /## This range answers earlier findings[\s\S]*what the fixes broke and what they cost/)
+  assert.match(fs.readFileSync(briefFile, 'utf8'), /## These fixes answer earlier findings[\s\S]*what the fixes broke and what they cost/)
   pr(dir, ['redteam', '--brief', briefFile, '--json'], env)
   assert.doesNotMatch(fs.readFileSync(briefFile, 'utf8'), /answers earlier findings/)
   for (const half of [[], ['--brief', briefFile], ['--findings', findings]]) {
@@ -670,9 +670,11 @@ test('three reviewed heads left open stop the next fix until the last record has
   // The command HANDOFF.md gives: --base is the head reviewed before.
   const fixes = (base) => pr(dir, ['redteam', '--fixes', '--base', base, '--findings', path.join(reports, 'found.txt'), '--brief', briefFile], env)
   const record = (head, follows, verdict, design = '') => fs.writeFileSync(path.join(reports, `red-team-${head.slice(0, 7)}.md`),
-    `---\ndoc: red_team\nhead: ${head.slice(0, 10)}\n${follows ? `follows: ${follows}\n` : ''}verdict: ${verdict}\n---\n\n## Find pass\nverdict: clean\n${design}`)
+    `---\ndoc: red_team\nhead: ${head.slice(0, 10)}\nrange: ${follows || 'feat/parent'}...${head.slice(0, 10)}\n${follows ? `follows: ${follows}\n` : ''}verdict: ${verdict}\n---\n\n## Find pass\nverdict: clean\n${design}`)
   const design = (pattern) => `\n## Design\n\n### Intent\nsave power\n\n### Pattern\n${pattern}\n\n### Design\nno watcher\n`
-  const heads = [sha('HEAD', dir), commit(), commit(), commit()]
+  const parent = sha('HEAD', dir)
+  execFileSync('git', ['-C', dir, 'branch', 'feat/parent'])
+  const heads = [commit(), commit(), commit(), commit()]
   commit()
   const [, , , last] = heads
   assert.equal(fixes(last).code, 0, 'no record yet')
@@ -695,7 +697,13 @@ test('three reviewed heads left open stop the next fix until the last record has
   record(last, heads[2], 'open', design(''))
   assert.match(fixes(last).err, /section with "### Pattern" \([^)]*\), and rework/)
   record(last, heads[2], 'open', design('stale state'))
-  assert.equal(fixes(last).code, 0)
+  const judged = fixes(last)
+  assert.equal(judged.code, 0)
+  assert.ok(judged.out.includes(`git diff feat/parent...${sha('HEAD', dir)}`), `the whole change, from the first round's base: ${judged.out}`)
+  assert.match(fs.readFileSync(briefFile, 'utf8'), new RegExp(`^range: feat/parent\\.\\.\\.${sha('HEAD', dir)}\nfollows: ${last}$[\\s\\S]*Range: \`feat/parent\\.[\\s\\S]*commits since \`${last}\` answer`, 'm'))
+  execFileSync('git', ['-C', dir, 'branch', '-D', 'feat/parent'], { stdio: 'pipe' })
+  assert.ok(fixes(last).out.includes('git diff main...'), 'the main branch when that base is gone')
+  execFileSync('git', ['-C', dir, 'branch', 'feat/parent', parent])
   assert.match(fs.readFileSync(briefFile, 'utf8'), /## The design this change must follow[\s\S]*### Intent\nsave power[\s\S]*no watcher\n\n## The finding format/)
   const built = sha('HEAD', dir)
   record(built, last, 'open')

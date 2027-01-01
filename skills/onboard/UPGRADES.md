@@ -81,7 +81,7 @@ only versioned headings, so it is never applied before then.
 - touches: none
 - what (patching has a stop): the record of a fix pass names the head reviewed before it as
   `follows`. When that head and the two before it all have `verdict: open`, `brigade-pr redteam
-  --fixes` refuses until the newest record has a `## Design` section: the change's intent, the
+  --fixes` refuses until that head's record has a `## Design` section: the change's intent, the
   pattern behind the findings and the simplest design that rules it out. The pass then judges the
   whole change against it. Records without `follows` are never counted together.
 

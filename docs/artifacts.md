@@ -520,6 +520,7 @@ model: <model id>
 created: 2026-07-04T03:10:00Z
 head: 0123abcdef
 range: main...0123abcdef
+follows: fedcba9876     # a --fixes round only: the head reviewed before, copied from the brief
 find: { tool: codex, command: "codex review --base main < /dev/null" }
 verify: { tool: claude, command: "claude -p \"Verify pass. ...\"" }
 findings: { confirmed: 1, refuted: 2 }
@@ -527,7 +528,7 @@ verdict: clean
 ---
 ```
 
-`range` must end at `head`. `verdict` is `clean`, `open`, `override` (needs a human `Override:` line in the body) or `stopped`. Body sections in order: `## Find pass`, `## Review pass`, `## Verify pass`, `## Findings`. Budget: 150 lines.
+`range` must end at `head`. `verdict` is `clean`, `open`, `override` (needs a human `Override:` line in the body) or `stopped`. Body sections in order: `## Find pass`, `## Review pass`, `## Verify pass`, `## Findings`, then `## Fix pass`, `## Hands-on pass` and `## Product review` when they ran. `## Design` (`### Intent`, `### Pattern`, `### Design`) ends the record of a third head in a row left `open`. A fix pass's record without `follows` is not counted with the heads before it. Budget: 150 lines.
 
 ## ledger
 

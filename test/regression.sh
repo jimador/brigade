@@ -4751,6 +4751,12 @@ EOF
     printf '%s\n' "$out" | grep -Fq "$want" || fail "brigade-validate missed '$want' in a red_team record: $out"
   done
 
+  sed -e 's/^range: .*/&\
+follows: main/' "$good" >"$bad"
+  out="$(CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-validate" "$bad" 2>&1)" &&
+    fail "brigade-validate passed a red_team record that follows a branch"
+  printf '%s\n' "$out" | grep -Fq 'follows must be the commit sha' || fail "brigade-validate did not name the bad follows: $out"
+
   sed -e '/^## Review pass/d' "$good" >"$bad"
   out="$(CLAUDE_PROJECT_DIR="$fixture" "$ROOT/scripts/brigade-validate" "$bad" 2>&1)" &&
     fail "brigade-validate passed a red_team record with no review pass"
