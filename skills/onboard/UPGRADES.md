@@ -76,6 +76,15 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+- touches: none
+- what (UI changes are reviewed in use): a UI change gets a hands-on pass in a real browser or app
+  and a product review before its PR is ready, beside the red team's find and verify passes.
+  `brigade-pr check --ready` fails a UI change whose review section lacks "Hands-on pass:" or
+  "Product review:"; a draft only gets a warning. The tests lens also asks whether a test ran in
+  the mode it names.
+
 ### 0.64.0
 
 - touches: none

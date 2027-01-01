@@ -115,6 +115,14 @@ template).
    file and run the verify command it returns into `reports/red-team-verify-<head7>.txt`.
    Each pass is its own process with its own context. Never stand in for a pass with your
    own reading of the diff, and never let a cook that wrote the code run one.
+   A UI change (`prTemplate.uiPaths`) also gets, before the verify pass, a hands-on pass and a
+   product review, each in its own context. The hands-on pass uses the built change in a real
+   browser or app and tries what reading cannot show: scroll the page and every pane around it,
+   move the layout while it is open, take focus away and back, put it in the container or shadow
+   root a host would, and switch theme and size. Its candidates join the find pass's. A behavior
+   nobody used is recorded as untested, never as clean. The product review judges the same build
+   through the `product` dimension when the config has one, else against the ticket. Four rounds
+   that only read a component passed it with four bugs one person found by using it.
 3. Fix what survives. Each `error`, and each `warning` not recorded as a decision in the PR,
    becomes a rework item appended to PLAN.md and validated as in § 8 step 7, then cooked through
    `brigade-execute`: its first step is a test that fails on the reviewed head, then the fix
@@ -189,7 +197,8 @@ Fill every section from evidence on disk. How it was validated carries each gate
 from § 1 as `$ <command>` with its real output from the head, and a `Scope:` line that
 matches the `brigade-evidence cover` result: `full`, or `targeted` and what it leaves out.
 Red-team review copies Head, Range, both passes, the findings and the verdict from the
-latest `red-team-<head7>.md`. `check` must print `check: ok` before the body is published.
+latest `red-team-<head7>.md`; a UI change adds `Hands-on pass:` and `Product review:`.
+`check` must print `check: ok` before the body is published.
 
 If the base branch has advanced (or its own PR merged) since you branched, rebase the
 integration branch `--onto <latest main> <original base>` for a clean per-ticket diff. Do it

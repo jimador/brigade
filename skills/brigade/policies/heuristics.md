@@ -88,3 +88,15 @@ pass routes it to that station's guidance instead of the shared skill (`RETRO.md
   its last calls tidying a report it never returned, which aborted the whole run; with a
   turn-budget note added, every later cook returned in 15–59 calls.
 - source: local-skills-best-practices
+
+### 2026-12-31 Use a UI change before its review can pass
+
+- status: active
+- rule: Review a change people see or touch by using the built result in a real browser or app:
+  scrolling, layout moving around it, focus leaving and returning, shadow roots, theme. Run its
+  product review before calling the PR ready, and make each test prove the mode it names.
+- evidence: Four red-team rounds that only read a text-field component passed it, and a
+  maintainer then found four bugs by using it (a list left behind on scroll and layout shifts, marks
+  left behind, an unpositioned wrapper, no reaction inside a shadow root). A dark-mode test in
+  another project had run in light mode and passed.
+- source: local-desk-references

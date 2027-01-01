@@ -25,7 +25,7 @@ make the change fail:
 - Security. Trust boundaries, untrusted input, injection, secrets, authorization. Attack it as a hostile caller.
 - Concurrency. Races, ordering, shared state, re-entrancy, lost updates.
 - Compatibility. Callers, stored data and public contracts that stop working. Run the old caller against the new code.
-- Tests and evidence. Tests that pass for the wrong reason, missing refusal and edge cases, claims in the pull request with no evidence behind them.
+- Tests and evidence. Tests that pass for the wrong reason or never ran in the mode they name (theme, browser, locale), missing refusal and edge cases, claims in the pull request with no evidence behind them.
 - Scope. Changes outside the stated purpose, dead code, leftovers, one layer doing two things.
 
 Write each candidate in the finding format below. Keep candidates you are unsure of; the

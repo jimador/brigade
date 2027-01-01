@@ -31,6 +31,11 @@ import { fileURLToPath } from 'node:url'
 
 const SCRIPTS = path.dirname(fileURLToPath(import.meta.url))
 const REVIEW_FIELDS = ['Head', 'Range', 'Find pass', 'Verify pass', 'Findings', 'Verdict']
+// What a change people see or touch needs besides: reading the diff misses how it behaves in use.
+const UI_REVIEW_FIELDS = {
+  'Hands-on pass': 'name the browser or app it ran in and what was tried',
+  'Product review': 'name who ran it and the verdict',
+}
 
 class UsageError extends Error {}
 
@@ -382,7 +387,7 @@ function checkScreenshots(text, { ui, error, warn }) {
   }
 }
 
-function checkReview(text, { config, context, error, warn }) {
+function checkReview(text, { config, context, ui, error, warn }) {
   const override = field(text, 'Override')
   if (override) {
     const [name, ...reason] = override.split(',')
@@ -391,6 +396,11 @@ function checkReview(text, { config, context, error, warn }) {
   }
   if (!config.review.redTeam.required && notApplicable(text)) return checkNa(text, { error })
   for (const name of REVIEW_FIELDS) if (!field(text, name)) error(`"${name}:" is missing`)
+  for (const [name, hint] of ui === true ? Object.entries(UI_REVIEW_FIELDS) : []) {
+    if (words(field(text, name)) >= 3) continue
+    const say = context.ready ? error : warn
+    say(`this is a UI change, so it is ready only with "${name}:"; ${hint}`)
+  }
   const head = field(text, 'Head').match(/\b[0-9a-f]{7,40}\b/i)?.[0]
   if (field(text, 'Head') && !head) error('"Head:" must be a commit sha')
   const range = field(text, 'Range')

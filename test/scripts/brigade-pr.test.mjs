@@ -278,6 +278,27 @@ test('a UI change needs a screenshot; n/a needs a reason', () => {
   assert.match(check(plain.dir, body(plain.head, { screenshots: 'n/a' })).out, /n\/a needs a reason of at least three words/)
 })
 
+test('a UI change is ready only after a hands-on pass and a product review; a draft is told', () => {
+  const { dir, head } = fixture({ team: { prTemplate: { uiPaths: ['src/**'] } } })
+  const short = head.slice(0, 12)
+  const screenshots = '![widget list](https://example.com/w.png)'
+  const lines = [`- Head: ${short}`, `- Range: main...${short}`, '- Find pass: Codex', '- Verify pass: Claude Code', '- Findings: none', '- Verdict: clean']
+  const read = body(head, { screenshots, review: lines.join('\n') })
+  const draft = check(dir, read)
+  assert.equal(draft.code, 0, draft.out)
+  assert.match(draft.out, /warning: .*ready only with "Hands-on pass:"/)
+  const ready = check(dir, read, ['--ready'])
+  assert.equal(ready.code, 1)
+  assert.match(ready.out, /"Hands-on pass:"; name the browser or app/)
+  assert.match(ready.out, /"Product review:"; name who ran it/)
+  const named = (pass) => body(head, { screenshots, review: [...lines, `- Hands-on pass: ${pass}`, '- Product review: Claude Code, clean'].join('\n') })
+  assert.equal(check(dir, named('done'), ['--ready']).code, 1, 'a bare "done" says nothing')
+  const used = check(dir, named('Chrome 142, scrolled the page and the pane, moved focus'), ['--ready'])
+  assert.equal(used.code, 0, used.out)
+  const plain = fixture()
+  assert.equal(check(plain.dir, body(plain.head), ['--ready']).code, 0, 'a change with no UI needs neither')
+})
+
 test('size over the limit fails at error and only warns at warning', () => {
   const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n')
   const hard = fixture({ team: { prTemplate: { size: { maxChangedLines: 10 } } }, files: { 'src/big.js': lines } })
