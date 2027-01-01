@@ -76,6 +76,14 @@ An `### Unreleased` entry, when present, sits at the top and collects changes th
 next version; the version bump renames it to that version. The status script and the gate read
 only versioned headings, so it is never applied before then.
 
+### Unreleased
+
+- touches: none
+- what (the risk table marks security): a category can carry `security: true`, and `brigade-risk`
+  reports the paths it matches as `security` and `security_matches`. A risk policy of your own with
+  no `security` key in any category counts every match until you add it. The `security-boundary`
+  design-review category also covers IAM, JWT, encryption and key files, and capitalized RBAC and ACL.
+
 ### 0.65.0
 
 - touches: none

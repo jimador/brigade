@@ -56,9 +56,18 @@ do. Known misses, accepted: `user.entity.ts` (an entity model is neither a contr
 boundary, and no pattern covers it) and camelCase names outside the suffixes above.
 Matching of extensions and directory tokens is lowercase-only, as written.
 
+**Security.** A category in either list may carry `security: true`. `brigade-risk` then reports
+`security` and `security_matches`, so a review of that change can use a stronger model. It changes
+neither `escalate` nor `design_review`. Paths cannot show everything: input screening, sandbox
+limits and memory bounds rarely sit in a file named for them, and the camelCase misses above
+(`PermissionService.java`, `jwtVerify.ts`) are misses here too. No match never means the change is
+not about security; whoever starts the review says so when it is. A policy in which no category has a
+`security` key was written before the key existed, so every match counts; `security: false` is a
+key like any other. Stylesheets never count: their tokens are design tokens.
+
 Categories: `public-contract` (interface, port, contract, API schema files),
 `persisted-data` (migrations, persisted schemas, SQL that is not seed data, and Prisma or
-Avro files), and `security-boundary` (auth, authz, OAuth, permissions, RBAC, ACL, crypto,
+Avro files), and `security-boundary` (auth, authz, OAuth, JWT, permissions, RBAC, ACL, IAM, crypto, key files,
 access or security policy).
 
 ```json
@@ -67,16 +76,19 @@ access or security policy).
   "categories": [
     {
       "id": "auth",
+      "security": true,
       "description": "authentication, sessions, tokens, credentials",
       "patterns": ["(auth(?!or(?:s|ed|ing)?\\b)|session|token|login|credential|password)"]
     },
     {
       "id": "dotenv",
+      "security": true,
       "description": "dotenv files carrying environment-specific secrets",
       "patterns": ["(^|/)\\.env(\\.|$)"]
     },
     {
       "id": "secrets",
+      "security": true,
       "description": "private keys, keystores, and other secret material",
       "patterns": ["(secret(?!ar)|private[_-]?key|\\.pem$|\\.p12$|keystore)"]
     },
@@ -124,10 +136,12 @@ access or security policy).
     },
     {
       "id": "security-boundary",
+      "security": true,
       "description": "authentication, authorization, permissions, crypto, and access policy",
       "patterns": [
-        "(^|[/._-])([Oo]auth2?|[Aa]uth(entication|orization|orize|enticate|[nz])?|[Pp]ermissions?|[Rr]bac|[Aa]cl|[Cc]rypto(graphy)?|[Cc]ipher)(?=[/._-]|$)",
+        "(^|[/._-])([Oo]auth2?|[Aa]uth(entication|orization|orize|enticate|[nz])?|[Pp]ermissions?|[Rr]bac|RBAC|[Aa]cl|ACL|[Ii]am|IAM|[Jj]wt|JWT|[Cc]rypto(graphy)?|[Ee]ncrypt(ion)?|[Dd]ecrypt(ion)?|[Cc]ipher)(?=[/._-]|$)",
         "[Aa]uth(Service|Svc|Guard|Provider)\\.[A-Za-z]+$",
+        "\\.key$",
         "(^|[/._-])([Aa]ccess|[Ii]am|[Ss]ecurity)[-_]?[Pp]olic(y|ies)(?=[/._-]|$)"
       ]
     }
